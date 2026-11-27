@@ -362,6 +362,20 @@ class VksViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             isUploading = true
             uploadProgress = 0
+            uploadStatusText = "Verificando sessão..."
+            if (current.sessionId.isNullOrBlank() || isObserverMode) {
+                val sessRes = current.acquireSession()
+                if (sessRes.isSuccess && sessRes.getOrThrow().success) {
+                    isObserverMode = false
+                    observerBanner = null
+                    connectionLabel = "Conectado ($currentHost)"
+                } else {
+                    val err = sessRes.getOrNull()?.error ?: sessRes.exceptionOrNull()?.message ?: "Sessão não adquirida"
+                    uploadStatusText = "Falha: $err"
+                    isUploading = false
+                    return@launch
+                }
+            }
             uploadStatusText = "Enviando... 0%"
             val res = current.uploadMedia(resolver, uri, fileName, fileSize, playImmediately, overwrite) { pct ->
                 uploadProgress = pct
