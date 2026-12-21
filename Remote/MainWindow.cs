@@ -1352,6 +1352,7 @@ namespace VideoKioskSync.Client
             _btnUpdatePlayers.FontSize = 10.5;
             _btnUpdatePlayers.Padding = new Thickness(8, 0, 8, 0);
             _btnUpdatePlayers.Margin = new Thickness(0, 0, 5, 0);
+            _btnUpdatePlayers.Visibility = Visibility.Collapsed;
             _btnUpdatePlayers.ToolTip = "Atualizar remotamente o VKS Player conectado ou os marcados na lista";
             _btnUpdatePlayers.Click += (s, e) => RunSafeAsync(() => StartRemotePlayerUpdateAsync(), "Atualização remota");
             rightHdrBtns.Children.Add(_btnUpdatePlayers);
@@ -6772,6 +6773,7 @@ namespace VideoKioskSync.Client
                         }
                     });
                     AppendDiscoveredPlayersToPlaylist();
+                    if (_btnUpdatePlayers != null) _btnUpdatePlayers.Visibility = Visibility.Collapsed;
                     UpdateUploadButtonState();
                     return;
                 }
@@ -6785,6 +6787,7 @@ namespace VideoKioskSync.Client
                 int startIdx = 0;
                 int endIdx = saved.Count;
                 int selectedIdx = -1;
+                bool anyOutdatedPlayer = false;
 
                 for (int i = startIdx; i < endIdx; i++)
                 {
@@ -6970,6 +6973,7 @@ namespace VideoKioskSync.Client
                                          AppInfo.CompareVersions(availPlayerVer, knownTotemVer) > 0;
                     if (totemOutdated && !isTokenRevoked)
                     {
+                        anyOutdatedPlayer = true;
                         var updRowEntry = entry;
                         var updRowExe = availPlayerExe;
                         var btnRowUpdate = UiStyles.CreatePrimaryButton("Atualizar", 20, UiStyles.IconUpload);
@@ -7542,6 +7546,10 @@ namespace VideoKioskSync.Client
                 }
 
                 AppendDiscoveredPlayersToPlaylist();
+                if (_btnUpdatePlayers != null)
+                {
+                    _btnUpdatePlayers.Visibility = anyOutdatedPlayer ? Visibility.Visible : Visibility.Collapsed;
+                }
 
                 if (selectedIdx >= 0 && selectedIdx < _lstTotemsPlaylist.Items.Count)
                 {

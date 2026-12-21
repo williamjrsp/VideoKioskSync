@@ -378,19 +378,7 @@ namespace VideoKioskSync
                 int retryMin;
                 if (!TryConsumeManualCheckSlot(out retryMin))
                 {
-                    string limitMsg = string.Format(
-                        "Limite de {0} verificações por hora atingido. Tente novamente em {1} min.",
-                        MaxManualChecksPerHour,
-                        retryMin);
-                    if (IsUpdateReady)
-                    {
-                        StatusMessage = limitMsg;
-                        RaiseStateChanged();
-                    }
-                    else
-                    {
-                        SetState(UpdateState.Error, limitMsg, limitMsg);
-                    }
+                    // Limite atingido: não consulta o GitHub e não exibe aviso de limite ao usuário.
                     return;
                 }
             }

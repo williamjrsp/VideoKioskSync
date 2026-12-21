@@ -2552,8 +2552,8 @@ namespace VideoKioskSyncTests {
                         "UpdateManager permitiu exatamente 3 verificacoes manuais dentro de 1 hora");
 
                     rlMgr.CheckAndDownloadAsync(false, true).GetAwaiter().GetResult();
-                    Assert(apiCalls == 3 && rlMgr.State == UpdateState.Error && rlMgr.StatusMessage.Contains("3 verificações"),
-                        "UpdateManager bloqueou a 4a verificacao manual sem chamar o GitHub");
+                    Assert(apiCalls == 3 && rlMgr.State == UpdateState.UpToDate && !rlMgr.StatusMessage.Contains("Limite"),
+                        "UpdateManager bloqueou a 4a verificacao manual silenciosamente sem chamar o GitHub nem exibir aviso de limite");
                 }
                 // Persistencia apos recriar UpdateManager e liberacao apos 1 hora
                 using (var rlMgr2 = new UpdateManager(true, rlDir, () => false, null, () => fakeNow.AddMinutes(30))) {

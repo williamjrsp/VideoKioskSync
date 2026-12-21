@@ -10,5 +10,5 @@
 
 ---
 - **Versao completa:** `1.1.2.211226`
-- **Player:** `VKSPlayer_v1.1.2.exe` (SHA-256: `ebf434c2cdd163f33ed13eee2509126bd3149eb866854de7a490690cf4f72295`)
-- **Remote:** `VKSRemote_v1.1.2.exe` (SHA-256: `6202a21c48c76c6160f4228541a2fa23492275e0850caedad1d83f512b10b53f`)
+- **Player:** `VKSPlayer_v1.1.2.exe` (SHA-256: `e9415691ee42ad88d881a3320f8e960626229d8bfbec032526a1401ccf5ce46b`)
+- **Remote:** `VKSRemote_v1.1.2.exe` (SHA-256: `7db0fa4c94ad8814ad6b31fb5f06e397d3aa96bbfd27b3ed1571a75f0c0a7ccf`)
