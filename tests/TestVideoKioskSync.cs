@@ -2503,6 +2503,76 @@ namespace VideoKioskSyncTests {
                     Assert(mgr.State == UpdateState.Ready && downloadCalls == 2,
                         "UpdateManager baixou novamente quando forceDownload=true");
                 }
+
+                // 4) Limpeza da pasta updates (mantem no maximo 1 executavel + remove temporarios)
+                string cleanDir = Path.Combine(tempUpdDir, "clean_test");
+                string cleanCache = Path.Combine(cleanDir, "player_cache");
+                Directory.CreateDirectory(cleanCache);
+                string oldUpdater = Path.Combine(cleanDir, "vks_updater_old.exe");
+                string tmpFile = Path.Combine(cleanDir, "dl_abc.tmp");
+                string oldExe = Path.Combine(cleanDir, "old_staged.exe");
+                string newExe = Path.Combine(cleanDir, "staged_VideoKioskSyncPlayer.exe");
+                File.WriteAllBytes(oldUpdater, new byte[] { 1, 2 });
+                File.WriteAllBytes(tmpFile, new byte[] { 1, 2 });
+                File.WriteAllBytes(oldExe, new byte[] { 1, 2 });
+                File.WriteAllBytes(newExe, new byte[] { 1, 2 });
+                File.SetLastWriteTimeUtc(oldExe, DateTime.UtcNow.AddHours(-2));
+                File.SetLastWriteTimeUtc(newExe, DateTime.UtcNow);
+                string cacheOld = Path.Combine(cleanCache, "old_player.exe");
+                string cacheNew = Path.Combine(cleanCache, "VideoKioskSyncPlayer.exe");
+                File.WriteAllBytes(cacheOld, new byte[] { 1, 2 });
+                File.WriteAllBytes(cacheNew, new byte[] { 1, 2 });
+                File.SetLastWriteTimeUtc(cacheOld, DateTime.UtcNow.AddHours(-2));
+                File.SetLastWriteTimeUtc(cacheNew, DateTime.UtcNow);
+
+                UpdateManager.CleanupUpdatesDirectory(cleanDir, newExe);
+                Assert(!File.Exists(oldUpdater) && !File.Exists(tmpFile) && !File.Exists(oldExe) && File.Exists(newExe),
+                    "CleanupUpdatesDirectory removeu temporarios/antigos e manteve apenas 1 executavel em updates");
+                Assert(!File.Exists(cacheOld) && File.Exists(cacheNew),
+                    "CleanupUpdatesDirectory manteve apenas 1 executavel em player_cache");
+
+                // 5) Rate limit de 3 verificacoes manuais por hora (persistido)
+                string rlDir = Path.Combine(tempUpdDir, "rl_test");
+                Directory.CreateDirectory(rlDir);
+                DateTime fakeNow = new DateTime(2026, 12, 21, 10, 0, 0, DateTimeKind.Utc);
+                int apiCalls = 0;
+                using (var rlMgr = new UpdateManager(true, rlDir, () => false, null)) {
+                    rlMgr.UtcNowOverride = () => fakeNow;
+                    rlMgr.CurrentVersionOverride = "1.1.0.211226";
+                    rlMgr.CheckReleaseOverride = (out GitHubReleaseInfo info, out string err) => {
+                        apiCalls++;
+                        err = null;
+                        info = new GitHubReleaseInfo { Version = "1.1.0.211226" };
+                        return true;
+                    };
+                    rlMgr.CheckAndDownloadAsync(false, true).GetAwaiter().GetResult();
+                    rlMgr.CheckAndDownloadAsync(false, true).GetAwaiter().GetResult();
+                    rlMgr.CheckAndDownloadAsync(false, true).GetAwaiter().GetResult();
+                    Assert(apiCalls == 3 && rlMgr.RemainingManualChecksThisHour == 0,
+                        "UpdateManager permitiu exatamente 3 verificacoes manuais dentro de 1 hora");
+
+                    rlMgr.CheckAndDownloadAsync(false, true).GetAwaiter().GetResult();
+                    Assert(apiCalls == 3 && rlMgr.State == UpdateState.Error && rlMgr.StatusMessage.Contains("3 verificações"),
+                        "UpdateManager bloqueou a 4a verificacao manual sem chamar o GitHub");
+                }
+                // Persistencia apos recriar UpdateManager e liberacao apos 1 hora
+                using (var rlMgr2 = new UpdateManager(true, rlDir, () => false, null, () => fakeNow.AddMinutes(30))) {
+                    rlMgr2.CurrentVersionOverride = "1.1.0.211226";
+                    rlMgr2.CheckReleaseOverride = (out GitHubReleaseInfo info, out string err) => {
+                        apiCalls++;
+                        err = null;
+                        info = new GitHubReleaseInfo { Version = "1.1.0.211226" };
+                        return true;
+                    };
+                    rlMgr2.CheckAndDownloadAsync(false, true).GetAwaiter().GetResult();
+                    Assert(apiCalls == 3,
+                        "UpdateManager manteve o limite de 3 verificacoes por hora apos reiniciar o app");
+
+                    rlMgr2.UtcNowOverride = () => fakeNow.AddMinutes(61);
+                    rlMgr2.CheckAndDownloadAsync(false, true).GetAwaiter().GetResult();
+                    Assert(apiCalls == 4,
+                        "UpdateManager liberou nova verificacao manual apos 1 hora");
+                }
             } finally {
                 try { if (Directory.Exists(tempUpdDir)) Directory.Delete(tempUpdDir, true); } catch { }
             }

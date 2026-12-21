@@ -3346,7 +3346,7 @@ namespace VideoKioskSync {
 
             btnRestartUpd.Click += (s, e) => ApplyReadyUpdate(dlg);
             btnCheckUpdNow.Click += async (s, e) => {
-                if (_updateManager != null) await _updateManager.CheckAndDownloadAsync(false);
+                if (_updateManager != null) await _updateManager.CheckAndDownloadAsync(false, true);
             };
             btnReleaseNotes.Click += (s, e) => ShowReleaseNotesDialog(dlg);
             btnForceUpd.Click += async (s, e) => {
@@ -3358,7 +3358,7 @@ namespace VideoKioskSync {
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Question);
                 if (ans != MessageBoxResult.Yes) return;
-                await _updateManager.CheckAndDownloadAsync(true);
+                await _updateManager.CheckAndDownloadAsync(true, true);
                 if (_updateManager.IsUpdateReady) {
                     ApplyReadyUpdate(dlg);
                 }

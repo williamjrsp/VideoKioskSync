@@ -6103,7 +6103,7 @@ namespace VideoKioskSync.Client
                 btnRestartUpd.Click += (s, e) => ApplyReadyRemoteUpdate(this);
                 btnCheckUpd.Click += async (s, e) =>
                 {
-                    if (_updateManager != null) await _updateManager.CheckAndDownloadAsync(false);
+                    if (_updateManager != null) await _updateManager.CheckAndDownloadAsync(false, true);
                 };
                 btnReleaseNotes.Click += (s, e) => ShowRemoteReleaseNotesDialog(this);
                 btnForceUpd.Click += async (s, e) =>
@@ -6116,7 +6116,7 @@ namespace VideoKioskSync.Client
                         MessageBoxButton.YesNo,
                         MessageBoxImage.Question);
                     if (ans != MessageBoxResult.Yes) return;
-                    await _updateManager.CheckAndDownloadAsync(true);
+                    await _updateManager.CheckAndDownloadAsync(true, true);
                     if (_updateManager.IsUpdateReady)
                     {
                         ApplyReadyRemoteUpdate(this);

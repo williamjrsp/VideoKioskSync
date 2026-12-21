@@ -537,15 +537,21 @@ namespace VideoKioskSync
         {
             try
             {
-                string[] files = Directory.GetFiles(updatesDir, "vks_updater_*.exe");
-                for (int i = 0; i < files.Length; i++)
+                string[] patterns = new string[] {
+                    "vks_updater_*.exe",
+                    "vks_*update_*.ps1",
+                    "dl_*.tmp",
+                    "gh_*",
+                    "vks_player_staged_*.exe",
+                    "vks_remote_staged_*.exe"
+                };
+                for (int p = 0; p < patterns.Length; p++)
                 {
-                    try { File.Delete(files[i]); } catch { }
-                }
-                string[] oldScripts = Directory.GetFiles(updatesDir, "vks_*update_*.ps1");
-                for (int i = 0; i < oldScripts.Length; i++)
-                {
-                    try { File.Delete(oldScripts[i]); } catch { }
+                    string[] files = Directory.GetFiles(updatesDir, patterns[p]);
+                    for (int i = 0; i < files.Length; i++)
+                    {
+                        try { File.Delete(files[i]); } catch { }
+                    }
                 }
             }
             catch { }
