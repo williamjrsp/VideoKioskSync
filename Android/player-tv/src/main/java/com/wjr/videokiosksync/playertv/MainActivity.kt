@@ -1,0 +1,1479 @@
+package com.wjr.videokiosksync.playertv
+
+import android.Manifest
+import android.app.UiModeManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.net.Uri
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.KeyEvent
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.VisibilityOff
+import androidx.compose.material.icons.rounded.VolumeOff
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import com.wjr.videokiosksync.playertv.core.PairingService
+import com.wjr.videokiosksync.playertv.core.PlaybackSnapshot
+import com.wjr.videokiosksync.playertv.core.PlayerController
+import com.wjr.videokiosksync.playertv.core.PlaylistManager
+import com.wjr.videokiosksync.playertv.core.SessionManager
+import com.wjr.videokiosksync.playertv.data.PlayerConfig
+import com.wjr.videokiosksync.playertv.network.ApiRouter
+import com.wjr.videokiosksync.playertv.network.DiscoveryService
+import com.wjr.videokiosksync.playertv.network.EmbeddedHttpServer
+import com.wjr.videokiosksync.playertv.network.TlsCertificateManager
+import com.wjr.videokiosksync.playertv.service.PlayerForegroundService
+import java.io.File
+import java.util.Locale
+
+class MainActivity : ComponentActivity(), PlayerController {
+
+    private lateinit var config: PlayerConfig
+    private lateinit var playlist: PlaylistManager
+    private lateinit var pairingService: PairingService
+    private lateinit var sessionManager: SessionManager
+    private var httpServer: EmbeddedHttpServer? = null
+    private var discoveryService: DiscoveryService? = null
+    private var exoPlayer: ExoPlayer? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var imageSlideRunnable: Runnable? = null
+    private var statusPollRunnable: Runnable? = null
+    private var pinAutoHideRunnable: Runnable? = null
+    private var mediaControlsAutoHideRunnable: Runnable? = null
+    private var exitHintAutoHideRunnable: Runnable? = null
+
+    // UI State
+    private var currentMediaPath by mutableStateOf("")
+    private var currentIsImage by mutableStateOf(false)
+    private var isPlayingState by mutableStateOf(false)
+    private var isMutedState by mutableStateOf(false)
+    private var rotationDegrees by mutableFloatStateOf(0f)
+    private var showAdminPanel by mutableStateOf(false)
+    private var showMediaControls by mutableStateOf(false)
+    private var exitHintVisible by mutableStateOf(false)
+    private var lastBackPressMs = 0L
+    private var hasShownInitialControls = false
+    private var showPinOsd by mutableStateOf(true)
+    private var pinOsdUserDisabled by mutableStateOf(false)
+    private var playbackProgressText by mutableStateOf("00:00 / 00:00")
+    private var playbackProgressRatio by mutableFloatStateOf(0f)
+    private var currentPinState by mutableStateOf("----")
+    private var totemNameState by mutableStateOf("VKS TV")
+    private var ipPortState by mutableStateOf("127.0.0.1:${AppInfo.DEFAULT_HTTP_PORT}")
+    private var sessionStatusText by mutableStateOf("Sessão Livre (Aguardando Conexão/Pareamento)")
+    private var sessionStatusIsWarn by mutableStateOf(false)
+    private var playlistModeState by mutableStateOf(false)
+    private var startupModeState by mutableStateOf("Kiosk")
+    private var mediaItemsState by mutableStateOf<List<com.wjr.videokiosksync.playertv.model.MediaItem>>(emptyList())
+    private var uploadStatusText by mutableStateOf<String?>(null)
+    private var uploadPercent by mutableIntStateOf(0)
+    private var requestedAllFilesAccess = false
+
+    private val storagePermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        syncPublicDownloadsFolderIfWritable()
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableImmersiveFullscreen()
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        acquirePowerAndWifiLocks()
+
+        config = PlayerConfig.fromContext(this)
+        playlist = PlaylistManager(config.folderPath)
+        pairingService = PairingService(config)
+        sessionManager = SessionManager()
+
+        currentPinState = pairingService.getCurrentPin()
+        totemNameState = config.totemName
+        isMutedState = config.muted
+        playlistModeState = config.playlistMode
+        startupModeState = config.startupMode
+        mediaItemsState = playlist.getMediaItems()
+
+        pairingService.addPinChangedListener { newPin ->
+            mainHandler.post {
+                currentPinState = newPin
+                if (!pinOsdUserDisabled) {
+                    showPinOsd = true
+                    schedulePinOsdAutoHide()
+                }
+            }
+        }
+        sessionManager.addSessionStateChangedListener { _, _ ->
+            mainHandler.post { refreshSessionStatusUi() }
+        }
+
+        val player = ExoPlayer.Builder(this).build().apply {
+            volume = if (config.muted) 0f else 1f
+            repeatMode = if (config.playlistMode) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+            addListener(object : Player.Listener {
+                override fun onIsPlayingChanged(isPlaying: Boolean) {
+                    isPlayingState = isPlaying
+                }
+
+                override fun onPlaybackStateChanged(playbackState: Int) {
+                    if (playbackState == Player.STATE_ENDED && config.playlistMode) {
+                        playNext()
+                    }
+                }
+
+                override fun onPlayerError(error: PlaybackException) {
+                    mainHandler.postDelayed({
+                        if (!isDestroyed && !isFinishing) {
+                            playNext()
+                        }
+                    }, 2_000L)
+                }
+            })
+        }
+        exoPlayer = player
+
+        val tlsManager = TlsCertificateManager.loadOrCreate(config.totemId)
+        config.runtimeCertFingerprint = tlsManager.certFingerprintSha256
+
+        val router = ApiRouter(config, pairingService, sessionManager, playlist, this)
+        val server = EmbeddedHttpServer(router, tlsManager.sslServerSocketFactory)
+        val (boundPort, _) = server.startWithFallback(config.httpPort, 10)
+        config.runtimeHttpPort = boundPort
+        httpServer = server
+
+        ipPortState = "${AppInfo.getLocalLanIpAddress()}:${config.effectiveHttpPort}"
+
+        discoveryService = DiscoveryService(config, this).also { it.start() }
+        PlayerForegroundService.start(this)
+
+        startStatusPollLoop()
+        ensurePublicDownloadsFolderAccess()
+
+        val initialFile = config.lastVideoPath.takeIf { it.isNotBlank() && File(it).exists() }
+            ?: playlist.currentFile?.absolutePath
+        if (!initialFile.isNullOrBlank()) {
+            playFile(initialFile)
+            hasShownInitialControls = true
+            showFullscreenMediaControls(2_500L)
+            if (!pinOsdUserDisabled) {
+                schedulePinOsdAutoHide()
+            }
+        } else {
+            showAdminPanel = true
+        }
+
+        setContent {
+            VksTvPlayerRoot(player)
+        }
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) enableImmersiveFullscreen()
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN) {
+            when (event.keyCode) {
+                KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
+                    showAdminPanel = !showAdminPanel
+                    if (showAdminPanel) hideFullscreenMediaControls()
+                    return true
+                }
+                KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                    val now = android.os.SystemClock.elapsedRealtime()
+                    if (now - lastBackPressMs <= 2_000L) {
+                        finish()
+                        return true
+                    }
+                    lastBackPressMs = now
+                    showExitHint()
+                    showAdminPanel = !showAdminPanel
+                    if (showAdminPanel) {
+                        hideFullscreenMediaControls()
+                    } else if (!hasShownInitialControls && currentMediaPath.isNotBlank()) {
+                        hasShownInitialControls = true
+                        showFullscreenMediaControls(2_500L)
+                    }
+                    return true
+                }
+                KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
+                    if (!showAdminPanel) {
+                        if (!showMediaControls) {
+                            showFullscreenMediaControls(5_000L)
+                            return true
+                        }
+                        showFullscreenMediaControls(5_000L)
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_UP -> {
+                    if (!showAdminPanel) {
+                        showFullscreenMediaControls(5_000L)
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_DOWN -> {
+                    if (!showAdminPanel) {
+                        if (showMediaControls) {
+                            hideFullscreenMediaControls()
+                        } else {
+                            showFullscreenMediaControls(5_000L)
+                        }
+                        return true
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_RIGHT -> {
+                    if (!showAdminPanel) {
+                        if (showMediaControls) {
+                            showFullscreenMediaControls(5_000L)
+                        } else {
+                            playNext()
+                            return true
+                        }
+                    }
+                }
+                KeyEvent.KEYCODE_DPAD_LEFT -> {
+                    if (!showAdminPanel) {
+                        if (showMediaControls) {
+                            showFullscreenMediaControls(5_000L)
+                        } else {
+                            playPrevious()
+                            return true
+                        }
+                    }
+                }
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                    if (isPlayingState) pause() else play()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                    playNext()
+                    return true
+                }
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                    playPrevious()
+                    return true
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun isTvDevice(): Boolean {
+        val uiModeManager = getSystemService(UI_MODE_SERVICE) as? UiModeManager
+        return uiModeManager?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
+    }
+
+    private fun enableImmersiveFullscreen() {
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        val controller = WindowInsetsControllerCompat(window, window.decorView)
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        controller.hide(WindowInsetsCompat.Type.systemBars())
+    }
+
+    private fun startStatusPollLoop() {
+        val r = object : Runnable {
+            override fun run() {
+                ipPortState = "${AppInfo.getLocalLanIpAddress()}:${config.effectiveHttpPort}"
+                refreshSessionStatusUi()
+                val p = exoPlayer
+                if (!currentIsImage && p != null && currentMediaPath.isNotBlank()) {
+                    val posSec = (p.currentPosition.coerceAtLeast(0L)) / 1000L
+                    val durSec = if (p.duration > 0L) p.duration / 1000L else 0L
+                    playbackProgressText = "${formatSeconds(posSec)} / ${formatSeconds(durSec)}"
+                    playbackProgressRatio = if (durSec > 0L) (posSec.toFloat() / durSec.toFloat()).coerceIn(0f, 1f) else 0f
+                } else {
+                    playbackProgressText = if (currentIsImage && currentMediaPath.isNotBlank()) "Imagem" else "00:00 / 00:00"
+                    playbackProgressRatio = 0f
+                }
+                mainHandler.postDelayed(this, 1000L)
+            }
+        }
+        statusPollRunnable = r
+        mainHandler.post(r)
+    }
+
+    private fun refreshSessionStatusUi() {
+        val active = sessionManager.isSessionActive
+        val grace = if (active) 0 else sessionManager.priorityGraceRemainingSeconds
+        sessionStatusIsWarn = active || grace > 0
+        sessionStatusText = when {
+            active -> {
+                val name = sessionManager.activeClientName ?: "Usuario1"
+                val meta = listOfNotNull(sessionManager.activeClientHostname, sessionManager.activeClientIp)
+                    .filter { it.isNotBlank() }
+                if (meta.isNotEmpty()) "Conectado: $name (${meta.joinToString(" • ")})" else "Conectado: $name"
+            }
+            grace > 0 -> "Aguardando reconexão prioritária (${grace}s)"
+            else -> "Sessão Livre (Aguardando Conexão/Pareamento)"
+        }
+    }
+
+    // -------------------------------------------------------------
+    // Implementação de PlayerController
+    // -------------------------------------------------------------
+
+    override fun getPlaybackSnapshot(): PlaybackSnapshot {
+        var playing = false
+        var pos = 0.0
+        var dur = 0.0
+        if (currentIsImage) {
+            playing = isPlayingState
+        } else {
+            val latch = java.util.concurrent.CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    val p = exoPlayer
+                    if (p != null) {
+                        playing = p.isPlaying
+                        pos = (p.currentPosition.coerceAtLeast(0L)) / 1000.0
+                        val d = p.duration
+                        dur = if (d > 0L) d / 1000.0 else 0.0
+                    }
+                } finally {
+                    latch.countDown()
+                }
+            }
+            try { latch.await(400, java.util.concurrent.TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+        }
+        val fileName = if (currentMediaPath.isNotBlank()) File(currentMediaPath).name else ""
+        return PlaybackSnapshot(
+            isPlaying = playing,
+            currentFile = currentMediaPath,
+            currentFileName = fileName,
+            positionSeconds = pos,
+            durationSeconds = dur,
+            isMuted = isMutedState
+        )
+    }
+
+    override fun play() {
+        mainHandler.post {
+            if (currentMediaPath.isBlank()) {
+                val first = playlist.currentFile?.absolutePath
+                if (!first.isNullOrBlank()) {
+                    playFile(first)
+                    return@post
+                }
+            }
+            if (currentIsImage) {
+                isPlayingState = true
+                scheduleImageSlideIfNeeded()
+            } else {
+                exoPlayer?.play()
+            }
+        }
+    }
+
+    override fun pause() {
+        mainHandler.post {
+            if (currentIsImage) {
+                isPlayingState = false
+                cancelImageSlide()
+            } else {
+                exoPlayer?.pause()
+            }
+        }
+    }
+
+    override fun stop() {
+        mainHandler.post {
+            cancelImageSlide()
+            exoPlayer?.stop()
+            exoPlayer?.clearMediaItems()
+            isPlayingState = false
+            currentMediaPath = ""
+            currentIsImage = false
+            if (!pinOsdUserDisabled) showPinOsd = true
+            cancelPinOsdAutoHide()
+        }
+    }
+
+    override fun playNext() {
+        val next = playlist.next() ?: return
+        config.lastVideoPath = next.absolutePath
+        config.save()
+        playFile(next.absolutePath)
+    }
+
+    override fun playPrevious() {
+        val prev = playlist.previous() ?: return
+        config.lastVideoPath = prev.absolutePath
+        config.save()
+        playFile(prev.absolutePath)
+    }
+
+    override fun playFile(filePath: String) {
+        mainHandler.post {
+            val file = File(filePath)
+            if (!file.exists()) return@post
+            cancelImageSlide()
+            currentMediaPath = file.absolutePath
+            mediaItemsState = playlist.getMediaItems()
+            showAdminPanel = false
+
+            if (AppInfo.isImageFile(file.name)) {
+                exoPlayer?.stop()
+                exoPlayer?.clearMediaItems()
+                currentIsImage = true
+                isPlayingState = true
+                scheduleImageSlideIfNeeded()
+            } else {
+                currentIsImage = false
+                val p = exoPlayer ?: return@post
+                p.repeatMode = if (config.playlistMode) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+                p.volume = if (config.muted) 0f else 1f
+                p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                p.prepare()
+                p.playWhenReady = true
+            }
+        }
+    }
+
+    override fun setMuted(muted: Boolean) {
+        mainHandler.post {
+            isMutedState = muted
+            exoPlayer?.volume = if (muted) 0f else 1f
+        }
+    }
+
+    override fun closeKiosk() {
+        mainHandler.post {
+            pause()
+            showAdminPanel = true
+        }
+    }
+
+    override fun applyLoopMode(playlistMode: Boolean) {
+        mainHandler.post {
+            playlistModeState = playlistMode
+            exoPlayer?.repeatMode = if (playlistMode) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+            if (currentIsImage && isPlayingState) {
+                scheduleImageSlideIfNeeded()
+            }
+        }
+    }
+
+    override fun applyStartupMode(startupMode: String) {
+        mainHandler.post {
+            startupModeState = startupMode
+        }
+    }
+
+    override fun onFolderChanged(newFolderPath: String) {
+        mainHandler.post {
+            mediaItemsState = playlist.getMediaItems()
+        }
+    }
+
+    override fun onTotemRenamed(newName: String) {
+        mainHandler.post {
+            totemNameState = newName
+        }
+    }
+
+    override fun onUploadProgress(fileName: String, percent: Int, completed: Boolean, error: String?) {
+        mainHandler.post {
+            if (!error.isNullOrBlank()) {
+                uploadStatusText = "Erro no envio ($fileName): $error"
+                mainHandler.postDelayed({ uploadStatusText = null }, 4000L)
+            } else if (completed) {
+                mediaItemsState = playlist.getMediaItems()
+                uploadPercent = 100
+                uploadStatusText = "Recebido: $fileName"
+                mainHandler.postDelayed({ uploadStatusText = null }, 3000L)
+            } else {
+                uploadPercent = percent
+                uploadStatusText = "Recebendo $fileName ($percent%)..."
+            }
+        }
+    }
+
+    private fun scheduleImageSlideIfNeeded() {
+        cancelImageSlide()
+        if (!config.playlistMode || playlist.count <= 1) return
+        val r = Runnable {
+            if (currentIsImage && isPlayingState && config.playlistMode) {
+                playNext()
+            }
+        }
+        imageSlideRunnable = r
+        mainHandler.postDelayed(r, config.imageSlideSeconds * 1000L)
+    }
+
+    private fun cancelImageSlide() {
+        imageSlideRunnable?.let { mainHandler.removeCallbacks(it) }
+        imageSlideRunnable = null
+    }
+
+    private fun schedulePinOsdAutoHide() {
+        cancelPinOsdAutoHide()
+        val r = Runnable {
+            if (currentMediaPath.isNotBlank() && !showAdminPanel) {
+                showPinOsd = false
+            }
+        }
+        pinAutoHideRunnable = r
+        mainHandler.postDelayed(r, 15_000L)
+    }
+
+    private fun cancelPinOsdAutoHide() {
+        pinAutoHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        pinAutoHideRunnable = null
+    }
+
+    private fun showFullscreenMediaControls(durationMs: Long = 5_000L) {
+        mediaControlsAutoHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        showMediaControls = true
+        val r = Runnable { showMediaControls = false }
+        mediaControlsAutoHideRunnable = r
+        mainHandler.postDelayed(r, durationMs)
+    }
+
+    private fun hideFullscreenMediaControls() {
+        mediaControlsAutoHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        mediaControlsAutoHideRunnable = null
+        showMediaControls = false
+    }
+
+    private fun showExitHint() {
+        exitHintAutoHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        exitHintVisible = true
+        val r = Runnable { exitHintVisible = false }
+        exitHintAutoHideRunnable = r
+        mainHandler.postDelayed(r, 2_000L)
+    }
+
+    private fun formatSeconds(sec: Long): String {
+        val m = sec / 60L
+        val s = sec % 60L
+        return String.format(Locale.US, "%02d:%02d", m, s)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        enableImmersiveFullscreen()
+        syncPublicDownloadsFolderIfWritable()
+    }
+
+    private fun ensurePublicDownloadsFolderAccess() {
+        val publicDir = PlayerConfig.publicDownloadsMediaDir()
+        if (PlayerConfig.isDirWritable(publicDir)) {
+            syncPublicDownloadsFolderIfWritable()
+            return
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (!Environment.isExternalStorageManager() && !requestedAllFilesAccess) {
+                requestedAllFilesAccess = true
+                try {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                } catch (_: Exception) {
+                    try {
+                        startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                    } catch (_: Exception) {
+                    }
+                }
+            }
+        } else {
+            val needWrite = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.WRITE_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+            val needRead = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.READ_EXTERNAL_STORAGE
+            ) != PackageManager.PERMISSION_GRANTED
+            if (needWrite || needRead) {
+                storagePermissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
+                        Manifest.permission.READ_EXTERNAL_STORAGE
+                    )
+                )
+            }
+        }
+    }
+
+    private fun syncPublicDownloadsFolderIfWritable() {
+        if (!::config.isInitialized || !::playlist.isInitialized) return
+        val publicDir = PlayerConfig.publicDownloadsMediaDir()
+        if (!PlayerConfig.isDirWritable(publicDir)) return
+        val currentPath = playlist.getFolderPath()
+        val isFallback = currentPath.contains("/Android/data/", ignoreCase = true) ||
+            currentPath.contains("/files/media", ignoreCase = true) ||
+            currentPath.isBlank()
+        if (isFallback && !currentPath.equals(publicDir.absolutePath, ignoreCase = true)) {
+            config.folderPath = publicDir.absolutePath
+            config.save()
+            playlist.setFolder(publicDir.absolutePath)
+            mediaItemsState = playlist.getMediaItems()
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        cancelImageSlide()
+        cancelPinOsdAutoHide()
+        hideFullscreenMediaControls()
+        exitHintAutoHideRunnable?.let { mainHandler.removeCallbacks(it) }
+        statusPollRunnable?.let { mainHandler.removeCallbacks(it) }
+        discoveryService?.stop()
+        httpServer?.stop()
+        exoPlayer?.release()
+        exoPlayer = null
+        releasePowerAndWifiLocks()
+    }
+
+    private fun acquirePowerAndWifiLocks() {
+        try {
+            val pm = getSystemService(POWER_SERVICE) as? PowerManager
+            if (pm != null && wakeLock == null) {
+                wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VKS:PlayerWakeLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        } catch (_: Exception) {
+        }
+        try {
+            val wm = applicationContext.getSystemService(WIFI_SERVICE) as? WifiManager
+            if (wm != null && wifiLock == null) {
+                @Suppress("DEPRECATION")
+                wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "VKS:PlayerWifiLock").apply {
+                    setReferenceCounted(false)
+                    acquire()
+                }
+            }
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun releasePowerAndWifiLocks() {
+        try {
+            if (wakeLock?.isHeld == true) wakeLock?.release()
+        } catch (_: Exception) {
+        }
+        wakeLock = null
+        try {
+            if (wifiLock?.isHeld == true) wifiLock?.release()
+        } catch (_: Exception) {
+        }
+        wifiLock = null
+    }
+
+    // -------------------------------------------------------------
+    // UI Compose para Android TV (Fullscreen + OSD + Painel Admin D-Pad)
+    // -------------------------------------------------------------
+
+    @Composable
+    private fun VksTvPlayerRoot(player: ExoPlayer) {
+        val isTv = remember { isTvDevice() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .pointerInput(showAdminPanel, showMediaControls) {
+                    detectTapGestures(
+                        onTap = {
+                            if (!showAdminPanel) {
+                                if (showMediaControls) {
+                                    hideFullscreenMediaControls()
+                                } else {
+                                    showFullscreenMediaControls(5_000L)
+                                }
+                            }
+                        }
+                    )
+                }
+        ) {
+            if (currentMediaPath.isNotBlank()) {
+                if (currentIsImage) {
+                    AsyncImage(
+                        model = File(currentMediaPath),
+                        contentDescription = File(currentMediaPath).name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .rotate(rotationDegrees)
+                    )
+                } else {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                this.player = player
+                                useController = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                layoutParams = FrameLayout.LayoutParams(
+                                    FrameLayout.LayoutParams.MATCH_PARENT,
+                                    FrameLayout.LayoutParams.MATCH_PARENT
+                                )
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .rotate(rotationDegrees)
+                    )
+                }
+            } else {
+                // Tela Standby estilo KioskPlayerWindow (Totem + IP:Porta + PIN)
+                Surface(
+                    color = Color(0xFF0F172A),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, Color(0xFF334155)),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(36.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 36.dp, vertical = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "VKS Player TV — $totemNameState",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 28.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = "LAN: $ipPortState  •  UDP: ${config.discoveryPort}",
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 15.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        Text(
+                            text = "PIN: ${currentPinState.chunked(1).joinToString(" ")}",
+                            color = Color(0xFF38BDF8),
+                            fontSize = 36.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Spacer(Modifier.height(14.dp))
+                        Text(
+                            text = "Toque na tela ou pressione OK / Menu para abrir o painel.",
+                            color = Color(0xFF94A3B8),
+                            fontSize = 14.sp
+                        )
+                        Spacer(Modifier.height(16.dp))
+                        TvActionButton("Abrir Painel", isPrimary = true) {
+                            showAdminPanel = true
+                        }
+                    }
+                }
+            }
+
+            // OSD discreto no canto superior direito (Player em destaque, PIN em destaque, IP:Porta menor abaixo)
+            if (showPinOsd && !showAdminPanel && currentMediaPath.isNotBlank()) {
+                Surface(
+                    color = Color(0x8C0F172A),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.dp, Color(0x66334155)),
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(18.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = "Player: $totemNameState",
+                            color = Color.White,
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = currentPinState.chunked(1).joinToString(" "),
+                            color = Color(0xFF38BDF8),
+                            fontSize = 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = ipPortState,
+                            color = Color(0xFF94A3B8),
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+
+            // Controles de mídia em tela cheia (2.5s na abertura inicial, 5s via OK/Cima/Toque; Baixo oculta)
+            if (!showAdminPanel && showMediaControls) {
+                FullscreenMediaControlsBar(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = 24.dp, vertical = 24.dp)
+                )
+            }
+
+            // Painel Administrativo Híbrido (TV D-Pad + Celular/Tablet Touch)
+            if (showAdminPanel) {
+                AdminOverlayPanel(isTv = isTv)
+            }
+
+            // Aviso de saída ao pressionar Voltar 1x (2º toque em até 2s fecha o app)
+            if (exitHintVisible) {
+                Surface(
+                    color = Color(0xE60F172A),
+                    shape = RoundedCornerShape(20.dp),
+                    border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 20.dp)
+                ) {
+                    Text(
+                        text = "Pressione Voltar novamente para sair",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp)
+                    )
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun FullscreenMediaControlsBar(modifier: Modifier = Modifier) {
+        val playFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            try {
+                playFocusRequester.requestFocus()
+            } catch (_: Exception) {
+            }
+        }
+
+        Surface(
+            color = Color(0xDE0F172A),
+            shape = RoundedCornerShape(14.dp),
+            border = BorderStroke(1.dp, Color(0xFF334155)),
+            modifier = modifier
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TvIconButton(Icons.Rounded.SkipPrevious, "Anterior") {
+                        showFullscreenMediaControls(5_000L)
+                        playPrevious()
+                    }
+                    TvIconButton(
+                        icon = if (isPlayingState) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        contentDescription = if (isPlayingState) "Pausar" else "Play",
+                        isPrimary = true,
+                        modifier = Modifier.focusRequester(playFocusRequester)
+                    ) {
+                        showFullscreenMediaControls(5_000L)
+                        if (isPlayingState) pause() else play()
+                    }
+                    TvIconButton(Icons.Rounded.Stop, "Parar") {
+                        hideFullscreenMediaControls()
+                        stop()
+                    }
+                    TvIconButton(Icons.Rounded.SkipNext, "Próximo") {
+                        showFullscreenMediaControls(5_000L)
+                        playNext()
+                    }
+                    TvIconButton(
+                        icon = if (isMutedState) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                        contentDescription = if (isMutedState) "Ativar Som" else "Mudo"
+                    ) {
+                        showFullscreenMediaControls(5_000L)
+                        config.muted = !isMutedState
+                        config.save()
+                        setMuted(config.muted)
+                    }
+                    TvIconButton(
+                        icon = if (showPinOsd && !pinOsdUserDisabled) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                        contentDescription = if (showPinOsd && !pinOsdUserDisabled) "Ocultar PIN" else "Exibir PIN"
+                    ) {
+                        showFullscreenMediaControls(5_000L)
+                        val currentlyVisible = showPinOsd && !pinOsdUserDisabled
+                        if (currentlyVisible) {
+                            pinOsdUserDisabled = true
+                            showPinOsd = false
+                            cancelPinOsdAutoHide()
+                        } else {
+                            pinOsdUserDisabled = false
+                            showPinOsd = true
+                            schedulePinOsdAutoHide()
+                        }
+                    }
+                    TvIconButton(Icons.Rounded.Settings, "Painel") {
+                        hideFullscreenMediaControls()
+                        showAdminPanel = true
+                    }
+                }
+                if (currentMediaPath.isNotBlank() && !currentIsImage) {
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.width(420.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        LinearProgressIndicator(
+                            progress = { playbackProgressRatio },
+                            modifier = Modifier.weight(1f).height(5.dp),
+                            color = Color(0xFF38BDF8),
+                            trackColor = Color(0xFF1E293B)
+                        )
+                        Text(
+                            text = playbackProgressText,
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 12.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalLayoutApi::class)
+    @Composable
+    private fun AdminOverlayPanel(isTv: Boolean) {
+        val initialFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(isTv) {
+            if (isTv) {
+                try {
+                    initialFocusRequester.requestFocus()
+                } catch (_: Exception) {
+                }
+            }
+        }
+
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xD9020617))
+        ) {
+            val isCompact = maxWidth < 600.dp
+            val outerH = if (isCompact) 12.dp else if (isTv) 40.dp else 20.dp
+            val outerV = if (isCompact) 14.dp else if (isTv) 28.dp else 18.dp
+            val innerPad = if (isCompact) 16.dp else 24.dp
+
+            Surface(
+                color = Color(0xFF0F172A),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color(0xFF334155)),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = outerH, vertical = outerV)
+            ) {
+                val rootModifier = if (isCompact) {
+                    Modifier
+                        .padding(innerPad)
+                        .fillMaxSize()
+                        .verticalScroll(rememberScrollState())
+                } else {
+                    Modifier
+                        .padding(innerPad)
+                        .fillMaxSize()
+                }
+
+                Column(modifier = rootModifier) {
+                    if (isCompact) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Column {
+                                Text(
+                                    text = "VKS Player TV — $totemNameState",
+                                    color = Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "LAN: $ipPortState  •  UDP: ${config.discoveryPort}",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                TvActionButton("OSD PIN: ${if (pinOsdUserDisabled) "Oculto" else "Auto"}") {
+                                    pinOsdUserDisabled = !pinOsdUserDisabled
+                                    showPinOsd = !pinOsdUserDisabled
+                                    if (!pinOsdUserDisabled) schedulePinOsdAutoHide()
+                                }
+                                TvActionButton(
+                                    label = "Fechar Painel",
+                                    isPrimary = true,
+                                    modifier = Modifier.focusRequester(initialFocusRequester)
+                                ) {
+                                    showAdminPanel = false
+                                    if (!hasShownInitialControls && currentMediaPath.isNotBlank()) {
+                                        hasShownInitialControls = true
+                                        showFullscreenMediaControls(2_500L)
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "VKS Player TV — $totemNameState",
+                                    color = Color.White,
+                                    fontSize = 22.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "LAN: $ipPortState  •  UDP: ${config.discoveryPort}",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 13.sp
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                TvActionButton("OSD PIN: ${if (pinOsdUserDisabled) "Oculto" else "Auto"}") {
+                                    pinOsdUserDisabled = !pinOsdUserDisabled
+                                    showPinOsd = !pinOsdUserDisabled
+                                    if (!pinOsdUserDisabled) schedulePinOsdAutoHide()
+                                }
+                                TvActionButton(
+                                    label = "Fechar Painel (Voltar)",
+                                    isPrimary = true,
+                                    modifier = Modifier.focusRequester(initialFocusRequester)
+                                ) {
+                                    showAdminPanel = false
+                                    if (!hasShownInitialControls && currentMediaPath.isNotBlank()) {
+                                        hasShownInitialControls = true
+                                        showFullscreenMediaControls(2_500L)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(14.dp))
+
+                    // Barra de progresso de recebimento de mídia (somente na interface do app, nunca em tela cheia)
+                    uploadStatusText?.let { msg ->
+                        Surface(
+                            color = Color(0xFF1E293B),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFF0284C7)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(text = msg, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Spacer(Modifier.height(6.dp))
+                                LinearProgressIndicator(
+                                    progress = { uploadPercent / 100f },
+                                    modifier = Modifier.fillMaxWidth().height(5.dp),
+                                    color = Color(0xFF38BDF8),
+                                    trackColor = Color(0xFF0F172A)
+                                )
+                            }
+                        }
+                    }
+
+                    // Status da Sessão e PIN (empilhado em celular retrato, lado a lado em TV/tablet)
+                    if (isCompact) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            SessionStatusCard(modifier = Modifier.fillMaxWidth())
+                            PairingPinCard(modifier = Modifier.fillMaxWidth())
+                        }
+                    } else {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            SessionStatusCard(modifier = Modifier.weight(1f))
+                            PairingPinCard(modifier = Modifier.width(270.dp))
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+
+                    // Controles rápidos (ícones) + Configurações (FlowRow para caber em qualquer resolução TV)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        TvIconButton(Icons.Rounded.SkipPrevious, "Anterior") { playPrevious() }
+                        TvIconButton(
+                            icon = if (isPlayingState) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                            contentDescription = if (isPlayingState) "Pausar" else "Play",
+                            isPrimary = true
+                        ) {
+                            if (isPlayingState) pause() else play()
+                        }
+                        TvIconButton(Icons.Rounded.Stop, "Parar") { stop() }
+                        TvIconButton(Icons.Rounded.SkipNext, "Próximo") { playNext() }
+                        TvIconButton(
+                            icon = if (isMutedState) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                            contentDescription = if (isMutedState) "Ativar Som" else "Mudo"
+                        ) {
+                            config.muted = !isMutedState
+                            config.save()
+                            setMuted(config.muted)
+                        }
+                        TvActionButton("Girar (${rotationDegrees.toInt()}°)") {
+                            rotationDegrees = (rotationDegrees + 90f) % 360f
+                        }
+                        TvActionButton("Loop: ${if (playlistModeState) "Pasta" else "Único"}") {
+                            config.playlistMode = !playlistModeState
+                            config.loopSingle = !config.playlistMode
+                            config.save()
+                            applyLoopMode(config.playlistMode)
+                        }
+                        TvActionButton("Boot: $startupModeState") {
+                            config.startupMode = if (startupModeState == "Kiosk") "Normal" else "Kiosk"
+                            config.save()
+                            applyStartupMode(config.startupMode)
+                        }
+                    }
+
+                    if (currentMediaPath.isNotBlank()) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Em exibição: ${File(currentMediaPath).name}",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 12.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = playbackProgressText,
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 12.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                        }
+                        if (!currentIsImage) {
+                            Spacer(Modifier.height(4.dp))
+                            LinearProgressIndicator(
+                                progress = { playbackProgressRatio },
+                                modifier = Modifier.fillMaxWidth().height(4.dp),
+                                color = Color(0xFF38BDF8),
+                                trackColor = Color(0xFF1E293B)
+                            )
+                        }
+                    }
+
+                    Spacer(Modifier.height(16.dp))
+                    Text(
+                        text = "MÍDIAS LOCAIS (${mediaItemsState.size}) — ${playlist.getFolderPath()}",
+                        color = Color(0xFF94A3B8),
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(Modifier.height(8.dp))
+
+                    val listModifier = if (isCompact) {
+                        Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 180.dp, max = 320.dp)
+                            .background(Color(0xFF0B1120), RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                    } else {
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .background(Color(0xFF0B1120), RoundedCornerShape(8.dp))
+                            .padding(8.dp)
+                    }
+
+                    LazyColumn(
+                        modifier = listModifier,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(mediaItemsState) { item ->
+                            val isCurrent = currentMediaPath.equals(item.filePath, true)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .background(
+                                        if (isCurrent) Color(0xFF0C4A6E) else Color(0xFF1E293B),
+                                        RoundedCornerShape(6.dp)
+                                    )
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${item.fileName}  (${item.sizeFormatted})",
+                                    color = Color.White,
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Spacer(Modifier.width(12.dp))
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    TvActionButton("Reproduzir", isPrimary = true) {
+                                        config.lastVideoPath = item.filePath
+                                        config.save()
+                                        playlist.selectByName(item.fileName)
+                                        playFile(item.filePath)
+                                    }
+                                    TvActionButton("Apagar", isDanger = true) {
+                                        if (isCurrent) stop()
+                                        val f = File(item.filePath)
+                                        if (f.exists()) f.delete()
+                                        playlist.refresh()
+                                        mediaItemsState = playlist.getMediaItems()
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun SessionStatusCard(modifier: Modifier = Modifier) {
+        Box(
+            modifier = modifier
+                .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                .border(
+                    1.dp,
+                    if (sessionStatusIsWarn) Color(0xFFF59E0B) else Color(0xFF10B981),
+                    RoundedCornerShape(10.dp)
+                )
+                .padding(14.dp)
+        ) {
+            Column {
+                Text("STATUS DA SESSÃO", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = sessionStatusText,
+                    color = if (sessionStatusIsWarn) Color(0xFFFBBF24) else Color(0xFF34D399),
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TvActionButton("Liberar Sessão") { sessionManager.forceUnlock() }
+                    TvActionButton("Desparear Todos", isDanger = true) {
+                        sessionManager.releaseSession(null)
+                        pairingService.revokeAllTokens()
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PairingPinCard(modifier: Modifier = Modifier) {
+        Box(
+            modifier = modifier
+                .background(Color(0xFF1E293B), RoundedCornerShape(10.dp))
+                .border(1.dp, Color(0xFF334155), RoundedCornerShape(10.dp))
+                .padding(14.dp)
+        ) {
+            Column {
+                Text("PIN DE PAREAMENTO", color = Color(0xFF94A3B8), fontSize = 11.sp)
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = currentPinState.chunked(1).joinToString(" "),
+                    color = Color(0xFF38BDF8),
+                    fontSize = 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+                Spacer(Modifier.height(8.dp))
+                TvActionButton("Gerar Novo PIN") { pairingService.generateNewPin() }
+            }
+        }
+    }
+
+    @Composable
+    private fun TvIconButton(
+        icon: ImageVector,
+        contentDescription: String,
+        isPrimary: Boolean = false,
+        modifier: Modifier = Modifier,
+        onClick: () -> Unit
+    ) {
+        var isFocused by remember { mutableStateOf(false) }
+        val bg = when {
+            isPrimary && isFocused -> Color(0xFF0EA5E9)
+            isPrimary -> Color(0xFF0284C7)
+            isFocused -> Color(0xFF475569)
+            else -> Color(0xFF334155)
+        }
+        Button(
+            onClick = onClick,
+            colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = Color.White),
+            border = if (isFocused) BorderStroke(2.dp, Color(0xFF38BDF8)) else null,
+            shape = RoundedCornerShape(8.dp),
+            contentPadding = PaddingValues(0.dp),
+            modifier = modifier
+                .height(42.dp)
+                .width(50.dp)
+                .scale(if (isFocused) 1.07f else 1f)
+                .onFocusChanged { isFocused = it.isFocused }
+                .focusable()
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                tint = Color.White,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+    }
+
+    @Composable
+    private fun TvActionButton(
+        label: String,
+        isPrimary: Boolean = false,
+        isDanger: Boolean = false,
+        modifier: Modifier = Modifier,
+        onClick: () -> Unit
+    ) {
+        var isFocused by remember { mutableStateOf(false) }
+        val bg = when {
+            isDanger && isFocused -> Color(0xFFDC2626)
+            isDanger -> Color(0xFF991B1B)
+            isPrimary && isFocused -> Color(0xFF0EA5E9)
+            isPrimary -> Color(0xFF0284C7)
+            isFocused -> Color(0xFF475569)
+            else -> Color(0xFF334155)
+        }
+        Button(
+            onClick = onClick,
+            colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = Color.White),
+            border = if (isFocused) BorderStroke(2.dp, Color(0xFF38BDF8)) else null,
+            shape = RoundedCornerShape(6.dp),
+            modifier = modifier
+                .height(38.dp)
+                .scale(if (isFocused) 1.05f else 1f)
+                .onFocusChanged { isFocused = it.isFocused }
+                .focusable()
+        ) {
+            Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+}

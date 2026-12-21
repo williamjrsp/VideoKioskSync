@@ -3,3 +3,17 @@
 *.user
 *.suo
 .vs/
+*.tmp
+*.bak
+*.corrupt
+tests/TestVideoKioskSync.exe
+Android/.gradle/
+Android/.kotlin/
+Android/app/build/
+Android/player-tv/build/
+Android/APKs/
+Android/local.properties
+Android/build/
+* - Copia.exe
+keys/
+*.private.xml

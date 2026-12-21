@@ -1,0 +1,181 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Application
+    x:Class="VideoKioskSync_Player.App"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:VideoKioskSync_Player">
+    <Application.Resources>
+        <ResourceDictionary>
+            <ResourceDictionary.MergedDictionaries>
+                <XamlControlsResources xmlns="using:Microsoft.UI.Xaml.Controls" />
+            </ResourceDictionary.MergedDictionaries>
+
+            <ResourceDictionary.ThemeDictionaries>
+                <ResourceDictionary x:Key="Light">
+                    <SolidColorBrush x:Key="StitchCanvasBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="StitchHeaderBrush" Color="#F2F3FB" />
+                    <SolidColorBrush x:Key="StitchCardBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="StitchCardBorderBrush" Color="#D9DFEA" />
+                    <SolidColorBrush x:Key="StitchBannerBrush" Color="#EAF2FF" />
+                    <SolidColorBrush x:Key="StitchBannerBorderBrush" Color="#C7DCFF" />
+                    <SolidColorBrush x:Key="StitchListBgBrush" Color="#FAFBFE" />
+                    <SolidColorBrush x:Key="StitchAccentBrush" Color="#0067C0" />
+                    <SolidColorBrush x:Key="StitchAccentPressedBrush" Color="#004578" />
+                    <SolidColorBrush x:Key="StitchDangerBrush" Color="#B91C1C" />
+                    <SolidColorBrush x:Key="StitchDangerHoverBrush" Color="#C42B1C" />
+                    <SolidColorBrush x:Key="StitchDangerPressedBrush" Color="#991B1B" />
+                    <SolidColorBrush x:Key="StitchBtnBorderBrush" Color="#C1C6D4" />
+                    <SolidColorBrush x:Key="StitchTextBrush" Color="#191C21" />
+                    <SolidColorBrush x:Key="StitchTextSubBrush" Color="#414752" />
+                    <SolidColorBrush x:Key="StitchTextMutedBrush" Color="#64748B" />
+                    <SolidColorBrush x:Key="StitchSuccessBgBrush" Color="#ECFDF5" />
+                    <SolidColorBrush x:Key="StitchSuccessBorderBrush" Color="#A7F3D0" />
+                    <SolidColorBrush x:Key="StitchSuccessTextBrush" Color="#047857" />
+                </ResourceDictionary>
+                <ResourceDictionary x:Key="Dark">
+                    <SolidColorBrush x:Key="StitchCanvasBrush" Color="#161B22" />
+                    <SolidColorBrush x:Key="StitchHeaderBrush" Color="#11161E" />
+                    <SolidColorBrush x:Key="StitchCardBrush" Color="#161B22" />
+                    <SolidColorBrush x:Key="StitchCardBorderBrush" Color="#262F3F" />
+                    <SolidColorBrush x:Key="StitchBannerBrush" Color="#13253D" />
+                    <SolidColorBrush x:Key="StitchBannerBorderBrush" Color="#1F3F68" />
+                    <SolidColorBrush x:Key="StitchListBgBrush" Color="#12171F" />
+                    <SolidColorBrush x:Key="StitchAccentBrush" Color="#2B88D8" />
+                    <SolidColorBrush x:Key="StitchAccentPressedBrush" Color="#005A9E" />
+                    <SolidColorBrush x:Key="StitchDangerBrush" Color="#F87171" />
+                    <SolidColorBrush x:Key="StitchDangerHoverBrush" Color="#C42B1C" />
+                    <SolidColorBrush x:Key="StitchDangerPressedBrush" Color="#991B1B" />
+                    <SolidColorBrush x:Key="StitchBtnBorderBrush" Color="#384459" />
+                    <SolidColorBrush x:Key="StitchTextBrush" Color="#F1F5F9" />
+                    <SolidColorBrush x:Key="StitchTextSubBrush" Color="#CBD5E1" />
+                    <SolidColorBrush x:Key="StitchTextMutedBrush" Color="#94A3B8" />
+                    <SolidColorBrush x:Key="StitchSuccessBgBrush" Color="#0F2922" />
+                    <SolidColorBrush x:Key="StitchSuccessBorderBrush" Color="#1B4D3E" />
+                    <SolidColorBrush x:Key="StitchSuccessTextBrush" Color="#34D399" />
+                </ResourceDictionary>
+            </ResourceDictionary.ThemeDictionaries>
+
+            <Style x:Key="StitchOutlineButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{ThemeResource StitchCardBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource StitchTextBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource StitchBtnBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="12,5" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="RootBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource StitchAccentBrush}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource StitchAccentBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource StitchAccentPressedBrush}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource StitchAccentPressedBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter x:Name="ContentPresenter"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  Content="{TemplateBinding Content}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  Foreground="{TemplateBinding Foreground}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="StitchAccentButtonStyle" TargetType="Button" BasedOn="{StaticResource StitchOutlineButtonStyle}">
+                <Setter Property="BorderBrush" Value="{ThemeResource StitchAccentBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource StitchAccentBrush}" />
+                <Setter Property="BorderThickness" Value="1.5" />
+            </Style>
+
+            <Style x:Key="StitchDangerButtonStyle" TargetType="Button">
+                <Setter Property="Background" Value="{ThemeResource StitchCardBrush}" />
+                <Setter Property="Foreground" Value="{ThemeResource StitchDangerBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource StitchDangerBrush}" />
+                <Setter Property="BorderThickness" Value="1.5" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="12,5" />
+                <Setter Property="FontSize" Value="12" />
+                <Setter Property="FontWeight" Value="SemiBold" />
+                <Setter Property="Template">
+                    <Setter.Value>
+                        <ControlTemplate TargetType="Button">
+                            <Border x:Name="RootBorder"
+                                    Background="{TemplateBinding Background}"
+                                    BorderBrush="{TemplateBinding BorderBrush}"
+                                    BorderThickness="{TemplateBinding BorderThickness}"
+                                    CornerRadius="{TemplateBinding CornerRadius}"
+                                    Padding="{TemplateBinding Padding}">
+                                <VisualStateManager.VisualStateGroups>
+                                    <VisualStateGroup x:Name="CommonStates">
+                                        <VisualState x:Name="Normal" />
+                                        <VisualState x:Name="PointerOver">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource StitchDangerHoverBrush}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource StitchDangerHoverBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Pressed">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Background" Value="{ThemeResource StitchDangerPressedBrush}" />
+                                                <Setter Target="RootBorder.BorderBrush" Value="{ThemeResource StitchDangerPressedBrush}" />
+                                                <Setter Target="ContentPresenter.Foreground" Value="#FFFFFF" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                        <VisualState x:Name="Disabled">
+                                            <VisualState.Setters>
+                                                <Setter Target="RootBorder.Opacity" Value="0.45" />
+                                            </VisualState.Setters>
+                                        </VisualState>
+                                    </VisualStateGroup>
+                                </VisualStateManager.VisualStateGroups>
+                                <ContentPresenter x:Name="ContentPresenter"
+                                                  HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                                                  VerticalAlignment="{TemplateBinding VerticalContentAlignment}"
+                                                  Content="{TemplateBinding Content}"
+                                                  ContentTemplate="{TemplateBinding ContentTemplate}"
+                                                  Foreground="{TemplateBinding Foreground}" />
+                            </Border>
+                        </ControlTemplate>
+                    </Setter.Value>
+                </Setter>
+            </Style>
+
+            <Style x:Key="StitchCardStyle" TargetType="Border">
+                <Setter Property="Background" Value="{ThemeResource StitchCardBrush}" />
+                <Setter Property="BorderBrush" Value="{ThemeResource StitchCardBorderBrush}" />
+                <Setter Property="BorderThickness" Value="1" />
+                <Setter Property="CornerRadius" Value="8" />
+                <Setter Property="Padding" Value="14" />
+            </Style>
+        </ResourceDictionary>
+    </Application.Resources>
+</Application>

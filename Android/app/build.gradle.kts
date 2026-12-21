@@ -36,6 +36,13 @@ android {
     buildFeatures {
         compose = true
     }
+
+    testOptions {
+        unitTests {
+            isIncludeAndroidResources = true
+            isReturnDefaultValues = true
+        }
+    }
 }
 
 dependencies {
@@ -49,5 +56,35 @@ dependencies {
     implementation("androidx.compose.ui:ui-tooling-preview")
     implementation("androidx.compose.material3:material3")
     implementation("androidx.compose.material:material-icons-extended")
+    implementation("androidx.media3:media3-exoplayer:1.4.1")
+    implementation("androidx.media3:media3-ui:1.4.1")
+    implementation("io.coil-kt:coil-compose:2.7.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+
+    testImplementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    debugImplementation(platform("androidx.compose:compose-bom:2024.10.01"))
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0")
+    testImplementation("org.robolectric:robolectric:4.13")
+    testImplementation("androidx.compose.ui:ui-test-junit4")
+    debugImplementation("androidx.compose.ui:ui-test-manifest")
+    testImplementation("androidx.test:core-ktx:1.6.1")
+    testImplementation("org.json:json:20240303")
+
+    val jmodFile = file("${System.getProperty("java.home")}/jmods/jdk.httpserver.jmod")
+    if (jmodFile.exists()) {
+        val extractJdkHttpServer = tasks.register<org.gradle.jvm.tasks.Jar>("extractJdkHttpServer") {
+            archiveFileName.set("jdk-httpserver.jar")
+            destinationDirectory.set(layout.buildDirectory.dir("intermediates/jdk_httpserver"))
+            from(zipTree(jmodFile)) {
+                include("classes/**")
+                exclude("classes/module-info.class")
+                eachFile {
+                    path = path.removePrefix("classes/")
+                }
+                includeEmptyDirs = false
+            }
+        }
+        testCompileOnly(files(extractJdkHttpServer.map { it.archiveFile }))
+    }
 }

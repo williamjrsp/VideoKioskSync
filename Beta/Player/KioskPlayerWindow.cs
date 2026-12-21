@@ -1,0 +1,2629 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Text;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+
+namespace VideoKioskSync {
+    public class KioskPlayerWindow : Window, IPlayerController {
+        private const int ImageDisplaySeconds = 8;
+        private const int TransitionLabelSeconds = 3;
+        private const double TransitionLabelOpacity = 0.35;
+        private const int PinDisplaySeconds = 30;
+
+        private readonly PlaylistManager _playlist;
+        private readonly SyncConfig _config;
+        private readonly PairingService _pairingService;
+        private readonly SessionManager _sessionManager;
+
+        private Viewbox _mediaViewbox;
+        private MediaElement _media;
+        private Image _imageOutgoing;
+        private Image _image;
+        private long _cachedDiskFreeBytes;
+        private long _cachedDiskTotalBytes;
+        private DateTime _lastDiskCheckUtc = DateTime.MinValue;
+        private int _cachedDisplayCount;
+        private string _cachedDisplayResolution = string.Empty;
+        private int _activeDisplayIndex = -1;
+        private bool _displayFallbackActive;
+        private readonly object _alertLock = new object();
+        private EmergencyAlertRequest _activeAlert;
+        private readonly List<EmergencyAlertRequest> _alertQueue = new List<EmergencyAlertRequest>();
+        private DateTime _alertExpiresUtc = DateTime.MinValue;
+        private bool _mutedBeforeAlert;
+        private bool _hasAlertMuteOverride;
+        private Grid _fullscreenAlertOverlay;
+        private Border _alertSeverityPill;
+        private TextBlock _lblAlertSeverity;
+        private TextBlock _lblAlertTitle;
+        private TextBlock _lblAlertMessage;
+        private Border _fullscreenQrCard;
+        private Image _imgFullscreenQr;
+        private TextBlock _lblAlertCountdown;
+        private Border _tickerAlertOverlay;
+        private Canvas _tickerCanvas;
+        private TextBlock _lblTickerText;
+        private Border _tickerQrCard;
+        private Image _imgTickerQr;
+        private TranslateTransform _tickerTransform;
+        private DispatcherTimer _alertExpiryTimer;
+        private DispatcherTimer _scheduledAlertPollTimer;
+        private DispatcherTimer _imageTimer;
+        private System.Diagnostics.Stopwatch _imageStopwatch = new System.Diagnostics.Stopwatch();
+        private int _imageDurationSeconds = ImageDisplaySeconds;
+        private DispatcherTimer _statusCacheTimer;
+        private bool _currentIsImage;
+        private Border _osdBar;
+        private TextBlock _lblTitle;
+        private TextBlock _lblTransition;
+        private DispatcherTimer _transitionTimer;
+        private bool _transitionActive;
+        private Button _btnPrev;
+        private Button _btnPlayPause;
+        private Button _btnStop;
+        private Button _btnNext;
+        private Button _btnMute;
+        private Button _btnPin;
+        private Button _btnRotate;
+        private Button _btnExit;
+        private int _osdCompactTier = -1;
+        private DispatcherTimer _mouseTimer;
+        private bool _isPlaying = false;
+        private string _currentVideoPath = string.Empty;
+        private string _lastPlayRequestPath = string.Empty;
+        private DateTime _lastPlayRequestUtc = DateTime.MinValue;
+        private DateTime _lastPlayFileWriteUtc = DateTime.MinValue;
+        private int _consecutiveFailures = 0;
+        private bool _currentImageFlipHorizontal = false;
+        private readonly object _statusCacheLock = new object();
+        private StatusResponse _cachedStatus = new StatusResponse { PositionText = "00:00", DurationText = "00:00" };
+
+        private Border _missingMediaPanel;
+        private TextBlock _missingMediaTitle;
+        private TextBlock _missingMediaDetail;
+
+        private Border _pinOverlay;
+        private TextBlock _lblPinCode;
+        private TextBlock _lblPinSub;
+        private DispatcherTimer _pinTimer;
+        private DateTime _lastPinEnterUtc = DateTime.MinValue;
+        private const int PinDoubleEnterWindowMs = 450;
+        private const int PinDownSeconds = 10;
+        private const int PinEnterOnceSeconds = 15;
+        private const int PinEnterTwiceSeconds = 30;
+        private Grid _standbyOverlay;
+        private TextBlock _lblStandbyName;
+        private TextBlock _lblStandbyStatus;
+        private TextBlock _lblStandbySubHint;
+        private TextBlock _lblStandbyDots;
+        private RotateTransform _standbySpinnerRotate;
+        private DispatcherTimer _standbyAnimTimer;
+        private int _standbyDotStep = 1;
+        private TextBlock _lblStandbyPin;
+        private TextBlock _lblStandbyHostInfo;
+        private TextBlock _lblStandbyMachineName;
+        private bool _pendingStandbyMode = false;
+        private bool _isUpdatingOverlay = false;
+        private double _pendingResumePositionSeconds = 0;
+        private bool _pendingResumePaused = false;
+        private bool _initialPinShown = false;
+        private bool _isWindowed = false;
+        private Button _btnWindowToggle;
+        private int _currentRotationDegrees = 0;
+        private volatile bool _isWindowReady = false;
+        private volatile bool _isClosingOrClosed = false;
+        private string _pendingPlayPath;
+        private uint _pendingTkhdWidth = 0;
+        private uint _pendingTkhdHeight = 0;
+        private bool _manualRotationOverride = false;
+        private DispatcherTimer _mediaSizeRetryTimer;
+        private int _mediaSizeRetryCount = 0;
+        private Border _tickerTopAccentBar;
+        private System.Windows.Shapes.Polygon _tickerBadgePoly;
+        private System.Windows.Shapes.Ellipse _tickerLiveDot;
+        private TextBlock _lblTickerBadgeText;
+        private TextBlock _lblTickerClock;
+        private TextBlock _lblTickerDate;
+
+        public event Action<string, bool> PlaybackStateChanged;
+        public event Action<bool> MuteStateChanged;
+
+        public string CurrentVideoPath {
+            get { return _currentVideoPath; }
+        }
+
+        public bool IsPlaying {
+            get { return _isPlaying; }
+        }
+
+        public bool IsReadyForRemote {
+            get { return _isWindowReady && !_isClosingOrClosed; }
+        }
+
+        public bool IsClosingOrClosed {
+            get { return _isClosingOrClosed; }
+        }
+
+        public int CurrentRotationDegrees {
+            get { return _currentRotationDegrees; }
+        }
+
+        public KioskPlayerWindow(
+            PlaylistManager playlist,
+            SyncConfig config,
+            PairingService pairingService,
+            SessionManager sessionManager = null,
+            string initialVideoPath = null)
+        {
+            if (playlist == null) throw new ArgumentNullException("playlist");
+            if (config == null) throw new ArgumentNullException("config");
+
+            _playlist = playlist;
+            _config = config;
+            _pairingService = pairingService;
+            _sessionManager = sessionManager;
+            _pendingPlayPath = initialVideoPath;
+
+            InitializeKioskWindow();
+
+            _playlist.MediaFileDetected += OnPlaylistMediaDetected;
+            _playlist.PlaylistRefreshed += OnPlaylistRefreshed;
+
+            if (_sessionManager != null) {
+                _sessionManager.SessionStateChanged += OnKioskSessionStateChanged;
+            }
+            if (_pairingService != null) {
+                _pairingService.PinChanged += OnKioskPinChanged;
+            }
+
+            Loaded += OnKioskWindowLoaded;
+        }
+
+        private void OnKioskWindowLoaded(object sender, RoutedEventArgs e) {
+            if (_isClosingOrClosed) return;
+            _isWindowReady = true;
+            if (_pendingStandbyMode) {
+                _pendingStandbyMode = false;
+                ShowStandbyScreen();
+            } else if (!string.IsNullOrEmpty(_pendingPlayPath)) {
+                string pathToPlay = _pendingPlayPath;
+                _pendingPlayPath = null;
+                PlayVideo(pathToPlay);
+            }
+        }
+
+        private void InitializeKioskWindow() {
+            Title = AppInfo.PlayerTitle;
+            ResizeMode = ResizeMode.NoResize;
+            WindowStyle = WindowStyle.None;
+            WindowState = WindowState.Maximized;
+            Topmost = true;
+            Background = Brushes.Black;
+            Cursor = Cursors.Arrow;
+            Icon = UiStyles.GetAppIcon();
+
+            var rootGrid = new Grid { Background = Brushes.Black };
+
+            _mediaViewbox = new Viewbox {
+                Stretch = Stretch.Uniform,
+                StretchDirection = StretchDirection.Both,
+                HorizontalAlignment = HorizontalAlignment.Stretch,
+                VerticalAlignment = VerticalAlignment.Stretch
+            };
+            RenderOptions.SetBitmapScalingMode(_mediaViewbox, BitmapScalingMode.HighQuality);
+
+            _media = new MediaElement {
+                LoadedBehavior = MediaState.Manual,
+                UnloadedBehavior = MediaState.Stop,
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                ScrubbingEnabled = true,
+                IsMuted = _config.Muted
+            };
+            _media.MediaOpened += OnMediaOpened;
+            _media.MediaEnded += OnMediaEnded;
+            _media.MediaFailed += OnMediaFailed;
+            _mediaViewbox.Child = _media;
+            rootGrid.Children.Add(_mediaViewbox);
+
+            _imageOutgoing = new Image {
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            RenderOptions.SetBitmapScalingMode(_imageOutgoing, BitmapScalingMode.HighQuality);
+            rootGrid.Children.Add(_imageOutgoing);
+
+            _image = new Image {
+                Stretch = Stretch.Uniform,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            RenderOptions.SetBitmapScalingMode(_image, BitmapScalingMode.HighQuality);
+            rootGrid.Children.Add(_image);
+
+            _imageTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(GetConfiguredImageDisplaySeconds()) };
+            _imageTimer.Tick += (s, e) => OnImageDisplayElapsed();
+
+            _statusCacheTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
+            _statusCacheTimer.Tick += (s, e) => OnStatusCacheTimerTick();
+            _statusCacheTimer.Start();
+
+            _mediaSizeRetryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(100) };
+            _mediaSizeRetryTimer.Tick += OnMediaSizeRetryTick;
+
+            // OSD Bar (oculto por padrão e ao mover o mouse; exibido apenas ao clicar ou atalho)
+            _osdBar = new Border {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(16, 0, 16, 36),
+                Padding = new Thickness(14, 10, 14, 10),
+                CornerRadius = new CornerRadius(14),
+                Background = new SolidColorBrush(Color.FromArgb(216, 18, 22, 30)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(90, 255, 255, 255)),
+                BorderThickness = new Thickness(1),
+                Visibility = Visibility.Collapsed
+            };
+
+            var osdContainer = new StackPanel {
+                Orientation = Orientation.Vertical,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+
+            _lblTitle = new TextBlock {
+                Foreground = Brushes.White,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 12,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(4, 0, 4, 8),
+                Text = "Carregando..."
+            };
+            osdContainer.Children.Add(_lblTitle);
+
+            var osdButtonsWrap = new WrapPanel {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+
+            _btnPrev = CreateOsdIconButton(UiStyles.IconPrev, "Anterior (←)", 36, 20, false, (s, e) => { PlayPrevious(); ShowOsdTemporarily(3); });
+            osdButtonsWrap.Children.Add(_btnPrev);
+
+            _btnPlayPause = CreateOsdIconButton(UiStyles.IconPause, "Pausar (Espaço)", 46, 26, true, (s, e) => { TogglePlayPause(); ShowOsdTemporarily(3); });
+            osdButtonsWrap.Children.Add(_btnPlayPause);
+
+            _btnNext = CreateOsdIconButton(UiStyles.IconNext, "Próximo (→)", 36, 20, false, (s, e) => { PlayNext(); ShowOsdTemporarily(3); });
+            osdButtonsWrap.Children.Add(_btnNext);
+
+            _btnMute = CreateOsdIconButton(_config.Muted ? UiStyles.IconVolumeOff : UiStyles.IconVolumeOn, _config.Muted ? "Ativar Som (M)" : "Mudo (M)", 36, 20, false, (s, e) => { SetMuted(!_config.Muted); ShowOsdTemporarily(3); });
+            osdButtonsWrap.Children.Add(_btnMute);
+
+            _btnStop = CreateOsdButton("⏹ Parar", (s, e) => { Stop(); ShowOsdTemporarily(3); });
+            osdButtonsWrap.Children.Add(_btnStop);
+
+            _btnPin = CreateOsdButton("🔑 PIN (↓ / Enter)", (s, e) => { TogglePinOverlay(); ShowOsdTemporarily(3); });
+            osdButtonsWrap.Children.Add(_btnPin);
+
+            _btnRotate = CreateOsdButton("🔄 Girar (R)", (s, e) => { RotateMediaClockwise(); ShowOsdTemporarily(3); });
+            osdButtonsWrap.Children.Add(_btnRotate);
+
+            _btnWindowToggle = CreateOsdButton("🗗 Janela (F11)", (s, e) => { ToggleWindowedMode(); ShowOsdTemporarily(3); });
+            osdButtonsWrap.Children.Add(_btnWindowToggle);
+
+            _btnExit = CreateOsdButton("❌ Sair (Esc)", (s, e) => Close(), true);
+            osdButtonsWrap.Children.Add(_btnExit);
+
+            osdContainer.Children.Add(osdButtonsWrap);
+            _osdBar.Child = osdContainer;
+            rootGrid.Children.Add(_osdBar);
+
+            // Transição discreta
+            _lblTransition = new TextBlock {
+                Text = string.Empty,
+                FontSize = 18,
+                Foreground = Brushes.White,
+                Opacity = TransitionLabelOpacity,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Bottom,
+                Margin = new Thickness(60, 0, 60, 44),
+                Visibility = Visibility.Collapsed
+            };
+            rootGrid.Children.Add(_lblTransition);
+
+            _transitionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(TransitionLabelSeconds) };
+            _transitionTimer.Tick += (s, e) => HideTransitionLabel();
+
+            // Painel de Mídia Não Encontrada
+            _missingMediaPanel = new Border {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 780,
+                Padding = new Thickness(38, 30, 38, 30),
+                CornerRadius = new CornerRadius(14),
+                Background = new SolidColorBrush(Color.FromArgb(235, 20, 20, 24)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(255, 239, 68, 68)),
+                BorderThickness = new Thickness(2),
+                Visibility = Visibility.Collapsed
+            };
+
+            var missingStack = new StackPanel { Orientation = Orientation.Vertical };
+            _missingMediaTitle = new TextBlock {
+                Text = "MÍDIA NÃO ENCONTRADA",
+                FontSize = 28,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(239, 68, 68)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            missingStack.Children.Add(_missingMediaTitle);
+
+            _missingMediaDetail = new TextBlock {
+                Text = "",
+                FontSize = 15,
+                Foreground = new SolidColorBrush(Color.FromRgb(220, 220, 230)),
+                TextWrapping = TextWrapping.Wrap,
+                TextAlignment = TextAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            missingStack.Children.Add(_missingMediaDetail);
+            _missingMediaPanel.Child = missingStack;
+            rootGrid.Children.Add(_missingMediaPanel);
+
+            // Overlay do PIN de Pareamento (compacto e translúcido)
+            _pinOverlay = new Border {
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 20, 20, 0),
+                Padding = new Thickness(16, 10, 16, 10),
+                CornerRadius = new CornerRadius(8),
+                Background = new SolidColorBrush(Color.FromArgb(185, 15, 23, 42)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(180, 59, 130, 246)),
+                BorderThickness = new Thickness(1),
+                Opacity = 0.72,
+                Visibility = Visibility.Collapsed,
+                Cursor = Cursors.Hand
+            };
+            _pinOverlay.MouseDown += (s, e) => {
+                _pinOverlay.Visibility = Visibility.Collapsed;
+                if (_pinTimer != null) _pinTimer.Stop();
+            };
+
+            var pinStack = new StackPanel();
+            var lblPinTitle = new TextBlock {
+                Text = "PAREAMENTO VIDEOKIOSK SYNC",
+                FontSize = 9.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 0, 0, 2)
+            };
+            _lblPinCode = new TextBlock {
+                Text = "PIN: ----",
+                FontSize = 21,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            _lblPinSub = new TextBlock {
+                Text = "Digite no VKS Remote | Clique para fechar",
+                FontSize = 9,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            pinStack.Children.Add(lblPinTitle);
+            pinStack.Children.Add(_lblPinCode);
+            pinStack.Children.Add(_lblPinSub);
+            _pinOverlay.Child = pinStack;
+            rootGrid.Children.Add(_pinOverlay);
+
+            // Tela Cheia de Espera (Standby) — fundo preto, nome em azul moderno e PIN/IP/Hostname no canto superior direito
+            _standbyOverlay = new Grid {
+                Background = Brushes.Black,
+                Visibility = Visibility.Collapsed
+            };
+
+            var standbyCenter = new StackPanel {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 820,
+                Margin = new Thickness(32)
+            };
+
+            _lblStandbyName = new TextBlock {
+                Text = !string.IsNullOrEmpty(_config.TotemName) ? _config.TotemName : AppInfo.PlayerTitle,
+                FontSize = 42,
+                FontWeight = FontWeights.SemiBold,
+                FontFamily = new FontFamily("Segoe UI, Inter, sans-serif"),
+                Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            standbyCenter.Children.Add(_lblStandbyName);
+
+            var standbyWaitingRow = new StackPanel {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 14, 0, 8)
+            };
+
+            var spinnerHost = new Grid {
+                Width = 16,
+                Height = 16,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 1, 10, 0)
+            };
+            spinnerHost.Children.Add(new System.Windows.Shapes.Ellipse {
+                Width = 16,
+                Height = 16,
+                Stroke = new SolidColorBrush(Color.FromArgb(64, 56, 189, 248)),
+                StrokeThickness = 2
+            });
+            _standbySpinnerRotate = new RotateTransform(0);
+            var spinnerArc = new System.Windows.Shapes.Path {
+                Width = 16,
+                Height = 16,
+                Data = Geometry.Parse("M 8,1 A 7,7 0 0 1 15,8"),
+                Stroke = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                StrokeThickness = 2,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                RenderTransformOrigin = new Point(0.5, 0.5),
+                RenderTransform = _standbySpinnerRotate
+            };
+            spinnerHost.Children.Add(spinnerArc);
+            standbyWaitingRow.Children.Add(spinnerHost);
+
+            _lblStandbyStatus = new TextBlock {
+                Text = "Aguardando Conexão",
+                FontSize = 18,
+                FontWeight = FontWeights.Medium,
+                Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            standbyWaitingRow.Children.Add(_lblStandbyStatus);
+
+            _lblStandbyDots = new TextBlock {
+                Text = "...",
+                Width = 22,
+                TextAlignment = TextAlignment.Left,
+                FontSize = 18,
+                FontWeight = FontWeights.Medium,
+                Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            standbyWaitingRow.Children.Add(_lblStandbyDots);
+
+            standbyCenter.Children.Add(standbyWaitingRow);
+
+            _standbyAnimTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(750) };
+            _standbyAnimTimer.Tick += (s, e) => {
+                _standbyDotStep = (_standbyDotStep % 3) + 1;
+                if (_lblStandbyDots != null) {
+                    _lblStandbyDots.Text = new string('.', _standbyDotStep);
+                }
+            };
+
+            _lblStandbySubHint = new TextBlock {
+                Text = "Envie uma mídia pelo VKS Remote para iniciar a exibição ou pressione Esc para voltar ao Player.",
+                FontSize = 13.5,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap
+            };
+            standbyCenter.Children.Add(_lblStandbySubHint);
+
+            _standbyOverlay.Children.Add(standbyCenter);
+
+            var standbyTopRight = new Border {
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 26, 30, 0),
+                Padding = new Thickness(18, 12, 18, 12),
+                CornerRadius = new CornerRadius(10),
+                Background = new SolidColorBrush(Color.FromArgb(204, 15, 23, 42)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                BorderThickness = new Thickness(1)
+            };
+            var standbyPinStack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right };
+            standbyPinStack.Children.Add(new TextBlock {
+                Text = "PIN DE PAREAMENTO",
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 0, 0, 2)
+            });
+            _lblStandbyPin = new TextBlock {
+                Text = "----",
+                FontSize = 36,
+                FontWeight = FontWeights.Bold,
+                FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
+                Foreground = new SolidColorBrush(Color.FromRgb(56, 189, 248)),
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            standbyPinStack.Children.Add(_lblStandbyPin);
+
+            _lblStandbyHostInfo = new TextBlock {
+                Text = string.Format("{0}:{1}", AppInfo.GetLocalLanIpAddress(), _config.EffectiveHttpPort),
+                FontSize = 12,
+                FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
+                Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 4, 0, 0)
+            };
+            standbyPinStack.Children.Add(_lblStandbyHostInfo);
+
+            _lblStandbyMachineName = new TextBlock {
+                Text = Environment.MachineName,
+                FontSize = 10,
+                FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
+                Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 2, 0, 0)
+            };
+            standbyPinStack.Children.Add(_lblStandbyMachineName);
+
+            standbyTopRight.Child = standbyPinStack;
+            _standbyOverlay.Children.Add(standbyTopRight);
+            rootGrid.Children.Add(_standbyOverlay);
+
+            // Overlay de Aviso em Tela Cheia (Fullscreen Alert)
+            _fullscreenAlertOverlay = new Grid {
+                Background = new SolidColorBrush(Color.FromRgb(11, 59, 102)),
+                Visibility = Visibility.Collapsed
+            };
+            var alertCenter = new StackPanel {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                VerticalAlignment = VerticalAlignment.Center,
+                MaxWidth = 1040,
+                Margin = new Thickness(48)
+            };
+            _alertSeverityPill = new Border {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                CornerRadius = new CornerRadius(14),
+                Padding = new Thickness(16, 5, 16, 5),
+                Margin = new Thickness(0, 0, 0, 18),
+                Background = new SolidColorBrush(Color.FromArgb(64, 255, 255, 255)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(140, 255, 255, 255)),
+                BorderThickness = new Thickness(1)
+            };
+            _lblAlertSeverity = new TextBlock {
+                Text = "AVISO",
+                FontSize = 14,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White
+            };
+            _alertSeverityPill.Child = _lblAlertSeverity;
+            alertCenter.Children.Add(_alertSeverityPill);
+
+            _lblAlertTitle = new TextBlock {
+                Text = string.Empty,
+                FontSize = 48,
+                FontWeight = FontWeights.Bold,
+                Foreground = Brushes.White,
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                HorizontalAlignment = HorizontalAlignment.Center
+            };
+            alertCenter.Children.Add(_lblAlertTitle);
+
+            _lblAlertMessage = new TextBlock {
+                Text = string.Empty,
+                FontSize = 28,
+                Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249)),
+                TextAlignment = TextAlignment.Center,
+                TextWrapping = TextWrapping.Wrap,
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 18, 0, 0)
+            };
+            alertCenter.Children.Add(_lblAlertMessage);
+
+            _fullscreenQrCard = new Border {
+                Background = Brushes.White,
+                CornerRadius = new CornerRadius(10),
+                Padding = new Thickness(10),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 22, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            _imgFullscreenQr = new Image {
+                Width = 168,
+                Height = 168,
+                Stretch = Stretch.Uniform
+            };
+            RenderOptions.SetBitmapScalingMode(_imgFullscreenQr, BitmapScalingMode.NearestNeighbor);
+            _fullscreenQrCard.Child = _imgFullscreenQr;
+            alertCenter.Children.Add(_fullscreenQrCard);
+
+            _lblAlertCountdown = new TextBlock {
+                Text = string.Empty,
+                FontSize = 18,
+                FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
+                Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)),
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(0, 26, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            alertCenter.Children.Add(_lblAlertCountdown);
+
+            _fullscreenAlertOverlay.Children.Add(alertCenter);
+            rootGrid.Children.Add(_fullscreenAlertOverlay);
+
+            // Layout principal com 2 linhas: Row 0 = palco da mídia/OSD/overlays (1*), Row 1 = Faixa Mix C (Auto)
+            // Garante que a mídia nunca fique atrás do ticker, encaixando-se acima da faixa.
+            var outerLayout = new Grid { Background = Brushes.Black };
+            outerLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            outerLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(rootGrid, 0);
+            outerLayout.Children.Add(rootGrid);
+
+            // Overlay de Aviso em Faixa Inferior — Estilo Mix C (Fita Executiva)
+            _tickerAlertOverlay = new Border {
+                Background = new SolidColorBrush(Color.FromRgb(11, 17, 30)), // #0B111E
+                ClipToBounds = true,
+                Visibility = Visibility.Collapsed
+            };
+            var tickerRoot = new StackPanel { Orientation = Orientation.Vertical };
+
+            _tickerTopAccentBar = new Border {
+                Height = 3,
+                Background = new SolidColorBrush(Color.FromRgb(2, 132, 199))
+            };
+            tickerRoot.Children.Add(_tickerTopAccentBar);
+
+            var tickerBarGrid = new Grid { Height = 50 };
+            tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // Coluna 0: Badge diagonal esquerdo com ponto indicador ao vivo
+            var badgeHost = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
+            _tickerBadgePoly = new System.Windows.Shapes.Polygon {
+                Points = new PointCollection { new Point(0, 0), new Point(1, 0), new Point(0.88, 1), new Point(0, 1) },
+                Stretch = Stretch.Fill,
+                Fill = new SolidColorBrush(Color.FromRgb(2, 132, 199))
+            };
+            badgeHost.Children.Add(_tickerBadgePoly);
+
+            var badgeContent = new StackPanel {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(16, 0, 26, 0)
+            };
+            _tickerLiveDot = new System.Windows.Shapes.Ellipse {
+                Width = 9,
+                Height = 9,
+                Fill = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            badgeContent.Children.Add(_tickerLiveDot);
+
+            _lblTickerBadgeText = new TextBlock {
+                Text = "INFORMATIVO",
+                FontSize = 13.5,
+                FontWeight = FontWeights.ExtraBold,
+                Foreground = Brushes.White,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            badgeContent.Children.Add(_lblTickerBadgeText);
+            badgeHost.Children.Add(badgeContent);
+            Grid.SetColumn(badgeHost, 0);
+            tickerBarGrid.Children.Add(badgeHost);
+
+            // Coluna 1: Trilha central de texto rolante
+            _tickerCanvas = new Canvas {
+                Height = 50,
+                ClipToBounds = true,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _tickerTransform = new TranslateTransform(0, 0);
+            _lblTickerText = new TextBlock {
+                Text = string.Empty,
+                FontSize = 20,
+                FontWeight = FontWeights.Medium,
+                Foreground = Brushes.White,
+                RenderTransform = _tickerTransform
+            };
+            Canvas.SetTop(_lblTickerText, 11);
+            _tickerCanvas.Children.Add(_lblTickerText);
+            Grid.SetColumn(_tickerCanvas, 1);
+            tickerBarGrid.Children.Add(_tickerCanvas);
+
+            _tickerQrCard = new Border {
+                Background = Brushes.White,
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(3),
+                Margin = new Thickness(8, 3, 6, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            _imgTickerQr = new Image {
+                Width = 38,
+                Height = 38,
+                Stretch = Stretch.Uniform
+            };
+            RenderOptions.SetBitmapScalingMode(_imgTickerQr, BitmapScalingMode.NearestNeighbor);
+            _tickerQrCard.Child = _imgTickerQr;
+            Grid.SetColumn(_tickerQrCard, 2);
+            tickerBarGrid.Children.Add(_tickerQrCard);
+
+            // Coluna 3: Bloco diagonal direito com Hora | Data
+            var clockHost = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
+            var clockPoly = new System.Windows.Shapes.Polygon {
+                Points = new PointCollection { new Point(0.10, 0), new Point(1, 0), new Point(1, 1), new Point(0, 1) },
+                Stretch = Stretch.Fill,
+                Fill = new SolidColorBrush(Color.FromRgb(17, 26, 46)) // #111A2E
+            };
+            clockHost.Children.Add(clockPoly);
+
+            var clockStack = new StackPanel {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(20, 0, 16, 0)
+            };
+            _lblTickerClock = new TextBlock {
+                Text = DateTime.Now.ToString("HH:mm"),
+                FontSize = 16.5,
+                FontWeight = FontWeights.Bold,
+                FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
+                Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            clockStack.Children.Add(_lblTickerClock);
+
+            clockStack.Children.Add(new Border {
+                Width = 1,
+                Height = 16,
+                Background = new SolidColorBrush(Color.FromArgb(48, 255, 255, 255)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 10, 0)
+            });
+
+            _lblTickerDate = new TextBlock {
+                Text = DateTime.Now.ToString("dd/MM"),
+                FontSize = 13.5,
+                FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            clockStack.Children.Add(_lblTickerDate);
+            clockHost.Children.Add(clockStack);
+            Grid.SetColumn(clockHost, 3);
+            tickerBarGrid.Children.Add(clockHost);
+
+            tickerRoot.Children.Add(tickerBarGrid);
+            _tickerAlertOverlay.Child = tickerRoot;
+            Grid.SetRow(_tickerAlertOverlay, 1);
+            outerLayout.Children.Add(_tickerAlertOverlay);
+
+            _alertExpiryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+            _alertExpiryTimer.Tick += (s, e) => OnAlertExpiryTick();
+
+            _scheduledAlertPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _scheduledAlertPollTimer.Tick += (s, e) => PollScheduledAlerts();
+            _scheduledAlertPollTimer.Start();
+
+            _pinTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(PinDisplaySeconds) };
+            _pinTimer.Tick += (s, e) => {
+                _pinTimer.Stop();
+                _pinOverlay.Visibility = Visibility.Collapsed;
+            };
+
+            Content = outerLayout;
+
+            // Inatividade do mouse
+            _mouseTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2.5) };
+            _mouseTimer.Tick += (s, e) => {
+                if (_osdBar != null && _osdBar.IsMouseOver) return;
+                _mouseTimer.Stop();
+                _mouseTimer.Interval = TimeSpan.FromSeconds(2.5);
+                Cursor = Cursors.None;
+                _osdBar.Visibility = Visibility.Collapsed;
+            };
+
+            PreviewMouseMove += (s, e) => {
+                Cursor = Cursors.Arrow;
+                _mouseTimer.Stop();
+                _mouseTimer.Interval = TimeSpan.FromSeconds(2.5);
+                _mouseTimer.Start();
+            };
+
+            PreviewMouseLeftButtonDown += (s, e) => {
+                Cursor = Cursors.Arrow;
+                if (_osdBar != null && _osdBar.Visibility == Visibility.Visible && _osdBar.IsMouseOver) {
+                    _mouseTimer.Stop();
+                    _mouseTimer.Interval = TimeSpan.FromSeconds(3);
+                    _mouseTimer.Start();
+                    return;
+                }
+                if (_pinOverlay != null && _pinOverlay.Visibility == Visibility.Visible && _pinOverlay.IsMouseOver) {
+                    return;
+                }
+                if (_standbyOverlay != null && _standbyOverlay.Visibility == Visibility.Visible) {
+                    return;
+                }
+                if (_transitionActive || _osdBar == null) return;
+                if (_osdBar.Visibility == Visibility.Visible) {
+                    _osdBar.Visibility = Visibility.Collapsed;
+                } else {
+                    ShowOsdTemporarily(3);
+                }
+            };
+
+            Focusable = true;
+            Loaded += (s, e) => {
+                ApplyTargetDisplay(_config != null ? _config.TargetDisplayIndex : -1);
+                UpdateOsdResponsiveLayout();
+                if (_mouseTimer != null) {
+                    _mouseTimer.Stop();
+                    _mouseTimer.Start();
+                }
+                Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => {
+                    if (_isClosingOrClosed) return;
+                    Activate();
+                    Focus();
+                    Keyboard.Focus(this);
+                }));
+            };
+            SizeChanged += (s, e) => {
+                UpdateOsdResponsiveLayout();
+                if (_osdBar != null && _osdBar.Visibility == Visibility.Visible) {
+                    _osdBar.InvalidateMeasure();
+                    ShowOsdTemporarily(3);
+                }
+                if (_tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                    StartTickerMarqueeAnimation();
+                }
+            };
+            PreviewKeyDown += OnWindowKeyDown;
+
+            Closing += (s, e) => {
+                _isWindowReady = false;
+                _isClosingOrClosed = true;
+            };
+
+            Closed += (s, e) => {
+                _isWindowReady = false;
+                _isClosingOrClosed = true;
+                _playlist.MediaFileDetected -= OnPlaylistMediaDetected;
+                _playlist.PlaylistRefreshed -= OnPlaylistRefreshed;
+                if (_sessionManager != null) {
+                    _sessionManager.SessionStateChanged -= OnKioskSessionStateChanged;
+                }
+                if (_pairingService != null) {
+                    _pairingService.PinChanged -= OnKioskPinChanged;
+                }
+                _mouseTimer.Stop();
+                if (_transitionTimer != null) _transitionTimer.Stop();
+                if (_imageTimer != null) _imageTimer.Stop();
+                if (_statusCacheTimer != null) _statusCacheTimer.Stop();
+                if (_mediaSizeRetryTimer != null) _mediaSizeRetryTimer.Stop();
+                if (_pinTimer != null) _pinTimer.Stop();
+                if (_alertExpiryTimer != null) _alertExpiryTimer.Stop();
+                if (_scheduledAlertPollTimer != null) _scheduledAlertPollTimer.Stop();
+                if (_tickerTransform != null) _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
+                StopStandbyAnimations();
+                Cursor = Cursors.Arrow;
+                StopMediaSafely();
+            };
+        }
+
+        private Button CreateOsdIconButton(string iconData, string toolTip, double size, int cornerRadius, bool isPrimary, RoutedEventHandler onClick) {
+            Color normalBg = isPrimary ? Theme.Accent : Color.FromArgb(190, 42, 46, 56);
+            Color hoverBg = isPrimary ? Theme.AccentHover : Color.FromArgb(240, 70, 76, 92);
+            Color pressedBg = isPrimary ? Theme.AccentPressed : Color.FromArgb(255, 28, 32, 40);
+
+            var btn = new Button {
+                Width = size,
+                Height = size,
+                Margin = new Thickness(3),
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = toolTip,
+                Focusable = false,
+                Cursor = Cursors.Hand,
+                Style = UiStyles.CreateModernButtonStyle(normalBg, hoverBg, pressedBg, Colors.White, cornerRadius, new Thickness(0)),
+                Content = UiStyles.CreateVectorIcon(iconData, Brushes.White, isPrimary ? 18 : 14, 1.9, false)
+            };
+            btn.Click += onClick;
+            return btn;
+        }
+
+        private Button CreateOsdButton(string text, RoutedEventHandler onClick, bool isDestructive = false) {
+            Color normalBg = isDestructive ? Color.FromArgb(190, 70, 30, 30) : Color.FromArgb(190, 45, 45, 52);
+            Color hoverBg = isDestructive ? Color.FromArgb(240, 185, 28, 28) : Color.FromArgb(240, 75, 75, 88);
+            Color pressedBg = isDestructive ? Color.FromArgb(255, 127, 29, 29) : Color.FromArgb(255, 30, 30, 36);
+
+            var btn = new Button {
+                Content = text,
+                FontSize = 12,
+                Margin = new Thickness(3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Focusable = false,
+                Cursor = Cursors.Hand,
+                Style = UiStyles.CreateModernButtonStyle(normalBg, hoverBg, pressedBg, Colors.White, 6, new Thickness(10, 5, 10, 5))
+            };
+            btn.Click += onClick;
+            return btn;
+        }
+
+        public void ShowPinOverlay(int seconds = PinDisplaySeconds, bool forceWhenSessionActive = false) {
+            if (_pairingService == null) return;
+            if (!forceWhenSessionActive && _sessionManager != null && _sessionManager.IsSessionActive) return;
+            string pin = _pairingService.CurrentPin ?? "----";
+            _lblPinCode.Text = "PIN: " + (pin.Length == 6 ? pin.Substring(0, 3) + " " + pin.Substring(3) : pin);
+            _pinOverlay.Visibility = Visibility.Visible;
+            if (_pinTimer != null) {
+                _pinTimer.Stop();
+                _pinTimer.Interval = TimeSpan.FromSeconds(seconds);
+                _pinTimer.Start();
+            }
+        }
+
+        public void HidePinOverlay() {
+            if (_pinTimer != null) _pinTimer.Stop();
+            if (_pinOverlay != null) _pinOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        public void TogglePinOverlay() {
+            if (_pinOverlay != null && _pinOverlay.Visibility == Visibility.Visible) {
+                HidePinOverlay();
+            } else {
+                ShowPinOverlay(PinDisplaySeconds, true);
+            }
+        }
+
+        private void HandlePinEnterKey() {
+            DateTime now = DateTime.UtcNow;
+            double elapsedMs = (now - _lastPinEnterUtc).TotalMilliseconds;
+            _lastPinEnterUtc = now;
+
+            bool isVisible = _pinOverlay != null && _pinOverlay.Visibility == Visibility.Visible;
+            if (isVisible) {
+                if (elapsedMs <= PinDoubleEnterWindowMs) {
+                    ShowPinOverlay(PinEnterTwiceSeconds, true);
+                } else {
+                    HidePinOverlay();
+                }
+            } else {
+                ShowPinOverlay(PinEnterOnceSeconds, true);
+            }
+        }
+
+        private void ShowOsdTemporarily(int seconds) {
+            if (_osdBar == null || _transitionActive) return;
+            _osdBar.Visibility = Visibility.Visible;
+            if (_mouseTimer != null) {
+                _mouseTimer.Stop();
+                _mouseTimer.Interval = TimeSpan.FromSeconds(seconds);
+                _mouseTimer.Start();
+            }
+        }
+
+        private void CheckAndShowInitialPin() {
+            if (!_initialPinShown && (_sessionManager == null || !_sessionManager.IsSessionActive)) {
+                _initialPinShown = true;
+                ShowPinOverlay(PinDisplaySeconds);
+            }
+        }
+
+        private void OnKioskSessionStateChanged(bool active, string clientName) {
+            if (Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke(new Action(() => {
+                if (Dispatcher.HasShutdownStarted) return;
+                if (active) {
+                    // Cliente remoto conectado com sucesso: ocultar o PIN imediatamente
+                    if (_pinTimer != null) _pinTimer.Stop();
+                    if (_pinOverlay != null) _pinOverlay.Visibility = Visibility.Collapsed;
+                }
+            }));
+        }
+
+        private void UpdateOsdResponsiveLayout() {
+            if (_osdBar == null) return;
+            double availWidth = ActualWidth > 0 ? ActualWidth : Width;
+            if (double.IsNaN(availWidth) || availWidth <= 0) availWidth = SystemParameters.PrimaryScreenWidth;
+            // Tier 0: >= 1100 (grande/tela cheia), Tier 1: 780..1099 (médio completo), Tier 2: 600..779 (compacto completo), Tier 3: 420..599 (básico), Tier 4: < 420 (mini)
+            int tier = availWidth >= 1100 ? 0 : (availWidth >= 780 ? 1 : (availWidth >= 600 ? 2 : (availWidth >= 420 ? 3 : 4)));
+            _osdCompactTier = tier;
+
+            double sideMargin = tier >= 3 ? 10 : 16;
+            double bottomMargin = _isWindowed ? (tier >= 3 ? 12 : 16) : 36;
+            double maxBarW = tier >= 3 ? Math.Min(320, availWidth - (sideMargin * 2)) : (availWidth - (sideMargin * 2));
+            _osdBar.MaxWidth = Math.Max(180, maxBarW);
+            _osdBar.Margin = new Thickness(sideMargin, 0, sideMargin, bottomMargin);
+            _osdBar.Padding = tier >= 4
+                ? new Thickness(10, 7, 10, 7)
+                : (tier == 3 ? new Thickness(12, 8, 12, 8) : (tier == 0 ? new Thickness(18, 12, 18, 12) : new Thickness(14, 10, 14, 10)));
+            if (_lblTitle != null) {
+                _lblTitle.MaxWidth = Math.Max(140, _osdBar.MaxWidth - 28);
+                _lblTitle.FontSize = tier >= 4 ? 11 : (tier == 0 ? 13 : 12);
+                _lblTitle.Margin = new Thickness(4, 0, 4, tier >= 3 ? 6 : 8);
+                _lblTitle.ToolTip = _lblTitle.Text;
+            }
+            UpdateOsdButtonsVisuals();
+        }
+
+        private void UpdateOsdButtonsVisuals() {
+            int tier = _osdCompactTier < 0 ? 0 : _osdCompactTier;
+            bool iconOnlySecondary = tier >= 2;
+            bool onlyBasicControls = tier >= 3; // < 600px: apenas Anterior | Play/Pause redondo | Próximo | Som
+
+            double sideSize = tier >= 4 ? 26 : (tier == 3 ? 30 : (tier == 2 ? 34 : (tier == 1 ? 36 : 40)));
+            double playSize = tier >= 4 ? 34 : (tier == 3 ? 38 : (tier == 2 ? 44 : (tier == 1 ? 48 : 52)));
+            double sideIcon = tier >= 4 ? 11 : (tier == 3 ? 13 : (tier == 2 ? 14 : (tier == 1 ? 15 : 17)));
+            double playIcon = tier >= 4 ? 14 : (tier == 3 ? 16 : (tier == 2 ? 18 : (tier == 1 ? 20 : 22)));
+
+            if (_btnPrev != null) {
+                _btnPrev.Width = sideSize;
+                _btnPrev.Height = sideSize;
+                _btnPrev.Visibility = Visibility.Visible;
+                _btnPrev.Content = UiStyles.CreateVectorIcon(UiStyles.IconPrev, Brushes.White, sideIcon, 1.9, false);
+            }
+            if (_btnPlayPause != null) {
+                _btnPlayPause.Width = playSize;
+                _btnPlayPause.Height = playSize;
+                _btnPlayPause.Margin = new Thickness(tier >= 4 ? 5 : (tier == 0 ? 9 : 7), 0, tier >= 4 ? 5 : (tier == 0 ? 9 : 7), 0);
+                _btnPlayPause.Visibility = Visibility.Visible;
+                _btnPlayPause.ToolTip = _isPlaying ? "Pausar (Espaço)" : "Reproduzir (Espaço)";
+                _btnPlayPause.Content = UiStyles.CreateVectorIcon(
+                    _isPlaying ? UiStyles.IconPause : UiStyles.IconPlay,
+                    Brushes.White,
+                    playIcon,
+                    1.9,
+                    false);
+            }
+            if (_btnNext != null) {
+                _btnNext.Width = sideSize;
+                _btnNext.Height = sideSize;
+                _btnNext.Visibility = Visibility.Visible;
+                _btnNext.Content = UiStyles.CreateVectorIcon(UiStyles.IconNext, Brushes.White, sideIcon, 1.9, false);
+            }
+            if (_btnMute != null) {
+                _btnMute.Width = sideSize;
+                _btnMute.Height = sideSize;
+                _btnMute.Visibility = Visibility.Visible;
+                _btnMute.ToolTip = _config.Muted ? "Ativar Som (M)" : "Mudo (M)";
+                _btnMute.Content = UiStyles.CreateVectorIcon(
+                    _config.Muted ? UiStyles.IconVolumeOff : UiStyles.IconVolumeOn,
+                    _config.Muted ? Theme.DangerBrush : Brushes.White,
+                    sideIcon,
+                    1.9,
+                    false);
+            }
+
+            Visibility secondaryVis = onlyBasicControls ? Visibility.Collapsed : Visibility.Visible;
+            Thickness pad = iconOnlySecondary ? new Thickness(10, 6, 10, 6) : (tier == 0 ? new Thickness(14, 7, 14, 7) : new Thickness(11, 6, 11, 6));
+            double minW = iconOnlySecondary ? 34 : 0;
+            double secFont = tier == 0 ? 12.5 : 11.5;
+            ApplyOsdButtonState(_btnStop, iconOnlySecondary ? "⏹" : "⏹ Parar", "Parar", secondaryVis, pad, minW, double.NaN, secFont);
+            ApplyOsdButtonState(_btnPin, iconOnlySecondary ? "🔑" : "🔑 PIN (↓ / Enter)", "Mostrar PIN (↓ / Enter)", secondaryVis, pad, minW, double.NaN, secFont);
+            ApplyOsdButtonState(_btnRotate, iconOnlySecondary ? "🔄" : "🔄 Girar (R)", "Girar (R)", secondaryVis, pad, minW, double.NaN, secFont);
+            ApplyOsdButtonState(
+                _btnWindowToggle,
+                iconOnlySecondary ? (_isWindowed ? "🗖" : "🗗") : (_isWindowed ? "🗖 Tela Cheia (F11)" : "🗗 Janela (F11)"),
+                _isWindowed ? "Tela Cheia (F11)" : "Modo Janela (F11)",
+                secondaryVis,
+                pad,
+                minW,
+                double.NaN,
+                secFont);
+            ApplyOsdButtonState(_btnExit, iconOnlySecondary ? "❌" : "❌ Sair (Esc)", "Sair (Esc)", secondaryVis, pad, minW, double.NaN, secFont);
+        }
+
+        private static void ApplyOsdButtonState(Button btn, string content, string toolTip, Visibility visibility, Thickness padding, double minWidth, double width, double fontSize) {
+            if (btn == null) return;
+            btn.Content = content;
+            btn.ToolTip = toolTip;
+            btn.Visibility = visibility;
+            btn.Padding = padding;
+            btn.MinWidth = minWidth;
+            btn.Width = width;
+            btn.FontSize = fontSize;
+        }
+
+        public void ApplyTargetDisplay(int targetIndex) {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(() => ApplyTargetDisplay(targetIndex)));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            bool fallback;
+            _activeDisplayIndex = DisplayHelper.ResolveEffectiveDisplayIndex(targetIndex, out fallback);
+            _displayFallbackActive = fallback;
+            RefreshDisplayMetadata(targetIndex);
+            if (!_isWindowed) {
+                DisplayHelper.PositionWindowOnDisplay(this, targetIndex, out fallback);
+                _displayFallbackActive = fallback;
+            } else {
+                DisplayHelper.CenterWindowedOnDisplay(this, targetIndex, Width > 0 ? Width : 840, Height > 0 ? Height : 520);
+            }
+            UpdateOsdResponsiveLayout();
+        }
+
+        private void RefreshDisplayMetadata(int targetIndex) {
+            var displays = DisplayHelper.GetDisplays();
+            _cachedDisplayCount = displays.Count;
+            bool fb;
+            int effIdx = DisplayHelper.ResolveEffectiveDisplayIndex(targetIndex, out fb);
+            _activeDisplayIndex = effIdx;
+            _displayFallbackActive = fb;
+            _cachedDisplayResolution = string.Empty;
+            for (int i = 0; i < displays.Count; i++) {
+                if (displays[i].Index == effIdx) {
+                    _cachedDisplayResolution = string.Format("{0}x{1}", displays[i].Width, displays[i].Height);
+                    break;
+                }
+            }
+        }
+
+        public void ToggleWindowedMode() {
+            _isWindowed = !_isWindowed;
+            int targetIdx = _config != null ? _config.TargetDisplayIndex : -1;
+            if (_isWindowed) {
+                Topmost = false;
+                WindowStyle = WindowStyle.SingleBorderWindow;
+                WindowState = WindowState.Normal;
+                MinWidth = 320;
+                MinHeight = 200;
+                Width = 840;
+                Height = 520;
+                ResizeMode = ResizeMode.CanResize;
+                DisplayHelper.CenterWindowedOnDisplay(this, targetIdx, Width, Height);
+            } else {
+                MinWidth = 0;
+                MinHeight = 0;
+                WindowState = WindowState.Normal;
+                ResizeMode = ResizeMode.NoResize;
+                WindowStyle = WindowStyle.None;
+                bool fallback;
+                _activeDisplayIndex = DisplayHelper.ResolveEffectiveDisplayIndex(targetIdx, out fallback);
+                DisplayHelper.PositionWindowOnDisplay(this, targetIdx, out fallback);
+                _displayFallbackActive = fallback;
+                Topmost = true;
+            }
+            UpdateOsdResponsiveLayout();
+        }
+
+        public void PlayVideo(string filePath) {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(() => PlayVideo(filePath)));
+                return;
+            }
+
+            if (_isClosingOrClosed) return;
+
+            if (!IsLoaded) {
+                _pendingPlayPath = filePath;
+                if (!string.IsNullOrEmpty(filePath)) {
+                    _currentVideoPath = filePath;
+                }
+                return;
+            }
+
+            _pendingPlayPath = null;
+
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) {
+                ShowMissingMediaMessage(filePath, _playlist.FolderPath);
+                return;
+            }
+
+            DateTime fileWriteUtc = DateTime.MinValue;
+            try { fileWriteUtc = File.GetLastWriteTimeUtc(filePath); } catch { }
+
+            // Evita reiniciar o mesmo vídeo inalterado imediatamente em disparos duplicados,
+            // mas sempre recarrega se o arquivo foi sobrescrito (LastWriteTimeUtc alterado).
+            if (_isPlaying &&
+                string.Equals(_lastPlayRequestPath, filePath, StringComparison.OrdinalIgnoreCase) &&
+                fileWriteUtc == _lastPlayFileWriteUtc &&
+                (DateTime.UtcNow - _lastPlayRequestUtc).TotalSeconds < 2.0) {
+                return;
+            }
+            _lastPlayRequestPath = filePath;
+            _lastPlayRequestUtc = DateTime.UtcNow;
+            _lastPlayFileWriteUtc = fileWriteUtc;
+
+            _playlist.SetCurrentByPath(filePath);
+
+            HideMissingMediaMessage();
+            HideStandbyScreen();
+            if (PlaylistManager.IsImageFile(filePath)) {
+                PlayImage(filePath);
+                return;
+            }
+
+            try {
+                lock (_statusCacheLock) {
+                    _currentIsImage = false;
+                    _imageStopwatch.Reset();
+                }
+                _imageTimer.Stop();
+                if (_mediaSizeRetryTimer != null) _mediaSizeRetryTimer.Stop();
+                _mediaSizeRetryCount = 0;
+                _manualRotationOverride = false;
+                _currentImageFlipHorizontal = false;
+                _image.BeginAnimation(UIElement.OpacityProperty, null);
+                _image.Opacity = 1.0;
+                _image.Source = null;
+                _image.Visibility = Visibility.Collapsed;
+                if (_imageOutgoing != null) {
+                    _imageOutgoing.BeginAnimation(UIElement.OpacityProperty, null);
+                    _imageOutgoing.Source = null;
+                    _imageOutgoing.Visibility = Visibility.Collapsed;
+                }
+
+                _media.Stop();
+                _media.Close();
+                _media.Source = null;
+
+                int detectedDeg;
+                uint tkhdW, tkhdH;
+                MediaOrientationHelper.TryGetVideoInfo(filePath, out detectedDeg, out tkhdW, out tkhdH);
+                _pendingTkhdWidth = tkhdW;
+                _pendingTkhdHeight = tkhdH;
+
+                _media.Width = tkhdW > 0 && tkhdH > 0 ? (double)tkhdW : double.NaN;
+                _media.Height = tkhdW > 0 && tkhdH > 0 ? (double)tkhdH : double.NaN;
+                if (_mediaViewbox != null) _mediaViewbox.Visibility = Visibility.Visible;
+                _media.Visibility = Visibility.Visible;
+
+                _currentVideoPath = filePath;
+                _lblTitle.Text = Path.GetFileName(filePath);
+                ApplyMediaRotation(detectedDeg, false);
+                _media.Source = new Uri(filePath, UriKind.Absolute);
+                _media.IsMuted = _hasAlertMuteOverride ? true : _config.Muted;
+                _media.Play();
+                _isPlaying = true;
+                UpdateOsdButtonsVisuals();
+
+                RefreshCachedStatus();
+                ShowTransitionLabel(filePath);
+                RaisePlaybackState(true);
+                CheckAndShowInitialPin();
+            } catch {
+                _isPlaying = false;
+                UpdateOsdButtonsVisuals();
+                RefreshCachedStatus();
+                RaisePlaybackState(false);
+                ShowMissingMediaMessage(filePath, _playlist.FolderPath);
+            }
+        }
+
+        private void PlayImage(string filePath) {
+            try {
+                if (_mediaSizeRetryTimer != null) _mediaSizeRetryTimer.Stop();
+                _mediaSizeRetryCount = 0;
+                _manualRotationOverride = false;
+                _imageTimer.Stop();
+                lock (_statusCacheLock) {
+                    _currentIsImage = true;
+                    _imageStopwatch.Reset();
+                }
+                _media.Stop();
+                _media.Close();
+                _media.Source = null;
+                _media.Width = double.NaN;
+                _media.Height = double.NaN;
+                _media.Visibility = Visibility.Collapsed;
+                if (_mediaViewbox != null) _mediaViewbox.Visibility = Visibility.Collapsed;
+
+                var bitmap = new BitmapImage();
+                bitmap.BeginInit();
+                bitmap.CreateOptions = BitmapCreateOptions.IgnoreImageCache;
+                bitmap.CacheOption = BitmapCacheOption.OnLoad;
+                bitmap.UriSource = new Uri(filePath, UriKind.Absolute);
+                bitmap.EndInit();
+                bitmap.Freeze();
+
+                int imgDeg;
+                bool imgFlip;
+                MediaOrientationHelper.GetImageTransform(filePath, out imgDeg, out imgFlip);
+
+                ImageSource prevSource = _image.Visibility == Visibility.Visible ? _image.Source : null;
+                Transform prevTransform = _image.LayoutTransform;
+
+                _image.BeginAnimation(UIElement.OpacityProperty, null);
+                _image.Source = bitmap;
+                ApplyMediaRotation(imgDeg, imgFlip);
+                _image.Visibility = Visibility.Visible;
+
+                if (prevSource != null && _imageOutgoing != null) {
+                    _imageOutgoing.BeginAnimation(UIElement.OpacityProperty, null);
+                    _imageOutgoing.Source = prevSource;
+                    _imageOutgoing.LayoutTransform = prevTransform;
+                    _imageOutgoing.Opacity = 1.0;
+                    _imageOutgoing.Visibility = Visibility.Visible;
+                    _image.Opacity = 0.0;
+
+                    var dur = TimeSpan.FromMilliseconds(300);
+                    var ease = new CubicEase { EasingMode = EasingMode.EaseInOut };
+                    var fadeIn = new DoubleAnimation(0.0, 1.0, dur) { EasingFunction = ease };
+                    var fadeOut = new DoubleAnimation(1.0, 0.0, dur) { EasingFunction = ease };
+                    fadeOut.Completed += (fs, fe) => {
+                        if (_imageOutgoing != null) {
+                            _imageOutgoing.Visibility = Visibility.Collapsed;
+                            _imageOutgoing.Source = null;
+                        }
+                    };
+                    _image.BeginAnimation(UIElement.OpacityProperty, fadeIn);
+                    _imageOutgoing.BeginAnimation(UIElement.OpacityProperty, fadeOut);
+                } else {
+                    _image.Opacity = 1.0;
+                    if (_imageOutgoing != null) {
+                        _imageOutgoing.Visibility = Visibility.Collapsed;
+                        _imageOutgoing.Source = null;
+                    }
+                }
+
+                _consecutiveFailures = 0;
+                _currentVideoPath = filePath;
+                _lblTitle.Text = Path.GetFileName(filePath);
+                _isPlaying = true;
+                UpdateOsdButtonsVisuals();
+
+                _imageDurationSeconds = GetConfiguredImageDisplaySeconds(filePath);
+                lock (_statusCacheLock) {
+                    _imageStopwatch.Restart();
+                }
+                RefreshCachedStatus();
+                ShowTransitionLabel(filePath);
+                RaisePlaybackState(true);
+                CheckAndShowInitialPin();
+                _imageTimer.Interval = TimeSpan.FromSeconds(_imageDurationSeconds);
+                _imageTimer.Start();
+            } catch {
+                _consecutiveFailures++;
+                _isPlaying = false;
+                UpdateOsdButtonsVisuals();
+                lock (_statusCacheLock) {
+                    _imageStopwatch.Reset();
+                }
+                RefreshCachedStatus();
+                RaisePlaybackState(false);
+                var files = _playlist.Files;
+                if (_config.PlaylistMode && files.Count > 1 && _consecutiveFailures < files.Count) {
+                    PlayNext();
+                } else {
+                    ShowMissingMediaMessage(filePath, _playlist.FolderPath);
+                }
+            }
+        }
+
+        public void LoadCurrentVideo() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(LoadCurrentVideo));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            _consecutiveFailures = 0;
+            string current = _playlist.Current;
+            if (!string.IsNullOrEmpty(current) && File.Exists(current)) {
+                PlayVideo(current);
+            } else {
+                ShowMissingMediaMessage(current, _playlist.FolderPath);
+            }
+        }
+
+        public void TogglePlayPause() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(TogglePlayPause));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+
+            bool inStandby = _standbyOverlay != null && _standbyOverlay.Visibility == Visibility.Visible;
+            bool isImage;
+            lock (_statusCacheLock) {
+                isImage = _currentIsImage;
+            }
+            bool noLoadedMedia = isImage
+                ? (_image == null || _image.Source == null)
+                : (_media == null || _media.Source == null);
+            if (inStandby || noLoadedMedia) {
+                LoadCurrentVideo();
+                return;
+            }
+
+            if (isImage) {
+                if (_isPlaying) {
+                    _imageTimer.Stop();
+                    lock (_statusCacheLock) {
+                        _imageStopwatch.Stop();
+                    }
+                    _isPlaying = false;
+                    UpdateOsdButtonsVisuals();
+                } else {
+                    double elapsed;
+                    lock (_statusCacheLock) {
+                        elapsed = _imageStopwatch.Elapsed.TotalSeconds;
+                        _imageStopwatch.Start();
+                    }
+                    double rem = Math.Max(0.2, _imageDurationSeconds - elapsed);
+                    _imageTimer.Interval = TimeSpan.FromSeconds(rem);
+                    _imageTimer.Start();
+                    _isPlaying = true;
+                    UpdateOsdButtonsVisuals();
+                }
+                RefreshCachedStatus();
+                RaisePlaybackState(_isPlaying);
+                return;
+            }
+
+            if (_isPlaying) {
+                _media.Pause();
+                _isPlaying = false;
+                UpdateOsdButtonsVisuals();
+            } else {
+                _media.Play();
+                _isPlaying = true;
+                UpdateOsdButtonsVisuals();
+            }
+            RefreshCachedStatus();
+            RaisePlaybackState(_isPlaying);
+        }
+
+        public void PlayNext() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(PlayNext));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            string next = _playlist.Next();
+            if (!string.IsNullOrEmpty(next)) PlayVideo(next);
+        }
+
+        public void PlayPrevious() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(PlayPrevious));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            string prev = _playlist.Previous();
+            if (!string.IsNullOrEmpty(prev)) PlayVideo(prev);
+        }
+
+        private void OnMediaEnded(object sender, RoutedEventArgs e) {
+            var files = _playlist.Files;
+            if (_config.PlaylistMode && files.Count > 1) {
+                _consecutiveFailures = 0;
+                PlayNext();
+            } else {
+                if (_media.Source == null) return;
+                _media.Position = TimeSpan.Zero;
+                _media.Play();
+            }
+        }
+
+        private void OnMediaFailed(object sender, ExceptionRoutedEventArgs e) {
+            _consecutiveFailures++;
+            _isPlaying = false;
+            UpdateOsdButtonsVisuals();
+            RefreshCachedStatus();
+            RaisePlaybackState(false);
+
+            var files = _playlist.Files;
+            if (_config.PlaylistMode && files.Count > 1 && _consecutiveFailures < files.Count) {
+                PlayNext();
+            } else {
+                ShowMissingMediaMessage(_currentVideoPath, _playlist.FolderPath);
+            }
+        }
+
+        private int GetConfiguredImageDisplaySeconds(string filePath = null) {
+            if (_config != null) {
+                return _config.GetImageDurationSeconds(filePath);
+            }
+            return ImageDisplaySeconds;
+        }
+
+        private void OnImageDisplayElapsed() {
+            _imageTimer.Stop();
+            _imageDurationSeconds = GetConfiguredImageDisplaySeconds(_currentVideoPath);
+            _imageTimer.Interval = TimeSpan.FromSeconds(_imageDurationSeconds);
+            var files = _playlist.Files;
+            if (_config.PlaylistMode && files.Count > 1) {
+                lock (_statusCacheLock) {
+                    _imageStopwatch.Reset();
+                }
+                _consecutiveFailures = 0;
+                PlayNext();
+            } else {
+                lock (_statusCacheLock) {
+                    _imageStopwatch.Restart();
+                }
+                _imageTimer.Start();
+            }
+        }
+
+        private void ShowTransitionLabel(string filePath) {
+            _transitionActive = true;
+            if (_osdBar != null) _osdBar.Visibility = Visibility.Collapsed;
+            _lblTransition.Text = Path.GetFileName(filePath);
+            _lblTransition.Visibility = Visibility.Visible;
+            if (_transitionTimer != null) {
+                _transitionTimer.Stop();
+                _transitionTimer.Start();
+            }
+        }
+
+        private void HideTransitionLabel() {
+            if (_transitionTimer != null) _transitionTimer.Stop();
+            if (_lblTransition != null) _lblTransition.Visibility = Visibility.Collapsed;
+            _transitionActive = false;
+        }
+
+        public bool IsInStandbyMode {
+            get { return _standbyOverlay != null && _standbyOverlay.Visibility == Visibility.Visible && !_isUpdatingOverlay; }
+        }
+
+        public bool IsWindowedMode {
+            get { return _isWindowed; }
+        }
+
+        public void SetPendingResumeState(double positionSeconds, bool paused) {
+            _pendingResumePositionSeconds = positionSeconds > 0 ? positionSeconds : 0;
+            _pendingResumePaused = paused;
+        }
+
+        public void ShowUpdatingScreen() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(ShowUpdatingScreen));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            _isUpdatingOverlay = true;
+            HideMissingMediaMessage();
+            StopMediaSafely();
+            _isPlaying = false;
+            UpdateOsdButtonsVisuals();
+            RaisePlaybackState(false);
+
+            if (_pinOverlay != null) _pinOverlay.Visibility = Visibility.Collapsed;
+            if (_osdBar != null) _osdBar.Visibility = Visibility.Collapsed;
+            RefreshStandbyOverlayText();
+            if (_lblStandbyStatus != null) _lblStandbyStatus.Text = "Recebendo atualização";
+            if (_lblStandbySubHint != null) _lblStandbySubHint.Text = "O VKS Player está sendo atualizado e será reiniciado automaticamente.";
+            StartStandbyAnimations();
+            if (_standbyOverlay != null) _standbyOverlay.Visibility = Visibility.Visible;
+        }
+
+        public void ShowStandbyScreen() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(ShowStandbyScreen));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            if (!IsLoaded) {
+                _pendingStandbyMode = true;
+                return;
+            }
+
+            _isUpdatingOverlay = false;
+            HideMissingMediaMessage();
+            StopMediaSafely();
+            _isPlaying = false;
+            UpdateOsdButtonsVisuals();
+            RaisePlaybackState(false);
+
+            if (_pinOverlay != null) _pinOverlay.Visibility = Visibility.Collapsed;
+            if (_osdBar != null) _osdBar.Visibility = Visibility.Collapsed;
+            RefreshStandbyOverlayText();
+            if (_lblStandbyStatus != null) _lblStandbyStatus.Text = "Aguardando Conexão";
+            if (_lblStandbySubHint != null) _lblStandbySubHint.Text = "Envie uma mídia pelo VKS Remote para iniciar a exibição ou pressione Esc para voltar ao Player.";
+            StartStandbyAnimations();
+            if (_standbyOverlay != null) _standbyOverlay.Visibility = Visibility.Visible;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => {
+                if (_isClosingOrClosed) return;
+                Activate();
+                Focus();
+                Keyboard.Focus(this);
+            }));
+        }
+
+        private void HideStandbyScreen() {
+            StopStandbyAnimations();
+            if (_standbyOverlay != null) _standbyOverlay.Visibility = Visibility.Collapsed;
+        }
+
+        private void StartStandbyAnimations() {
+            _standbyDotStep = 1;
+            if (_lblStandbyDots != null) {
+                _lblStandbyDots.Text = ".";
+            }
+            if (_standbyAnimTimer != null && !_standbyAnimTimer.IsEnabled) {
+                _standbyAnimTimer.Start();
+            }
+            if (_standbySpinnerRotate != null) {
+                var spin = new DoubleAnimation(0, 360, new Duration(TimeSpan.FromSeconds(1.1))) {
+                    RepeatBehavior = RepeatBehavior.Forever
+                };
+                _standbySpinnerRotate.BeginAnimation(RotateTransform.AngleProperty, spin);
+            }
+        }
+
+        private void StopStandbyAnimations() {
+            if (_standbyAnimTimer != null && _standbyAnimTimer.IsEnabled) {
+                _standbyAnimTimer.Stop();
+            }
+            if (_standbySpinnerRotate != null) {
+                _standbySpinnerRotate.BeginAnimation(RotateTransform.AngleProperty, null);
+            }
+        }
+
+        private void OnKioskPinChanged(string newPin) {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke(new Action(() => {
+                if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+                RefreshStandbyOverlayText();
+                if (_pinOverlay != null && _pinOverlay.Visibility == Visibility.Visible && _lblPinCode != null) {
+                    string pin = newPin ?? "----";
+                    _lblPinCode.Text = "PIN: " + (pin.Length == 6 ? pin.Substring(0, 3) + " " + pin.Substring(3) : pin);
+                }
+            }));
+        }
+
+        public void RefreshStandbyInfo() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(RefreshStandbyInfo));
+                return;
+            }
+            RefreshStandbyOverlayText();
+        }
+
+        private void RefreshStandbyOverlayText() {
+            if (_lblStandbyName != null) {
+                _lblStandbyName.Text = !string.IsNullOrEmpty(_config.TotemName) ? _config.TotemName : AppInfo.PlayerTitle;
+            }
+            if (_lblStandbyPin != null && _pairingService != null) {
+                string pin = _pairingService.CurrentPin ?? "----";
+                _lblStandbyPin.Text = pin;
+            }
+            if (_lblStandbyHostInfo != null) {
+                _lblStandbyHostInfo.Text = string.Format(
+                    "{0}:{1}",
+                    AppInfo.GetLocalLanIpAddress(),
+                    _config.EffectiveHttpPort);
+            }
+            if (_lblStandbyMachineName != null) {
+                _lblStandbyMachineName.Text = Environment.MachineName;
+            }
+        }
+
+        public void ShowMissingMediaMessage(string missingPath, string folderPath) {
+            var sb = new StringBuilder();
+            sb.AppendLine("O arquivo de mídia não foi encontrado na pasta do totem.");
+            if (!string.IsNullOrEmpty(missingPath)) sb.AppendLine("Arquivo: " + Path.GetFileName(missingPath));
+            if (!string.IsNullOrEmpty(folderPath)) sb.AppendLine("Pasta: " + StartupEngine.MaskUserProfile(folderPath));
+            sb.AppendLine("Aguardando envio remoto de mídia pelo VideoKioskSync Remote.");
+
+            _missingMediaDetail.Text = sb.ToString();
+            _missingMediaPanel.Visibility = Visibility.Visible;
+            StopMediaSafely();
+        }
+
+        public void HideMissingMediaMessage() {
+            if (_missingMediaPanel != null) {
+                _missingMediaPanel.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        private void StopMediaSafely() {
+            try {
+                if (_mediaSizeRetryTimer != null) _mediaSizeRetryTimer.Stop();
+                if (_media != null) {
+                    _media.Stop();
+                    _media.Close();
+                    _media.Source = null;
+                    _media.Width = double.NaN;
+                    _media.Height = double.NaN;
+                    _media.Visibility = Visibility.Collapsed;
+                }
+                if (_mediaViewbox != null) _mediaViewbox.Visibility = Visibility.Collapsed;
+                if (_image != null) {
+                    _image.BeginAnimation(UIElement.OpacityProperty, null);
+                    _image.Opacity = 1.0;
+                    _image.Source = null;
+                    _image.Visibility = Visibility.Collapsed;
+                }
+                if (_imageOutgoing != null) {
+                    _imageOutgoing.BeginAnimation(UIElement.OpacityProperty, null);
+                    _imageOutgoing.Source = null;
+                    _imageOutgoing.Visibility = Visibility.Collapsed;
+                }
+                if (_imageTimer != null) _imageTimer.Stop();
+            } catch { }
+            lock (_statusCacheLock) {
+                _currentIsImage = false;
+                _imageStopwatch.Reset();
+            }
+            _isPlaying = false;
+            RefreshCachedStatus();
+            HideTransitionLabel();
+        }
+
+        private void OnPlaylistMediaDetected(string newOrChangedFile) {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke(new Action(() => {
+                if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+                bool inStandby = _standbyOverlay != null && _standbyOverlay.Visibility == Visibility.Visible;
+                if (inStandby) return;
+
+                // Só inicia automaticamente quando o totem estava exibindo painel de mídia ausente
+                // (evita sequestrar reprodução ativa, pausada ou upload com playImmediately=false).
+                bool wasMissing = _missingMediaPanel != null && _missingMediaPanel.Visibility == Visibility.Visible;
+                if (wasMissing) {
+                    HideMissingMediaMessage();
+                    PlayVideo(newOrChangedFile);
+                }
+            }));
+        }
+
+        private void OnPlaylistRefreshed() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            Dispatcher.BeginInvoke(new Action(() => {
+                if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+                bool inStandby = _standbyOverlay != null && _standbyOverlay.Visibility == Visibility.Visible;
+                if (inStandby) return;
+
+                var files = _playlist.Files;
+                bool currentStillPlayable = false;
+                if (!string.IsNullOrEmpty(_currentVideoPath)) {
+                    for (int i = 0; i < files.Count; i++) {
+                        if (string.Equals(files[i], _currentVideoPath, StringComparison.OrdinalIgnoreCase)) {
+                            currentStillPlayable = true;
+                            break;
+                        }
+                    }
+                }
+                if (files.Count == 0) {
+                    ShowMissingMediaMessage(null, _playlist.FolderPath);
+                } else if (!string.IsNullOrEmpty(_currentVideoPath) && (!File.Exists(_currentVideoPath) || !currentStillPlayable)) {
+                    string next = _playlist.Current;
+                    if (!string.IsNullOrEmpty(next) && File.Exists(next)) PlayVideo(next);
+                    else ShowMissingMediaMessage(null, _playlist.FolderPath);
+                }
+            }));
+        }
+
+        private void OnWindowKeyDown(object sender, KeyEventArgs e) {
+            bool altHeld = (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt;
+            bool ctrlHeld = (Keyboard.Modifiers & ModifierKeys.Control) == ModifierKeys.Control;
+            if (e.Key == Key.Escape) {
+                e.Handled = true;
+                Close();
+            } else if (e.Key == Key.F11 || (altHeld && ((e.Key == Key.System && e.SystemKey == Key.Enter) || e.Key == Key.Enter))) {
+                e.Handled = true;
+                ToggleWindowedMode();
+            } else if (e.Key == Key.Enter && !altHeld && !ctrlHeld) {
+                e.Handled = true;
+                HandlePinEnterKey();
+            } else if (e.Key == Key.Down) {
+                e.Handled = true;
+                ShowPinOverlay(PinDownSeconds, true);
+            } else if (e.Key == Key.Up) {
+                e.Handled = true;
+                ShowOsdTemporarily(3);
+            } else if (e.Key == Key.P && ctrlHeld) {
+                e.Handled = true;
+                TogglePinOverlay();
+            } else if (e.Key == Key.Space) {
+                e.Handled = true;
+                TogglePlayPause();
+            } else if (e.Key == Key.N || e.Key == Key.Right) {
+                e.Handled = true;
+                PlayNext();
+            } else if (e.Key == Key.P || e.Key == Key.Left) {
+                e.Handled = true;
+                PlayPrevious();
+            } else if (e.Key == Key.M) {
+                e.Handled = true;
+                SetMuted(!_config.Muted);
+            } else if (e.Key == Key.R) {
+                e.Handled = true;
+                RotateMediaClockwise();
+            }
+        }
+
+        private void OnMediaOpened(object sender, RoutedEventArgs e) {
+            if (_media == null) return;
+            _consecutiveFailures = 0;
+            _mediaSizeRetryCount = 0;
+            if (!ApplyOpenedMediaSize() && _mediaSizeRetryTimer != null) {
+                _mediaSizeRetryTimer.Start();
+            }
+            if (_pendingResumePositionSeconds > 0.2) {
+                double seekSec = _pendingResumePositionSeconds;
+                _pendingResumePositionSeconds = 0;
+                try { _media.Position = TimeSpan.FromSeconds(seekSec); } catch { }
+            }
+            if (_pendingResumePaused) {
+                _pendingResumePaused = false;
+                try { _media.Pause(); } catch { }
+                _isPlaying = false;
+                UpdateOsdButtonsVisuals();
+                RefreshCachedStatus();
+                RaisePlaybackState(false);
+            }
+        }
+
+        private void OnMediaSizeRetryTick(object sender, EventArgs e) {
+            _mediaSizeRetryCount++;
+            if (ApplyOpenedMediaSize() || _mediaSizeRetryCount >= 10) {
+                if (_mediaSizeRetryTimer != null) _mediaSizeRetryTimer.Stop();
+            }
+        }
+
+        private bool ApplyOpenedMediaSize() {
+            if (_media == null) return true;
+            int nw = _media.NaturalVideoWidth;
+            int nh = _media.NaturalVideoHeight;
+            if (nw > 0 && nh > 0) {
+                if (_mediaSizeRetryTimer != null) _mediaSizeRetryTimer.Stop();
+
+                // Evita dupla rotação caso o decodificador do Windows já tenha rotacionado pelo 'tkhd'
+                if (!_manualRotationOverride &&
+                    (_currentRotationDegrees == 90 || _currentRotationDegrees == 270) &&
+                    _pendingTkhdWidth > 0 && _pendingTkhdHeight > 0)
+                {
+                    bool tkhdLandscape = _pendingTkhdWidth > _pendingTkhdHeight;
+                    bool tkhdPortrait = _pendingTkhdHeight > _pendingTkhdWidth;
+                    bool naturalLandscape = nw > nh;
+                    bool naturalPortrait = nh > nw;
+                    if ((tkhdLandscape && naturalPortrait) || (tkhdPortrait && naturalLandscape)) {
+                        ApplyMediaRotation(0);
+                    }
+                }
+
+                _media.Width = nw;
+                _media.Height = nh;
+                _media.InvalidateMeasure();
+                if (_mediaViewbox != null) _mediaViewbox.InvalidateMeasure();
+                RefreshCachedStatus();
+                return true;
+            }
+
+            // Fallback não-zero para que o Viewbox não colapse o MediaElement para 0x0 antes do decodificador informar dimensões
+            if (_pendingTkhdWidth > 0 && _pendingTkhdHeight > 0) {
+                _media.Width = _pendingTkhdWidth;
+                _media.Height = _pendingTkhdHeight;
+            } else {
+                double fw = ActualWidth > 0 ? ActualWidth : SystemParameters.PrimaryScreenWidth;
+                double fh = ActualHeight > 0 ? ActualHeight : SystemParameters.PrimaryScreenHeight;
+                _media.Width = fw > 0 ? fw : 1920;
+                _media.Height = fh > 0 ? fh : 1080;
+            }
+            _media.InvalidateMeasure();
+            if (_mediaViewbox != null) _mediaViewbox.InvalidateMeasure();
+            RefreshCachedStatus();
+            return false;
+        }
+
+        private void ApplyMediaRotation(int degrees, bool flipHorizontal = false) {
+            _currentRotationDegrees = ((degrees % 360) + 360) % 360;
+            _currentImageFlipHorizontal = flipHorizontal;
+            Transform mediaTransform = _currentRotationDegrees == 0
+                ? Transform.Identity
+                : (Transform)new RotateTransform(_currentRotationDegrees);
+            Transform imageTransform = mediaTransform;
+            if (flipHorizontal) {
+                var group = new TransformGroup();
+                if (_currentRotationDegrees != 0) {
+                    group.Children.Add(new RotateTransform(_currentRotationDegrees));
+                }
+                group.Children.Add(new ScaleTransform(-1, 1));
+                imageTransform = group;
+            }
+            if (_media != null) {
+                _media.LayoutTransform = mediaTransform;
+                _media.InvalidateMeasure();
+            }
+            if (_mediaViewbox != null) _mediaViewbox.InvalidateMeasure();
+            if (_image != null) {
+                _image.LayoutTransform = imageTransform;
+                _image.InvalidateMeasure();
+            }
+        }
+
+        private void RotateMediaClockwise() {
+            _manualRotationOverride = true;
+            ApplyMediaRotation((_currentRotationDegrees + 90) % 360, _currentImageFlipHorizontal);
+        }
+
+        private void RaisePlaybackState(bool isPlaying) {
+            Action<string, bool> handler = PlaybackStateChanged;
+            if (handler != null) handler(_currentVideoPath, isPlaying);
+        }
+
+        // ==========================================
+        // IMPLEMENTAÇÃO DE IPlayerController
+        // ==========================================
+
+        private void OnStatusCacheTimerTick() {
+            if (_statusCacheTimer != null) {
+                bool hasActiveSession = _sessionManager != null && _sessionManager.IsSessionActive;
+                TimeSpan desiredInterval = TimeSpan.FromMilliseconds(hasActiveSession ? 250 : 1000);
+                if (_statusCacheTimer.Interval != desiredInterval) {
+                    _statusCacheTimer.Interval = desiredInterval;
+                }
+            }
+            RefreshCachedStatus();
+        }
+
+        private void RefreshCachedStatus() {
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) return;
+
+            double posSec = 0;
+            double durSec = 0;
+            string posText = "00:00";
+            string durText = "00:00";
+
+            bool isImage;
+            double imgElapsed;
+            lock (_statusCacheLock) {
+                isImage = _currentIsImage;
+                imgElapsed = _imageStopwatch.Elapsed.TotalSeconds;
+            }
+
+            try {
+                if (isImage) {
+                    durSec = _imageDurationSeconds > 0 ? _imageDurationSeconds : GetConfiguredImageDisplaySeconds(_currentVideoPath);
+                    posSec = Math.Min(durSec, imgElapsed);
+                    var posTs = TimeSpan.FromSeconds(posSec);
+                    var durTs = TimeSpan.FromSeconds(durSec);
+                    posText = string.Format("{0:D2}:{1:D2}", (int)posTs.TotalMinutes, posTs.Seconds);
+                    durText = string.Format("{0:D2}:{1:D2}", (int)durTs.TotalMinutes, durTs.Seconds);
+                } else if (_media != null && _media.NaturalDuration.HasTimeSpan) {
+                    posSec = _media.Position.TotalSeconds;
+                    durSec = _media.NaturalDuration.TimeSpan.TotalSeconds;
+                    posText = string.Format("{0:D2}:{1:D2}", (int)_media.Position.TotalMinutes, _media.Position.Seconds);
+                    var dur = _media.NaturalDuration.TimeSpan;
+                    durText = string.Format("{0:D2}:{1:D2}", (int)dur.TotalMinutes, dur.Seconds);
+                }
+            } catch { }
+
+            if ((DateTime.UtcNow - _lastDiskCheckUtc).TotalSeconds >= 10.0) {
+                long df, dt;
+                DisplayHelper.GetDiskFreeBytes(_playlist.FolderPath, out df, out dt);
+                _cachedDiskFreeBytes = df;
+                _cachedDiskTotalBytes = dt;
+                int targetIdx = _config != null ? _config.TargetDisplayIndex : -1;
+                RefreshDisplayMetadata(targetIdx);
+                _lastDiskCheckUtc = DateTime.UtcNow;
+            }
+
+            var activeFiles = _playlist.Files;
+            string folderPath = _playlist.FolderPath;
+            string activeAlertTitle = string.Empty;
+            string activeAlertMode = string.Empty;
+            lock (_alertLock) {
+                if (_activeAlert != null) {
+                    activeAlertTitle = !string.IsNullOrEmpty(_activeAlert.Title) ? _activeAlert.Title : (_activeAlert.Message ?? string.Empty);
+                    activeAlertMode = _activeAlert.Mode ?? string.Empty;
+                }
+            }
+
+            var snapshot = new StatusResponse {
+                IsPlaying = _isPlaying,
+                CurrentFile = _currentVideoPath,
+                CurrentFileName = string.IsNullOrEmpty(_currentVideoPath) ? string.Empty : Path.GetFileName(_currentVideoPath),
+                PositionSeconds = posSec,
+                DurationSeconds = durSec,
+                PositionText = posText,
+                DurationText = durText,
+                IsMuted = _config.Muted,
+                MediaCount = activeFiles.Count,
+                LoopMode = _config.PlaylistMode ? "Playlist" : "Single",
+                FolderPath = folderPath,
+                DiskFreeBytes = _cachedDiskFreeBytes,
+                DiskTotalBytes = _cachedDiskTotalBytes,
+                UptimeSeconds = AppInfo.ProcessUptimeSeconds,
+                DisplayCount = _cachedDisplayCount,
+                SelectedDisplayIndex = _config != null ? _config.TargetDisplayIndex : -1,
+                DisplayResolution = _cachedDisplayResolution,
+                FolderEmptyWarning = activeFiles.Count == 0 && !string.IsNullOrEmpty(folderPath),
+                ActiveAlertTitle = activeAlertTitle,
+                ActiveAlertMode = activeAlertMode,
+                ScheduledAlertCount = ScheduledAlertStore.ListAll().Count
+            };
+
+            lock (_statusCacheLock) {
+                _cachedStatus = snapshot;
+            }
+        }
+
+        public StatusResponse GetStatus() {
+            if (Dispatcher.Thread == System.Threading.Thread.CurrentThread) {
+                RefreshCachedStatus();
+            }
+
+            // Retorna o snapshot em memória sem bloquear o thread HTTP caso o player esteja decodificando mídia
+            lock (_statusCacheLock) {
+                double livePos = _cachedStatus.PositionSeconds;
+                string livePosText = _cachedStatus.PositionText;
+                if (_currentIsImage && _cachedStatus.IsPlaying && _cachedStatus.DurationSeconds > 0) {
+                    livePos = Math.Min(_cachedStatus.DurationSeconds, _imageStopwatch.Elapsed.TotalSeconds);
+                    var posTs = TimeSpan.FromSeconds(livePos);
+                    livePosText = string.Format("{0:D2}:{1:D2}", (int)posTs.TotalMinutes, posTs.Seconds);
+                }
+                return new StatusResponse {
+                    IsPlaying = _cachedStatus.IsPlaying,
+                    CurrentFile = _cachedStatus.CurrentFile,
+                    CurrentFileName = _cachedStatus.CurrentFileName,
+                    PositionSeconds = livePos,
+                    DurationSeconds = _cachedStatus.DurationSeconds,
+                    PositionText = livePosText,
+                    DurationText = _cachedStatus.DurationText,
+                    IsMuted = _cachedStatus.IsMuted,
+                    MediaCount = _cachedStatus.MediaCount,
+                    LoopMode = _cachedStatus.LoopMode,
+                    FolderPath = _cachedStatus.FolderPath,
+                    DiskFreeBytes = _cachedStatus.DiskFreeBytes,
+                    DiskTotalBytes = _cachedStatus.DiskTotalBytes,
+                    UptimeSeconds = _cachedStatus.UptimeSeconds > 0 ? _cachedStatus.UptimeSeconds : AppInfo.ProcessUptimeSeconds,
+                    DisplayCount = _cachedStatus.DisplayCount,
+                    SelectedDisplayIndex = _cachedStatus.SelectedDisplayIndex,
+                    DisplayResolution = _cachedStatus.DisplayResolution,
+                    FolderEmptyWarning = _cachedStatus.FolderEmptyWarning,
+                    ActiveAlertTitle = _cachedStatus.ActiveAlertTitle,
+                    ActiveAlertMode = _cachedStatus.ActiveAlertMode,
+                    ScheduledAlertCount = _cachedStatus.ScheduledAlertCount
+                };
+            }
+        }
+
+        public void Play() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(Play));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            if (!_isPlaying) TogglePlayPause();
+        }
+
+        public void OpenStandby() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(OpenStandby));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            ShowStandbyScreen();
+        }
+
+        public void Pause() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(Pause));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            if (_isPlaying) TogglePlayPause();
+        }
+
+        public void Stop() {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(Stop));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            try {
+                if (_mediaSizeRetryTimer != null) _mediaSizeRetryTimer.Stop();
+                if (_imageTimer != null) _imageTimer.Stop();
+                lock (_statusCacheLock) {
+                    _imageStopwatch.Reset();
+                }
+                if (_media != null) {
+                    _media.Stop();
+                    _media.Close();
+                    _media.Source = null;
+                    _media.Width = double.NaN;
+                    _media.Height = double.NaN;
+                }
+                if (_image != null) {
+                    _image.BeginAnimation(UIElement.OpacityProperty, null);
+                    _image.Opacity = 1.0;
+                }
+                if (_imageOutgoing != null) {
+                    _imageOutgoing.BeginAnimation(UIElement.OpacityProperty, null);
+                    _imageOutgoing.Source = null;
+                    _imageOutgoing.Visibility = Visibility.Collapsed;
+                }
+            } catch { }
+            _isPlaying = false;
+            UpdateOsdButtonsVisuals();
+            RefreshCachedStatus();
+            RaisePlaybackState(false);
+        }
+
+        public void PlayFile(string filePath) {
+            PlayVideo(filePath);
+        }
+
+        public void SetMuted(bool muted) {
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(() => SetMuted(muted)));
+                return;
+            }
+            if (_isClosingOrClosed) return;
+            _config.Muted = muted;
+            if (_hasAlertMuteOverride) {
+                _mutedBeforeAlert = muted;
+                if (_media != null) _media.IsMuted = true;
+            } else {
+                if (_media != null) _media.IsMuted = muted;
+            }
+            UpdateOsdButtonsVisuals();
+            _config.Save();
+
+            Action<bool> handler = MuteStateChanged;
+            if (handler != null) handler(muted);
+        }
+
+        public bool ChangeFolder(string folderPath) {
+            if (string.IsNullOrEmpty(folderPath) || !Directory.Exists(folderPath)) return false;
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return false;
+
+            // Carrega a pasta fora da UI thread para evitar travar o Dispatcher em pastas grandes/rede
+            _playlist.LoadFolder(folderPath);
+
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return false;
+                try {
+                    return (bool)Dispatcher.Invoke(new Func<bool>(() => {
+                        if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return false;
+                        _config.FolderPath = folderPath;
+                        _config.Save();
+                        LoadCurrentVideo();
+                        return true;
+                    }));
+                } catch {
+                    return false;
+                }
+            }
+
+            _config.FolderPath = folderPath;
+            _config.Save();
+            LoadCurrentVideo();
+            return true;
+        }
+
+        public string GetCurrentFolder() {
+            return _playlist.FolderPath;
+        }
+
+        public List<string> GetPlaylistFiles() {
+            return _playlist.Files;
+        }
+
+        public void SetTargetDisplay(int displayIndex) {
+            if (_config != null) {
+                _config.TargetDisplayIndex = displayIndex;
+                _config.Save();
+            }
+            ApplyTargetDisplay(displayIndex);
+        }
+
+        public byte[] CaptureScreenshot() {
+            int idx = _config != null ? _config.TargetDisplayIndex : -1;
+            return DisplayHelper.CaptureDisplayJpeg(idx, 1280, 75);
+        }
+
+        public void ReloadPlaylistRules() {
+            _playlist.ReloadRules();
+        }
+
+        public EmergencyAlertRequest GetActiveAlert() {
+            lock (_alertLock) {
+                return CloneAlertForApi(_activeAlert);
+            }
+        }
+
+        public List<EmergencyAlertRequest> GetQueuedAlerts() {
+            lock (_alertLock) {
+                var list = new List<EmergencyAlertRequest>(_alertQueue.Count);
+                for (int i = 0; i < _alertQueue.Count; i++) {
+                    list.Add(CloneAlertForApi(_alertQueue[i]));
+                }
+                return list;
+            }
+        }
+
+        private static EmergencyAlertRequest CloneAlertForApi(EmergencyAlertRequest src) {
+            if (src == null) return null;
+            return new EmergencyAlertRequest {
+                AlertId = src.AlertId,
+                Title = src.Title,
+                Message = src.Message,
+                Mode = src.Mode,
+                Severity = src.Severity,
+                DurationSeconds = src.DurationSeconds,
+                ScheduledStartUtc = src.ScheduledStartUtc,
+                Tags = ScheduledAlertStore.NormalizeTags(src.Tags),
+                QrUrl = src.QrUrl ?? string.Empty,
+                Priority = src.Priority
+            };
+        }
+
+        public void ShowEmergencyAlert(EmergencyAlertRequest alert) {
+            if (alert == null || string.Equals(alert.Mode, "clear", StringComparison.OrdinalIgnoreCase)) {
+                ClearEmergencyAlert();
+                return;
+            }
+
+            string mode = string.IsNullOrWhiteSpace(alert.Mode) ? "ticker" : alert.Mode.Trim().ToLowerInvariant();
+            if (mode != "fullscreen" && mode != "ticker") mode = "ticker";
+            string severity = string.IsNullOrWhiteSpace(alert.Severity) ? "info" : alert.Severity.Trim().ToLowerInvariant();
+            if (severity != "info" && severity != "warning" && severity != "critical") severity = "info";
+            int priority = alert.Priority > 0
+                ? alert.Priority
+                : (string.Equals(severity, "critical", StringComparison.OrdinalIgnoreCase) ? 1 : 0);
+
+            var normalized = new EmergencyAlertRequest {
+                AlertId = alert.AlertId ?? string.Empty,
+                Title = alert.Title != null ? alert.Title.Trim() : string.Empty,
+                Message = alert.Message != null ? alert.Message.Trim() : string.Empty,
+                Mode = mode,
+                Severity = severity,
+                DurationSeconds = Math.Max(0, alert.DurationSeconds),
+                ScheduledStartUtc = alert.ScheduledStartUtc ?? string.Empty,
+                Tags = ScheduledAlertStore.NormalizeTags(alert.Tags),
+                QrUrl = alert.QrUrl != null ? alert.QrUrl.Trim() : string.Empty,
+                Priority = priority
+            };
+
+            bool shouldRenderNow = false;
+            lock (_alertLock) {
+                if (_activeAlert == null) {
+                    _activeAlert = normalized;
+                    _alertExpiresUtc = normalized.DurationSeconds > 0
+                        ? DateTime.UtcNow.AddSeconds(normalized.DurationSeconds)
+                        : DateTime.MinValue;
+                    shouldRenderNow = true;
+                } else if (normalized.Priority >= 1) {
+                    // Prioridade alta (Crítico/Emergência) fura a fila imediatamente
+                    if (_activeAlert.Priority < 1) {
+                        var interrupted = CloneAlertForApi(_activeAlert);
+                        if (_alertExpiresUtc != DateTime.MinValue) {
+                            int rem = (int)Math.Ceiling((_alertExpiresUtc - DateTime.UtcNow).TotalSeconds);
+                            if (rem > 2) {
+                                interrupted.DurationSeconds = rem;
+                                _alertQueue.Insert(0, interrupted);
+                            }
+                        } else {
+                            _alertQueue.Insert(0, interrupted);
+                        }
+                    }
+                    _activeAlert = normalized;
+                    _alertExpiresUtc = normalized.DurationSeconds > 0
+                        ? DateTime.UtcNow.AddSeconds(normalized.DurationSeconds)
+                        : DateTime.MinValue;
+                    shouldRenderNow = true;
+                } else {
+                    // Informativo/Aviso entra na fila quando já há um alerta ativo
+                    _alertQueue.Add(normalized);
+                }
+            }
+
+            if (!shouldRenderNow) {
+                RefreshCachedStatus();
+                return;
+            }
+
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(() => RenderActiveAlertOnUi(normalized)));
+                return;
+            }
+            RenderActiveAlertOnUi(normalized);
+        }
+
+        public void ClearEmergencyAlert() {
+            EmergencyAlertRequest nextAlert = null;
+            lock (_alertLock) {
+                if (_alertQueue.Count > 0) {
+                    nextAlert = _alertQueue[0];
+                    _alertQueue.RemoveAt(0);
+                    _activeAlert = nextAlert;
+                    _alertExpiresUtc = nextAlert.DurationSeconds > 0
+                        ? DateTime.UtcNow.AddSeconds(nextAlert.DurationSeconds)
+                        : DateTime.MinValue;
+                } else {
+                    _activeAlert = null;
+                    _alertExpiresUtc = DateTime.MinValue;
+                }
+            }
+
+            if (_isClosingOrClosed || Dispatcher.HasShutdownStarted) return;
+            if (nextAlert != null) {
+                if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                    Dispatcher.BeginInvoke(new Action(() => RenderActiveAlertOnUi(nextAlert)));
+                    return;
+                }
+                RenderActiveAlertOnUi(nextAlert);
+                return;
+            }
+
+            if (Dispatcher.Thread != System.Threading.Thread.CurrentThread) {
+                Dispatcher.BeginInvoke(new Action(ClearAlertVisualsOnUi));
+                return;
+            }
+            ClearAlertVisualsOnUi();
+        }
+
+        private void RenderActiveAlertOnUi(EmergencyAlertRequest alert) {
+            if (_isClosingOrClosed || alert == null) return;
+
+            Color bgColor = GetAlertBackgroundColor(alert.Severity);
+            string severityLabel = GetAlertSeverityLabel(alert.Severity);
+
+            if (string.Equals(alert.Mode, "fullscreen", StringComparison.OrdinalIgnoreCase)) {
+                // Ticker off
+                if (_tickerTransform != null) _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
+                if (_tickerAlertOverlay != null) _tickerAlertOverlay.Visibility = Visibility.Collapsed;
+
+                // Keep media playing in background, MUTED during fullscreen alert
+                if (!_hasAlertMuteOverride) {
+                    _mutedBeforeAlert = _config != null && _config.Muted;
+                    _hasAlertMuteOverride = true;
+                }
+                if (_media != null) {
+                    _media.IsMuted = true;
+                }
+
+                if (_fullscreenAlertOverlay != null) {
+                    _fullscreenAlertOverlay.Background = new SolidColorBrush(bgColor);
+                    if (_lblAlertSeverity != null) _lblAlertSeverity.Text = severityLabel;
+                    if (_lblAlertTitle != null) {
+                        _lblAlertTitle.Text = !string.IsNullOrEmpty(alert.Title) ? alert.Title : severityLabel;
+                        _lblAlertTitle.Visibility = Visibility.Visible;
+                    }
+                    if (_lblAlertMessage != null) {
+                        _lblAlertMessage.Text = alert.Message ?? string.Empty;
+                        _lblAlertMessage.Visibility = string.IsNullOrEmpty(alert.Message) ? Visibility.Collapsed : Visibility.Visible;
+                    }
+                    UpdateQrVisual(_fullscreenQrCard, _imgFullscreenQr, alert.QrUrl, 168);
+                    UpdateAlertCountdownLabel();
+                    _fullscreenAlertOverlay.Visibility = Visibility.Visible;
+                }
+            } else {
+                // Fullscreen off + restore audio mute state if previously muted by fullscreen alert
+                if (_fullscreenAlertOverlay != null) _fullscreenAlertOverlay.Visibility = Visibility.Collapsed;
+                RestoreAudioAfterFullscreenAlert();
+
+                if (_tickerAlertOverlay != null && _lblTickerText != null) {
+                    Color accentColor = GetTickerAccentColor(alert.Severity);
+                    Color clockColor = GetTickerClockColor(alert.Severity);
+                    string shortBadge = GetTickerBadgeLabel(alert.Severity);
+
+                    if (_tickerTopAccentBar != null) _tickerTopAccentBar.Background = new SolidColorBrush(accentColor);
+                    if (_tickerBadgePoly != null) _tickerBadgePoly.Fill = new SolidColorBrush(accentColor);
+                    if (_lblTickerBadgeText != null) _lblTickerBadgeText.Text = shortBadge;
+                    if (_lblTickerClock != null) {
+                        _lblTickerClock.Text = DateTime.Now.ToString("HH:mm");
+                        _lblTickerClock.Foreground = new SolidColorBrush(clockColor);
+                    }
+                    if (_lblTickerDate != null) {
+                        _lblTickerDate.Text = DateTime.Now.ToString("dd/MM");
+                    }
+                    if (_tickerLiveDot != null) {
+                        _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, null);
+                        var pulse = new DoubleAnimation(1.0, 0.35, new Duration(TimeSpan.FromMilliseconds(800))) {
+                            AutoReverse = true,
+                            RepeatBehavior = RepeatBehavior.Forever
+                        };
+                        _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, pulse);
+                    }
+
+                    _lblTickerText.Inlines.Clear();
+                    if (!string.IsNullOrEmpty(alert.Title)) {
+                        _lblTickerText.Inlines.Add(new System.Windows.Documents.Run(alert.Title) {
+                            FontWeight = FontWeights.Bold,
+                            Foreground = Brushes.White
+                        });
+                    }
+                    if (!string.IsNullOrEmpty(alert.Title) && !string.IsNullOrEmpty(alert.Message)) {
+                        _lblTickerText.Inlines.Add(new System.Windows.Documents.Run("   |   ") {
+                            Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139))
+                        });
+                    }
+                    if (!string.IsNullOrEmpty(alert.Message)) {
+                        _lblTickerText.Inlines.Add(new System.Windows.Documents.Run(alert.Message) {
+                            Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240))
+                        });
+                    }
+
+                    _tickerAlertOverlay.Visibility = Visibility.Visible;
+                    UpdateQrVisual(_tickerQrCard, _imgTickerQr, alert.QrUrl, 76);
+                    Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                        if (!_isClosingOrClosed && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                            StartTickerMarqueeAnimation();
+                        }
+                    }));
+                }
+            }
+
+            if (alert.DurationSeconds > 0 && _alertExpiryTimer != null) {
+                _alertExpiryTimer.Stop();
+                _alertExpiryTimer.Start();
+            } else if (_alertExpiryTimer != null) {
+                _alertExpiryTimer.Stop();
+            }
+
+            RefreshCachedStatus();
+        }
+
+        private void ClearAlertVisualsOnUi() {
+            if (_alertExpiryTimer != null) _alertExpiryTimer.Stop();
+            if (_fullscreenAlertOverlay != null) _fullscreenAlertOverlay.Visibility = Visibility.Collapsed;
+            if (_tickerTransform != null) _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            if (_tickerLiveDot != null) _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, null);
+            if (_tickerAlertOverlay != null) _tickerAlertOverlay.Visibility = Visibility.Collapsed;
+            if (_fullscreenQrCard != null) _fullscreenQrCard.Visibility = Visibility.Collapsed;
+            if (_tickerQrCard != null) _tickerQrCard.Visibility = Visibility.Collapsed;
+            if (_lblAlertCountdown != null) _lblAlertCountdown.Visibility = Visibility.Collapsed;
+            RestoreAudioAfterFullscreenAlert();
+            RefreshCachedStatus();
+        }
+
+        private static void UpdateQrVisual(Border card, Image img, string qrUrl, int targetPx) {
+            if (card == null || img == null) return;
+            string err;
+            if (!string.IsNullOrWhiteSpace(qrUrl) && QrCodeGenerator.IsSupportedUrl(qrUrl, out err)) {
+                var bmp = QrCodeGenerator.CreateBitmapSource(qrUrl.Trim(), targetPx);
+                if (bmp != null) {
+                    img.Source = bmp;
+                    card.Visibility = Visibility.Visible;
+                    return;
+                }
+            }
+            img.Source = null;
+            card.Visibility = Visibility.Collapsed;
+        }
+
+        private void RestoreAudioAfterFullscreenAlert() {
+            if (_hasAlertMuteOverride) {
+                _hasAlertMuteOverride = false;
+                if (_media != null) {
+                    _media.IsMuted = _config != null ? _config.Muted : _mutedBeforeAlert;
+                }
+            }
+        }
+
+        private void StartTickerMarqueeAnimation() {
+            if (_tickerTransform == null || _lblTickerText == null || _tickerAlertOverlay == null) return;
+            _lblTickerText.Measure(new Size(double.PositiveInfinity, 50));
+            double textWidth = Math.Max(200.0, _lblTickerText.DesiredSize.Width);
+            double hostWidth = (_tickerCanvas != null && _tickerCanvas.ActualWidth > 0)
+                ? _tickerCanvas.ActualWidth
+                : ((ActualWidth > 0 ? ActualWidth : SystemParameters.PrimaryScreenWidth) - 240.0);
+            if (double.IsNaN(hostWidth) || hostWidth <= 100) hostWidth = 960.0;
+
+            double distance = hostWidth + textWidth;
+            double durationSec = Math.Max(8.0, distance / 120.0);
+
+            _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            var anim = new DoubleAnimation(hostWidth, -textWidth, new Duration(TimeSpan.FromSeconds(durationSec))) {
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            _tickerTransform.BeginAnimation(TranslateTransform.XProperty, anim);
+        }
+
+        private void OnAlertExpiryTick() {
+            DateTime expiresUtc;
+            bool hasAlert;
+            lock (_alertLock) {
+                hasAlert = _activeAlert != null;
+                expiresUtc = _alertExpiresUtc;
+            }
+            if (!hasAlert || expiresUtc == DateTime.MinValue) {
+                if (_alertExpiryTimer != null) _alertExpiryTimer.Stop();
+                return;
+            }
+            if (DateTime.UtcNow >= expiresUtc) {
+                ClearEmergencyAlert();
+                return;
+            }
+            if (_lblTickerClock != null && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                _lblTickerClock.Text = DateTime.Now.ToString("HH:mm");
+                if (_lblTickerDate != null) _lblTickerDate.Text = DateTime.Now.ToString("dd/MM");
+            }
+            UpdateAlertCountdownLabel();
+        }
+
+        private void UpdateAlertCountdownLabel() {
+            if (_lblAlertCountdown == null) return;
+            DateTime expiresUtc;
+            lock (_alertLock) {
+                expiresUtc = _alertExpiresUtc;
+            }
+            if (expiresUtc == DateTime.MinValue) {
+                _lblAlertCountdown.Visibility = Visibility.Collapsed;
+                return;
+            }
+            TimeSpan rem = expiresUtc - DateTime.UtcNow;
+            if (rem.TotalSeconds <= 0) {
+                _lblAlertCountdown.Visibility = Visibility.Collapsed;
+                return;
+            }
+            int totalSec = (int)Math.Ceiling(rem.TotalSeconds);
+            _lblAlertCountdown.Text = totalSec >= 60
+                ? string.Format("Encerrando automaticamente em {0:D2}:{1:D2}", totalSec / 60, totalSec % 60)
+                : string.Format("Encerrando automaticamente em {0}s", totalSec);
+            _lblAlertCountdown.Visibility = Visibility.Visible;
+        }
+
+        private void PollScheduledAlerts() {
+            if (_isClosingOrClosed) return;
+            try {
+                var due = ScheduledAlertStore.PopDueAlerts(DateTime.UtcNow);
+                if (due != null && due.Count > 0) {
+                    for (int i = 0; i < due.Count; i++) {
+                        ShowEmergencyAlert(due[i]);
+                    }
+                }
+            } catch { }
+        }
+
+        private static Color GetAlertBackgroundColor(string severity) {
+            if (string.Equals(severity, "critical", StringComparison.OrdinalIgnoreCase)) {
+                return Color.FromRgb(127, 29, 29); // #7F1D1D
+            }
+            if (string.Equals(severity, "warning", StringComparison.OrdinalIgnoreCase)) {
+                return Color.FromRgb(120, 53, 15); // #78350F
+            }
+            return Color.FromRgb(11, 59, 102); // #0B3B66
+        }
+
+        private static string GetAlertSeverityLabel(string severity) {
+            if (string.Equals(severity, "critical", StringComparison.OrdinalIgnoreCase)) return "EMERGÊNCIA";
+            if (string.Equals(severity, "warning", StringComparison.OrdinalIgnoreCase)) return "ATENÇÃO";
+            return "AVISO INFORMATIVO";
+        }
+
+        private static Color GetTickerAccentColor(string severity) {
+            if (string.Equals(severity, "critical", StringComparison.OrdinalIgnoreCase)) return Color.FromRgb(220, 38, 38);
+            if (string.Equals(severity, "warning", StringComparison.OrdinalIgnoreCase)) return Color.FromRgb(217, 119, 6);
+            return Color.FromRgb(2, 132, 199);
+        }
+
+        private static Color GetTickerClockColor(string severity) {
+            if (string.Equals(severity, "critical", StringComparison.OrdinalIgnoreCase)) return Color.FromRgb(254, 202, 202);
+            if (string.Equals(severity, "warning", StringComparison.OrdinalIgnoreCase)) return Color.FromRgb(253, 230, 138);
+            return Color.FromRgb(125, 211, 252);
+        }
+
+        private static string GetTickerBadgeLabel(string severity) {
+            if (string.Equals(severity, "critical", StringComparison.OrdinalIgnoreCase)) return "URGENTE";
+            if (string.Equals(severity, "warning", StringComparison.OrdinalIgnoreCase)) return "AVISO";
+            return "INFORMATIVO";
+        }
+    }
+}

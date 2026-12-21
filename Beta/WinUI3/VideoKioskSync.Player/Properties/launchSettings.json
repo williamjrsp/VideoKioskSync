@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "VideoKioskSync.Player (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "VideoKioskSync.Player (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

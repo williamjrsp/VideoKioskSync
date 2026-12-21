@@ -1,0 +1,673 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows;
+
+namespace VideoKioskSync.Client
+{
+    public static class RemoteUpdateCoordinator
+    {
+        private class ReleaseManifestDto
+        {
+            public string version { get; set; }
+            public string playerSha256 { get; set; }
+            public string playerSignature { get; set; }
+            public string remoteSha256 { get; set; }
+            public string remoteSignature { get; set; }
+        }
+
+        public static string ComputeFileSha256Hex(string filePath)
+        {
+            using (var sha = SHA256.Create())
+            using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                var sb = new StringBuilder(hash.Length * 2);
+                for (int i = 0; i < hash.Length; i++)
+                {
+                    sb.Append(hash[i].ToString("x2"));
+                }
+                return sb.ToString();
+            }
+        }
+
+        public static string TryFindSignatureForExe(string exePath, string expectedShaHex)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(exePath)) return null;
+                string dir = Path.GetDirectoryName(exePath);
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+
+                var candidateManifests = new List<string>();
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    string directManifest = Path.Combine(dir, "manifest.json");
+                    if (File.Exists(directManifest)) candidateManifests.Add(directManifest);
+
+                    string releasesRoot = Path.Combine(dir, "releases");
+                    if (Directory.Exists(releasesRoot))
+                    {
+                        string[] subDirs = Directory.GetDirectories(releasesRoot);
+                        for (int i = subDirs.Length - 1; i >= 0; i--)
+                        {
+                            string m = Path.Combine(subDirs[i], "manifest.json");
+                            if (File.Exists(m)) candidateManifests.Add(m);
+                        }
+                    }
+                }
+
+                if (!string.IsNullOrEmpty(baseDir))
+                {
+                    string baseManifest = Path.Combine(baseDir, "manifest.json");
+                    if (File.Exists(baseManifest) && !candidateManifests.Contains(baseManifest))
+                    {
+                        candidateManifests.Add(baseManifest);
+                    }
+                    string baseReleases = Path.Combine(baseDir, "releases");
+                    if (Directory.Exists(baseReleases))
+                    {
+                        string[] subDirs = Directory.GetDirectories(baseReleases);
+                        for (int i = subDirs.Length - 1; i >= 0; i--)
+                        {
+                            string m = Path.Combine(subDirs[i], "manifest.json");
+                            if (File.Exists(m) && !candidateManifests.Contains(m)) candidateManifests.Add(m);
+                        }
+                    }
+                }
+
+                var js = new JavaScriptSerializer();
+                for (int i = 0; i < candidateManifests.Count; i++)
+                {
+                    try
+                    {
+                        string json = File.ReadAllText(candidateManifests[i], Encoding.UTF8);
+                        var dto = js.Deserialize<ReleaseManifestDto>(json);
+                        if (dto != null &&
+                            !string.IsNullOrEmpty(dto.playerSignature) &&
+                            !string.IsNullOrEmpty(dto.playerSha256) &&
+                            string.Equals(dto.playerSha256.Trim(), expectedShaHex, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return dto.playerSignature.Trim();
+                        }
+                    }
+                    catch { }
+                }
+
+                // Fallback em ambiente de build local quando keys\ota_signing_private.xml estiver presente
+                string privKeyPath = FindLocalSigningPrivateKey(dir, baseDir);
+                if (!string.IsNullOrEmpty(privKeyPath) && File.Exists(exePath))
+                {
+                    byte[] rawHash;
+                    using (var sha = SHA256.Create())
+                    using (var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        rawHash = sha.ComputeHash(fs);
+                    }
+                    string privXml = File.ReadAllText(privKeyPath, Encoding.UTF8);
+                    string sig = AppInfo.SignSha256Hash(rawHash, privXml);
+                    if (!string.IsNullOrEmpty(sig) && AppInfo.VerifyOtaSignature(rawHash, sig))
+                    {
+                        return sig;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static string TryFindSignatureForRemoteExe(string remoteExePath, string expectedShaHex)
+        {
+            try
+            {
+                if (string.IsNullOrEmpty(remoteExePath)) return null;
+                string dir = Path.GetDirectoryName(remoteExePath);
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+
+                var candidateManifests = new List<string>();
+                if (!string.IsNullOrEmpty(dir))
+                {
+                    string m = Path.Combine(dir, "manifest.json");
+                    if (File.Exists(m)) candidateManifests.Add(m);
+                }
+                if (!string.IsNullOrEmpty(baseDir))
+                {
+                    string m = Path.Combine(baseDir, "manifest.json");
+                    if (File.Exists(m) && !candidateManifests.Contains(m)) candidateManifests.Add(m);
+                }
+
+                var js = new JavaScriptSerializer();
+                for (int i = 0; i < candidateManifests.Count; i++)
+                {
+                    try
+                    {
+                        string json = File.ReadAllText(candidateManifests[i], Encoding.UTF8);
+                        var dto = js.Deserialize<ReleaseManifestDto>(json);
+                        if (dto != null &&
+                            !string.IsNullOrEmpty(dto.remoteSignature) &&
+                            !string.IsNullOrEmpty(dto.remoteSha256) &&
+                            string.Equals(dto.remoteSha256.Trim(), expectedShaHex, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return dto.remoteSignature.Trim();
+                        }
+                    }
+                    catch { }
+                }
+
+                string privKeyPath = FindLocalSigningPrivateKey(dir, baseDir);
+                if (!string.IsNullOrEmpty(privKeyPath) && File.Exists(remoteExePath))
+                {
+                    byte[] rawHash;
+                    using (var sha = SHA256.Create())
+                    using (var fs = new FileStream(remoteExePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                    {
+                        rawHash = sha.ComputeHash(fs);
+                    }
+                    string privXml = File.ReadAllText(privKeyPath, Encoding.UTF8);
+                    string sig = AppInfo.SignSha256Hash(rawHash, privXml);
+                    if (!string.IsNullOrEmpty(sig) && AppInfo.VerifyOtaSignature(rawHash, sig))
+                    {
+                        return sig;
+                    }
+                }
+            }
+            catch { }
+            return null;
+        }
+
+        public static bool BeginRemoteSelfUpdate(Window owner, string stagedExePath, out string error)
+        {
+            error = null;
+            try
+            {
+                if (string.IsNullOrEmpty(stagedExePath) || !File.Exists(stagedExePath))
+                {
+                    error = "Executável baixado não encontrado.";
+                    return false;
+                }
+                string currentExePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                if (string.IsNullOrEmpty(currentExePath) || !File.Exists(currentExePath))
+                {
+                    error = "Executável atual não localizado.";
+                    return false;
+                }
+
+                int currentPid = Process.GetCurrentProcess().Id;
+                string exeDir = Path.GetDirectoryName(currentExePath) ?? Environment.CurrentDirectory;
+                string bakPath = currentExePath + ".bak";
+                string resultPath = Path.Combine(ClientConfig.GetConfigDirectory(), "remote_update_result.json");
+                string scriptPath = Path.Combine(Path.GetTempPath(), "vks_remote_update_" + currentPid + ".ps1");
+                try { if (File.Exists(resultPath)) File.Delete(resultPath); } catch { }
+
+                string ps = string.Join("\r\n", new string[] {
+                    "$ErrorActionPreference = 'Stop'",
+                    "$oldPid = " + currentPid,
+                    "$staged = '" + stagedExePath.Replace("'", "''") + "'",
+                    "$target = '" + currentExePath.Replace("'", "''") + "'",
+                    "$bak = '" + bakPath.Replace("'", "''") + "'",
+                    "$workdir = '" + exeDir.Replace("'", "''") + "'",
+                    "$resFile = '" + resultPath.Replace("'", "''") + "'",
+                    "for ($i = 0; $i -lt 60; $i++) {",
+                    "  if (-not (Get-Process -Id $oldPid -ErrorAction SilentlyContinue)) { break }",
+                    "  Start-Sleep -Milliseconds 250",
+                    "}",
+                    "if (Get-Process -Id $oldPid -ErrorAction SilentlyContinue) {",
+                    "  try { Stop-Process -Id $oldPid -Force -ErrorAction SilentlyContinue } catch {}",
+                    "  Start-Sleep -Milliseconds 500",
+                    "}",
+                    "$swapped = $false",
+                    "for ($r = 0; $r -lt 10; $r++) {",
+                    "  try {",
+                    "    if (Test-Path $target) { Copy-Item -LiteralPath $target -Destination $bak -Force }",
+                    "    Move-Item -LiteralPath $staged -Destination $target -Force",
+                    "    $swapped = $true",
+                    "    break",
+                    "  } catch { Start-Sleep -Milliseconds 400 }",
+                    "}",
+                    "if (-not $swapped) {",
+                    "  '{\"Success\":false,\"Error\":\"Nao foi possivel substituir o VideoKioskSync Remote.exe.\"}' | Set-Content -LiteralPath $resFile -Encoding UTF8",
+                    "  if (Test-Path $target) { Start-Process -FilePath $target -WorkingDirectory $workdir -ArgumentList '--update-failed' }",
+                    "  exit 1",
+                    "}",
+                    "$proc = Start-Process -FilePath $target -WorkingDirectory $workdir -ArgumentList '--post-update' -PassThru",
+                    "Start-Sleep -Seconds 3",
+                    "if ($proc.HasExited) {",
+                    "  if (Test-Path $bak) { Move-Item -LiteralPath $bak -Destination $target -Force }",
+                    "  '{\"Success\":false,\"Error\":\"Nova versao do Remote fechou inesperadamente; versao anterior restaurada.\"}' | Set-Content -LiteralPath $resFile -Encoding UTF8",
+                    "  Start-Process -FilePath $target -WorkingDirectory $workdir -ArgumentList '--update-failed'",
+                    "  exit 1",
+                    "}",
+                    "try { Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue } catch {}"
+                });
+                File.WriteAllText(scriptPath, ps, Encoding.UTF8);
+
+                var psi = new ProcessStartInfo
+                {
+                    FileName = "powershell.exe",
+                    Arguments = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + scriptPath + "\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                Process.Start(psi);
+
+                if (Application.Current != null)
+                {
+                    Application.Current.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        try { Application.Current.Shutdown(); } catch { }
+                    }));
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        private static string FindLocalSigningPrivateKey(string exeDir, string baseDir)
+        {
+            var roots = new List<string>();
+            if (!string.IsNullOrEmpty(exeDir)) roots.Add(exeDir);
+            if (!string.IsNullOrEmpty(baseDir)) roots.Add(baseDir);
+            for (int r = 0; r < roots.Count; r++)
+            {
+                string cur = roots[r];
+                for (int depth = 0; depth < 3 && !string.IsNullOrEmpty(cur); depth++)
+                {
+                    string candidate = Path.Combine(Path.Combine(cur, "keys"), "ota_signing_private.xml");
+                    if (File.Exists(candidate)) return candidate;
+                    try
+                    {
+                        var parent = Directory.GetParent(cur);
+                        cur = parent != null ? parent.FullName : null;
+                    }
+                    catch
+                    {
+                        cur = null;
+                    }
+                }
+            }
+            return null;
+        }
+
+        public static async Task RunAsync(
+            Window owner,
+            List<SavedTotemEntry> targets,
+            SyncApiClient activeApiSnapshot,
+            bool isObserverSnapshot,
+            ClientConfig configSnapshot,
+            Func<SavedTotemEntry, bool> isActiveTotemFn,
+            Func<SavedTotemEntry, string> getStatusKeyFn,
+            Action clearUploadStatesFn,
+            Action<string, string, bool, bool> setStatusBadgeFn,
+            Action refreshTotemsUiFn,
+            Action<string, bool, bool> showAlertFn,
+            Action onActiveUpdatedFn,
+            Func<bool> isClosingFn,
+            string preselectedExePath = null)
+        {
+            if (targets == null || targets.Count == 0)
+            {
+                showAlertFn("Conecte ou marque pelo menos um VKS Player para atualizar.", true, false);
+                return;
+            }
+
+            string exePath = (!string.IsNullOrEmpty(preselectedExePath) && File.Exists(preselectedExePath))
+                ? preselectedExePath
+                : null;
+            if (string.IsNullOrEmpty(exePath))
+            {
+                string defaultExePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VideoKioskSync Player.exe");
+                if (File.Exists(defaultExePath))
+                {
+                    exePath = defaultExePath;
+                }
+            }
+            if (string.IsNullOrEmpty(exePath))
+            {
+                var ofd = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Selecionar VideoKioskSync Player.exe atualizado",
+                    Filter = "Executável VKS Player (*.exe)|*.exe",
+                    Multiselect = false
+                };
+                if (ofd.ShowDialog(owner) != true || string.IsNullOrEmpty(ofd.FileName) || !File.Exists(ofd.FileName))
+                {
+                    return;
+                }
+                exePath = ofd.FileName;
+            }
+
+            string pkgVersion = AppInfo.Version;
+            try
+            {
+                var fvi = FileVersionInfo.GetVersionInfo(exePath);
+                if (!string.IsNullOrEmpty(fvi.ProductVersion))
+                {
+                    pkgVersion = fvi.ProductVersion.Trim();
+                }
+                else if (!string.IsNullOrEmpty(fvi.FileVersion))
+                {
+                    pkgVersion = fvi.FileVersion.Trim();
+                }
+            }
+            catch { }
+
+            string confirmMsg = string.Format(
+                "Deseja atualizar {0} VKS Player(s) agora?\n\nArquivo: {1}\nVersão do pacote: {2}\n\nSe o Player estiver em reprodução ou modo de espera, ele exibirá \"Recebendo atualização...\" e retornará automaticamente ao mesmo estado após reiniciar.",
+                targets.Count,
+                Path.GetFileName(exePath),
+                pkgVersion);
+            if (UiStyles.ShowThemedMessage(owner, confirmMsg, "Atualização Remota do VKS Player", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
+            {
+                return;
+            }
+
+            string sha256Hex;
+            try
+            {
+                sha256Hex = await Task.Run(() => ComputeFileSha256Hex(exePath));
+            }
+            catch (Exception ex)
+            {
+                showAlertFn("Erro ao ler executável de atualização: " + ex.Message, true, false);
+                return;
+            }
+
+            string signatureBase64 = await Task.Run(() => TryFindSignatureForExe(exePath, sha256Hex));
+            if (string.IsNullOrEmpty(signatureBase64) && !string.IsNullOrEmpty(AppInfo.EffectiveOtaPublicKeyXml))
+            {
+                var warnRes = UiStyles.ShowThemedMessage(
+                    owner,
+                    "Não foi encontrada a assinatura digital OTA (manifest.json) correspondente a este arquivo \"VideoKioskSync Player.exe\".\n\nPlayers atualizados exigem assinatura digital válida e podem rejeitar o pacote (HTTP 403). Deseja tentar enviar mesmo assim (ex.: para atualizar um Player legado)?",
+                    "Assinatura Digital OTA Ausente",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Warning);
+                if (warnRes != MessageBoxResult.Yes)
+                {
+                    return;
+                }
+            }
+
+            showAlertFn(string.Format("Enviando atualização ({0}) para {1} player(s)...", pkgVersion, targets.Count), false, true);
+            clearUploadStatesFn();
+            refreshTotemsUiFn();
+
+            string clientNameSnapshot = configSnapshot != null ? configSnapshot.ClientName : "Usuario";
+            bool[] successes = new bool[targets.Count];
+            string[] lines = new string[targets.Count];
+            bool activeUpdated = false;
+
+            var tasks = new List<Task>();
+            for (int i = 0; i < targets.Count; i++)
+            {
+                int idx = i;
+                var entry = targets[i];
+                bool isActive = isActiveTotemFn(entry);
+                if (isActive) activeUpdated = true;
+
+                tasks.Add(Task.Run(() =>
+                {
+                    string targetName = !string.IsNullOrEmpty(entry.TotemName) ? entry.TotemName : entry.LastKnownIp;
+                    string statusKey = getStatusKeyFn(entry);
+                    SyncApiClient clientToUse = null;
+                    bool createdTemp = false;
+
+                    try
+                    {
+                        if (isActive && activeApiSnapshot != null && !isObserverSnapshot)
+                        {
+                            clientToUse = activeApiSnapshot;
+                        }
+                        else
+                        {
+                            var tempCfg = new ClientConfig
+                            {
+                                PairedTotemId = entry.TotemId,
+                                PairedTotemName = entry.TotemName,
+                                LastKnownIp = entry.LastKnownIp,
+                                HttpPort = entry.HttpPort > 0 ? entry.HttpPort : AppInfo.DefaultHttpPort,
+                                AuthToken = entry.AuthToken,
+                                ServerProofKey = entry.ServerProofKey,
+                                CertFingerprint = entry.CertFingerprint,
+                                ClientName = clientNameSnapshot
+                            };
+                            clientToUse = new SyncApiClient(tempCfg);
+                            createdTemp = true;
+                        }
+
+                        if (!clientToUse.HasValidSession || createdTemp)
+                        {
+                            bool isReadOnly;
+                            string activeOp;
+                            string sErr;
+                            if (!clientToUse.AcquireSession(out isReadOnly, out activeOp, out sErr))
+                            {
+                                setStatusBadgeFn(statusKey, "Falhou", true, false);
+                                lines[idx] = string.Format("• {0}: Falhou ({1})", targetName, sErr ?? "Offline ou sem sessão.");
+                                return;
+                            }
+                            if (isReadOnly)
+                            {
+                                try { clientToUse.ReleaseSession(); } catch { }
+                                setStatusBadgeFn(statusKey, "Ocupado", true, false);
+                                lines[idx] = string.Format("• {0}: Bloqueado (em uso por {1}).", targetName, activeOp ?? "outro operador");
+                                return;
+                            }
+                        }
+
+                        InfoResponse beforeInfo;
+                        string infoErr;
+                        bool gotBeforeInfo = clientToUse.TestConnection(out beforeInfo, out infoErr, 2000);
+                        string prevInstanceId = beforeInfo != null ? (beforeInfo.ProcessInstanceId ?? string.Empty) : string.Empty;
+                        string prevVersion = beforeInfo != null ? (beforeInfo.Version ?? string.Empty) : string.Empty;
+                        if (gotBeforeInfo && beforeInfo != null && string.IsNullOrEmpty(prevInstanceId))
+                        {
+                            string legacyMsg = string.Format(
+                                "Versão antiga ({0}) sem suporte a atualização remota. Atualize manualmente uma vez.",
+                                string.IsNullOrEmpty(prevVersion) ? "legada" : prevVersion);
+                            setStatusBadgeFn(statusKey, "Incompatível", true, false);
+                            lines[idx] = string.Format("• {0}: {1}", targetName, legacyMsg);
+                            return;
+                        }
+
+                        setStatusBadgeFn(statusKey, "Enviando...", false, false);
+
+                        string uploadErr;
+                        bool uploaded = clientToUse.UploadPlayerUpdate(exePath, sha256Hex, pkgVersion, signatureBase64, out uploadErr, pct =>
+                        {
+                            setStatusBadgeFn(statusKey, string.Format("{0}%", pct), false, false);
+                        });
+
+                        if (!uploaded)
+                        {
+                            setStatusBadgeFn(statusKey, "Falhou", true, false);
+                            lines[idx] = string.Format("• {0}: Falhou no envio ({1})", targetName, uploadErr ?? "Erro desconhecido.");
+                            return;
+                        }
+
+                        setStatusBadgeFn(statusKey, "Reiniciando...", false, false);
+
+                        InfoResponse afterInfo = null;
+                        bool restarted = false;
+                        var deadline = DateTime.UtcNow.AddSeconds(120);
+                        int pollAttempt = 0;
+                        Thread.Sleep(1200);
+                        while (DateTime.UtcNow < deadline && !isClosingFn())
+                        {
+                            pollAttempt++;
+                            string pollErr;
+                            InfoResponse cand;
+                            if (clientToUse.TestConnection(out cand, out pollErr, 3000) && cand != null)
+                            {
+                                bool hasPrevInstance = !string.IsNullOrEmpty(prevInstanceId);
+                                bool instanceChanged = !string.IsNullOrEmpty(cand.ProcessInstanceId) &&
+                                    !string.Equals(cand.ProcessInstanceId, prevInstanceId, StringComparison.Ordinal);
+                                bool hasResult = !string.IsNullOrEmpty(cand.LastUpdateStatus);
+                                bool isRestarted = hasPrevInstance ? instanceChanged : (instanceChanged || hasResult);
+                                if (isRestarted)
+                                {
+                                    afterInfo = cand;
+                                    restarted = true;
+                                    break;
+                                }
+                            }
+                            else if (pollAttempt % 3 == 2)
+                            {
+                                // Fallback: se o Player reiniciou em porta padrão ou adjacente (ex.: 48900..48902), sonda
+                                int baseP = entry.HttpPort > 0 ? entry.HttpPort : AppInfo.DefaultHttpPort;
+                                var candidatePorts = new List<int>();
+                                if (baseP != AppInfo.DefaultHttpPort) candidatePorts.Add(AppInfo.DefaultHttpPort);
+                                for (int delta = 1; delta <= 3; delta++)
+                                {
+                                    int p = baseP + delta;
+                                    if (p <= 65535 && !candidatePorts.Contains(p)) candidatePorts.Add(p);
+                                }
+                                for (int ci = 0; ci < candidatePorts.Count; ci++)
+                                {
+                                    int probePort = candidatePorts[ci];
+                                    var probeCfg = new ClientConfig
+                                    {
+                                        PairedTotemId = entry.TotemId,
+                                        PairedTotemName = entry.TotemName,
+                                        LastKnownIp = entry.LastKnownIp,
+                                        HttpPort = probePort,
+                                        AuthToken = entry.AuthToken,
+                                        ServerProofKey = entry.ServerProofKey,
+                                        CertFingerprint = entry.CertFingerprint,
+                                        ClientName = clientNameSnapshot
+                                    };
+                                    var probeClient = new SyncApiClient(probeCfg);
+                                    InfoResponse probeCand;
+                                    string probeErr;
+                                    if (probeClient.TestConnection(out probeCand, out probeErr, 1200) && probeCand != null)
+                                    {
+                                        bool sameTotem = string.IsNullOrEmpty(entry.TotemId) ||
+                                            string.Equals(probeCand.TotemId, entry.TotemId, StringComparison.OrdinalIgnoreCase);
+                                        bool hasPrevInstance = !string.IsNullOrEmpty(prevInstanceId);
+                                        bool instChanged = !string.IsNullOrEmpty(probeCand.ProcessInstanceId) &&
+                                            !string.Equals(probeCand.ProcessInstanceId, prevInstanceId, StringComparison.Ordinal);
+                                        bool probeRestarted = hasPrevInstance ? instChanged : (instChanged || !string.IsNullOrEmpty(probeCand.LastUpdateStatus));
+                                        if (sameTotem && probeRestarted)
+                                        {
+                                            entry.HttpPort = probePort;
+                                            if (isActive && configSnapshot != null)
+                                            {
+                                                configSnapshot.HttpPort = probePort;
+                                            }
+                                            if (configSnapshot != null && configSnapshot.SavedTotems != null) configSnapshot.Save();
+                                            clientToUse = probeClient;
+                                            createdTemp = true;
+                                            afterInfo = probeCand;
+                                            restarted = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (restarted) break;
+                            }
+                            Thread.Sleep(600);
+                        }
+
+                        if (!restarted || afterInfo == null)
+                        {
+                            setStatusBadgeFn(statusKey, "Sem resposta", true, false);
+                            lines[idx] = string.Format("• {0}: Sem resposta após reinício (120s).", targetName);
+                            return;
+                        }
+
+                        if (string.Equals(afterInfo.LastUpdateStatus, "failed", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string failReason = !string.IsNullOrEmpty(afterInfo.LastUpdateError)
+                                ? afterInfo.LastUpdateError
+                                : "Falha ao iniciar nova versão (rollback aplicado).";
+                            setStatusBadgeFn(statusKey, "Falhou", true, false);
+                            lines[idx] = string.Format("• {0}: Falhou e manteve v{1} ({2})", targetName, afterInfo.Version ?? prevVersion, failReason);
+                            return;
+                        }
+
+                        successes[idx] = true;
+                        string newVer = !string.IsNullOrEmpty(afterInfo.Version) ? afterInfo.Version : pkgVersion;
+                        setStatusBadgeFn(statusKey, "Atualizado", false, true);
+                        lines[idx] = string.Format("• {0}: Atualizado com sucesso ({1} → {2})", targetName, string.IsNullOrEmpty(prevVersion) ? "?" : prevVersion, newVer);
+
+                        // Envia também cópia assinada do VKS Remote atual para o cache do Player (best-effort)
+                        try
+                        {
+                            string remoteExe = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                            if (!string.IsNullOrEmpty(remoteExe) && File.Exists(remoteExe))
+                            {
+                                string remoteSha = ComputeFileSha256Hex(remoteExe);
+                                string remoteSig = TryFindSignatureForRemoteExe(remoteExe, remoteSha);
+                                if (!string.IsNullOrEmpty(remoteSig) || string.IsNullOrEmpty(AppInfo.EffectiveOtaPublicKeyXml))
+                                {
+                                    bool rRo;
+                                    string rOp, rErr;
+                                    if (clientToUse.AcquireSession(out rRo, out rOp, out rErr) && !rRo)
+                                    {
+                                        string cacheErr;
+                                        clientToUse.UploadRemotePackageCache(remoteExe, remoteSha, AppInfo.Version, remoteSig, out cacheErr);
+                                        if (createdTemp)
+                                        {
+                                            try { clientToUse.ReleaseSession(); } catch { }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        catch { }
+                    }
+                    catch (Exception ex)
+                    {
+                        setStatusBadgeFn(statusKey, "Falhou", true, false);
+                        lines[idx] = string.Format("• {0}: Erro ({1})", targetName, ex.Message);
+                    }
+                    finally
+                    {
+                        if (createdTemp && clientToUse != null)
+                        {
+                            try { clientToUse.ReleaseSession(); } catch { }
+                        }
+                    }
+                }));
+            }
+
+            await Task.WhenAll(tasks.ToArray());
+            if (isClosingFn()) return;
+
+            int okCount = 0;
+            int failCount = 0;
+            for (int i = 0; i < successes.Length; i++)
+            {
+                if (successes[i]) okCount++;
+                else failCount++;
+            }
+
+            if (activeUpdated && onActiveUpdatedFn != null)
+            {
+                onActiveUpdatedFn();
+            }
+
+            string summary = string.Join("\n", lines);
+            if (failCount == 0)
+            {
+                showAlertFn(string.Format("{0} VKS Player(s) atualizado(s) com sucesso!", okCount), false, true);
+                UiStyles.ShowThemedMessage(owner, summary, "Atualização Concluída com Sucesso", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            else
+            {
+                showAlertFn(string.Format("Atualização finalizada: {0} sucesso(s), {1} falha(s).", okCount, failCount), true, false);
+                UiStyles.ShowThemedMessage(owner, summary, "Resultado da Atualização Remota", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
+        }
+    }
+}

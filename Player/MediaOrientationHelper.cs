@@ -9,6 +9,8 @@ namespace VideoKioskSync {
     /// for MP4/MOV/M4V videos ('tkhd' matrix) and JPEG/image EXIF orientation.
     /// </summary>
     public static class MediaOrientationHelper {
+        private const int MaxMp4RecursionDepth = 8;
+
         public static int GetVideoRotationDegrees(string filePath) {
             int angle;
             uint w, h;
@@ -41,35 +43,53 @@ namespace VideoKioskSync {
         }
 
         public static int GetImageRotationDegrees(string filePath) {
-            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return 0;
+            int rotationDegrees;
+            bool flipHorizontal;
+            GetImageTransform(filePath, out rotationDegrees, out flipHorizontal);
+            return rotationDegrees;
+        }
+
+        public static void GetImageTransform(string filePath, out int rotationDegrees, out bool flipHorizontal) {
+            rotationDegrees = 0;
+            flipHorizontal = false;
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return;
 
             try {
                 using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
                     var decoder = BitmapDecoder.Create(fs, BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
                     if (decoder.Frames.Count > 0) {
                         var meta = decoder.Frames[0].Metadata as BitmapMetadata;
-                        if (meta != null && meta.ContainsQuery("System.Photo.Orientation")) {
-                            object val = meta.GetQuery("System.Photo.Orientation");
+                        if (meta != null) {
+                            object val = null;
+                            if (meta.ContainsQuery("System.Photo.Orientation")) {
+                                val = meta.GetQuery("System.Photo.Orientation");
+                            } else if (meta.ContainsQuery("/app1/ifd/{ushort=274}")) {
+                                val = meta.GetQuery("/app1/ifd/{ushort=274}");
+                            }
                             if (val != null) {
                                 int orientation = Convert.ToInt32(val);
                                 switch (orientation) {
-                                    case 6: return 90;
-                                    case 3: return 180;
-                                    case 8: return 270;
+                                    case 2: rotationDegrees = 0; flipHorizontal = true; break;
+                                    case 3: rotationDegrees = 180; flipHorizontal = false; break;
+                                    case 4: rotationDegrees = 180; flipHorizontal = true; break;
+                                    case 5: rotationDegrees = 90; flipHorizontal = true; break;
+                                    case 6: rotationDegrees = 90; flipHorizontal = false; break;
+                                    case 7: rotationDegrees = 270; flipHorizontal = true; break;
+                                    case 8: rotationDegrees = 270; flipHorizontal = false; break;
                                 }
                             }
                         }
                     }
                 }
             } catch { }
-
-            return 0;
         }
 
-        private static bool TryFindMoovVideoInfo(Stream fs, long startPos, long endPos, out int angle, out uint width, out uint height) {
+        private static bool TryFindMoovVideoInfo(Stream fs, long startPos, long endPos, out int angle, out uint width, out uint height, int depth = 0) {
             angle = 0;
             width = 0;
             height = 0;
+
+            if (depth > MaxMp4RecursionDepth || startPos < 0 || startPos >= endPos) return false;
 
             bool hasFallback = false;
             int fallbackAngle = 0;
@@ -80,7 +100,9 @@ namespace VideoKioskSync {
             byte[] hdr = new byte[8];
             byte[] extBuf = new byte[8];
 
-            while (fs.Position + 8 <= endPos) {
+            int boxCount = 0;
+            while (fs.Position + 8 <= endPos && boxCount < 2048) {
+                boxCount++;
                 long boxStart = fs.Position;
                 if (ReadExact(fs, hdr, 8) != 8) break;
 
@@ -92,17 +114,20 @@ namespace VideoKioskSync {
                 if (size32 == 1) {
                     if (ReadExact(fs, extBuf, 8) != 8) break;
                     headerSize = 16;
-                    boxSize = (long)ReadUInt64BE(extBuf, 0);
+                    ulong extSize = ReadUInt64BE(extBuf, 0);
+                    if (extSize > (ulong)long.MaxValue) break;
+                    boxSize = (long)extSize;
                 } else if (size32 == 0) {
                     boxSize = endPos - boxStart;
                 }
 
                 if (boxSize < headerSize) break;
-                long boxEnd = Math.Min(endPos, boxStart + boxSize);
+                long maxRemaining = endPos - boxStart;
+                long boxEnd = boxSize >= maxRemaining ? endPos : boxStart + boxSize;
                 long contentStart = boxStart + headerSize;
 
                 if (type == "moov") {
-                    if (TryFindMoovVideoInfo(fs, contentStart, boxEnd, out angle, out width, out height)) {
+                    if (TryFindMoovVideoInfo(fs, contentStart, boxEnd, out angle, out width, out height, depth + 1)) {
                         return true;
                     }
                 } else if (type == "trak") {
@@ -150,7 +175,9 @@ namespace VideoKioskSync {
             byte[] hdr = new byte[8];
             byte[] extBuf = new byte[8];
 
-            while (fs.Position + 8 <= endPos) {
+            int boxCount = 0;
+            while (fs.Position + 8 <= endPos && boxCount < 2048) {
+                boxCount++;
                 long boxStart = fs.Position;
                 if (ReadExact(fs, hdr, 8) != 8) break;
 
@@ -162,13 +189,16 @@ namespace VideoKioskSync {
                 if (size32 == 1) {
                     if (ReadExact(fs, extBuf, 8) != 8) break;
                     headerSize = 16;
-                    boxSize = (long)ReadUInt64BE(extBuf, 0);
+                    ulong extSize = ReadUInt64BE(extBuf, 0);
+                    if (extSize > (ulong)long.MaxValue) break;
+                    boxSize = (long)extSize;
                 } else if (size32 == 0) {
                     boxSize = endPos - boxStart;
                 }
 
                 if (boxSize < headerSize) break;
-                long boxEnd = Math.Min(endPos, boxStart + boxSize);
+                long maxRemaining = endPos - boxStart;
+                long boxEnd = boxSize >= maxRemaining ? endPos : boxStart + boxSize;
                 long contentStart = boxStart + headerSize;
 
                 if (type == "tkhd") {
@@ -198,7 +228,9 @@ namespace VideoKioskSync {
             byte[] hdr = new byte[8];
             byte[] extBuf = new byte[8];
 
-            while (fs.Position + 8 <= endPos) {
+            int boxCount = 0;
+            while (fs.Position + 8 <= endPos && boxCount < 2048) {
+                boxCount++;
                 long boxStart = fs.Position;
                 if (ReadExact(fs, hdr, 8) != 8) break;
 
@@ -210,13 +242,16 @@ namespace VideoKioskSync {
                 if (size32 == 1) {
                     if (ReadExact(fs, extBuf, 8) != 8) break;
                     headerSize = 16;
-                    boxSize = (long)ReadUInt64BE(extBuf, 0);
+                    ulong extSize = ReadUInt64BE(extBuf, 0);
+                    if (extSize > (ulong)long.MaxValue) break;
+                    boxSize = (long)extSize;
                 } else if (size32 == 0) {
                     boxSize = endPos - boxStart;
                 }
 
                 if (boxSize < headerSize) break;
-                long boxEnd = Math.Min(endPos, boxStart + boxSize);
+                long maxRemaining = endPos - boxStart;
+                long boxEnd = boxSize >= maxRemaining ? endPos : boxStart + boxSize;
                 long contentStart = boxStart + headerSize;
 
                 if (type == "hdlr") {
@@ -244,7 +279,7 @@ namespace VideoKioskSync {
 
             fs.Position = contentStart;
             int version = fs.ReadByte();
-            if (version < 0) return false;
+            if (version != 0 && version != 1) return false;
 
             // Layout ISO 14496-12 tkhd após header (8 bytes):
             // version(1) + flags(3) = 4

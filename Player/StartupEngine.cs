@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text;
 using Microsoft.Win32;
 
@@ -13,7 +14,7 @@ namespace VideoKioskSync {
     /// - Normal (Desligado)
     /// - Kiosk (Custom Shell Winlogon - sem Explorer)
     /// - Task (Área de Trabalho - Agendador de Tarefas via COM Schedule.Service com fallback HKCU Run)
-    /// Sempre implanta uma cópia segura em %USERPROFILE%\VideoKioskSync e gera o script de emergência.
+    /// Sempre implanta uma cópia segura em C:\Program Files\VideoKioskSync e gera o script de emergência.
     /// </summary>
     public static class StartupEngine {
         public const string WinlogonSubKey = @"Software\Microsoft\Windows NT\CurrentVersion\Winlogon";
@@ -32,7 +33,7 @@ namespace VideoKioskSync {
         private static extern IntPtr GetShellWindow();
 
         // -------------------------------------------------------------
-        // Implantação Segura em %USERPROFILE%\VideoKioskSync
+        // Implantação Segura em C:\Program Files\VideoKioskSync
         // -------------------------------------------------------------
 
         public static string GetUserProfileFolder() {
@@ -43,10 +44,26 @@ namespace VideoKioskSync {
             }
         }
 
+        public static string GetProgramFilesFolder() {
+            try {
+                string pf64 = Environment.GetEnvironmentVariable("ProgramW6432");
+                if (!string.IsNullOrEmpty(pf64)) return pf64;
+                return Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
+            } catch {
+                return null;
+            }
+        }
+
         public static string GetDeploymentFolder() {
-            string profile = GetUserProfileFolder();
-            if (string.IsNullOrEmpty(profile)) return null;
-            return Path.Combine(profile, DeploymentFolderName);
+            // Per-user em %LocalAppData%\VideoKioskSync\app — gravável sem admin e permite OTA contínuo em contas restritas.
+            try {
+                string cfgDir = SyncConfig.GetConfigDirectory();
+                if (!string.IsNullOrEmpty(cfgDir)) {
+                    return Path.Combine(cfgDir, "app");
+                }
+            } catch { }
+            string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            return Path.Combine(Path.Combine(local, DeploymentFolderName), "app");
         }
 
         public static string GetDeploymentExePath() {
@@ -61,7 +78,9 @@ namespace VideoKioskSync {
                 if (!string.IsNullOrEmpty(loc)) return loc;
             } catch { }
             try {
-                return Process.GetCurrentProcess().MainModule.FileName;
+                using (var proc = Process.GetCurrentProcess()) {
+                    return proc.MainModule != null ? proc.MainModule.FileName : null;
+                }
             } catch {
                 return null;
             }
@@ -77,35 +96,93 @@ namespace VideoKioskSync {
         }
 
         public static bool Deploy(out string deployedPath) {
+            return DeployFromSource(GetCurrentExePath(), out deployedPath, true);
+        }
+
+        public static bool DeployFromSource(string source, out string deployedPath, bool allowElevate) {
             deployedPath = null;
             try {
-                string source = GetCurrentExePath();
                 string folder = GetDeploymentFolder();
                 string target = GetDeploymentExePath();
 
-                if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(target)) {
+                if (string.IsNullOrEmpty(source) || string.IsNullOrEmpty(folder) || string.IsNullOrEmpty(target) || !File.Exists(source)) {
                     return false;
                 }
 
-                RemoveLegacyDuplicate(folder);
+                string emergencyPath = Path.Combine(folder, EmergencyScriptName);
 
                 if (string.Equals(source, target, StringComparison.OrdinalIgnoreCase)) {
+                    if (!File.Exists(target)) return false;
+                    if (!File.Exists(emergencyPath)) {
+                        WriteEmergencyScript();
+                    }
                     deployedPath = target;
                     return true;
                 }
 
-                if (!Directory.Exists(folder)) {
-                    Directory.CreateDirectory(folder);
+                if (File.Exists(target) && FilesHaveSameSha256(source, target) && File.Exists(emergencyPath)) {
+                    deployedPath = target;
+                    return true;
                 }
 
+                bool needsElevation = false;
                 try {
-                    File.Copy(source, target, true);
-                } catch {
-                    // Se o arquivo estiver em uso, a versão existente continua válida
+                    RemoveLegacyDuplicate(folder);
+
+                    if (!Directory.Exists(folder)) {
+                        Directory.CreateDirectory(folder);
+                    }
+
+                    try {
+                        File.Copy(source, target, true);
+                    } catch (IOException) {
+                        // Se o destino já existe e está em uso, só aceita se o hash SHA-256 coincidir.
+                        if (!File.Exists(target) || !FilesHaveSameSha256(source, target)) {
+                            return false;
+                        }
+                    }
+
+                    WriteEmergencyScript();
+                } catch (UnauthorizedAccessException) {
+                    needsElevation = true;
+                } catch (System.Security.SecurityException) {
+                    needsElevation = true;
                 }
 
+                if (needsElevation) {
+                    if (!allowElevate || FirewallHelper.IsRunningAsAdmin()) {
+                        return false;
+                    }
+                    if (!RunElevatedDeploy(source)) {
+                        return false;
+                    }
+                }
+
+                if (!File.Exists(target)) return false;
                 deployedPath = target;
                 return true;
+            } catch {
+                return false;
+            }
+        }
+
+        private static bool RunElevatedDeploy(string sourceExe) {
+            try {
+                string selfExe = GetCurrentExePath();
+                if (string.IsNullOrEmpty(selfExe) || !File.Exists(selfExe)) return false;
+
+                var psi = new ProcessStartInfo {
+                    FileName = selfExe,
+                    Arguments = string.Format("--deploy-system \"{0}\"", sourceExe),
+                    Verb = "runas",
+                    UseShellExecute = true,
+                    WindowStyle = ProcessWindowStyle.Hidden
+                };
+                using (var proc = Process.Start(psi)) {
+                    if (proc == null) return false;
+                    proc.WaitForExit();
+                    return proc.ExitCode == 0;
+                }
             } catch {
                 return false;
             }
@@ -128,12 +205,29 @@ namespace VideoKioskSync {
             } catch { }
         }
 
+        private static bool FilesHaveSameSha256(string pathA, string pathB) {
+            try {
+                using (var sha = SHA256.Create())
+                using (var fsA = new FileStream(pathA, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+                using (var fsB = new FileStream(pathB, FileMode.Open, FileAccess.Read, FileShare.ReadWrite)) {
+                    byte[] hA = sha.ComputeHash(fsA);
+                    byte[] hB = sha.ComputeHash(fsB);
+                    if (hA.Length != hB.Length) return false;
+                    int diff = 0;
+                    for (int i = 0; i < hA.Length; i++) diff |= hA[i] ^ hB[i];
+                    return diff == 0;
+                }
+            } catch {
+                return false;
+            }
+        }
+
         public static string GetStartupTargetPath() {
             string deployed;
             if (Deploy(out deployed) && File.Exists(deployed)) {
                 return deployed;
             }
-            return GetCurrentExePath();
+            return null;
         }
 
         public static void WriteEmergencyScript() {
@@ -155,7 +249,17 @@ namespace VideoKioskSync {
                     "echo Concluido! A area de trabalho foi restaurada.\r\n" +
                     "timeout /t 3 >nul\r\n";
 
-                File.WriteAllText(scriptPath, content, Encoding.GetEncoding(850));
+                Encoding enc = Encoding.GetEncoding(850);
+                if (File.Exists(scriptPath)) {
+                    try {
+                        string existing = File.ReadAllText(scriptPath, enc);
+                        if (string.Equals(existing, content, StringComparison.Ordinal)) {
+                            return;
+                        }
+                    } catch { }
+                }
+
+                File.WriteAllText(scriptPath, content, enc);
             } catch { }
         }
 
@@ -191,7 +295,7 @@ namespace VideoKioskSync {
                 if (string.IsNullOrEmpty(exePath)) {
                     exePath = GetStartupTargetPath();
                 }
-                if (!File.Exists(exePath)) {
+                if (string.IsNullOrEmpty(exePath) || exePath.IndexOf('"') >= 0 || !File.Exists(exePath)) {
                     errorMessage = "Arquivo executável não encontrado: " + MaskUserProfile(exePath);
                     return false;
                 }
@@ -222,6 +326,10 @@ namespace VideoKioskSync {
                         key.DeleteValue(ShellValueName, false);
                     }
                 }
+                if (IsKioskActive()) {
+                    errorMessage = "Não foi possível remover o valor Shell em HKCU Winlogon.";
+                    return false;
+                }
                 return true;
             } catch (Exception ex) {
                 errorMessage = ex.Message;
@@ -235,19 +343,23 @@ namespace VideoKioskSync {
 
         public static bool IsTaskInstalled() {
             object service = null;
+            object root = null;
+            object registered = null;
             try {
                 service = CreateScheduleService();
                 if (service == null) return IsRunKeyInstalled();
 
                 InvokeMethod(service, "Connect");
-                object root = InvokeMethod(service, "GetFolder", "\\");
+                root = InvokeMethod(service, "GetFolder", "\\");
                 if (root == null) return IsRunKeyInstalled();
 
-                object registered = InvokeMethod(root, "GetTask", TaskName);
+                registered = InvokeMethod(root, "GetTask", TaskName);
                 return registered != null;
             } catch {
                 return IsRunKeyInstalled();
             } finally {
+                ReleaseCom(registered);
+                ReleaseCom(root);
                 ReleaseCom(service);
             }
         }
@@ -271,7 +383,7 @@ namespace VideoKioskSync {
         public static bool InstallTask(string exePath, out string message) {
             if (string.IsNullOrEmpty(exePath)) exePath = GetStartupTargetPath();
 
-            if (!File.Exists(exePath)) {
+            if (string.IsNullOrEmpty(exePath) || exePath.IndexOf('"') >= 0 || !File.Exists(exePath)) {
                 message = "Executável inexistente: " + MaskUserProfile(exePath);
                 return false;
             }
@@ -298,6 +410,14 @@ namespace VideoKioskSync {
             object service = null;
             object root = null;
             object task = null;
+            object registration = null;
+            object principal = null;
+            object settings = null;
+            object triggers = null;
+            object trigger = null;
+            object actions = null;
+            object action = null;
+            object registeredTask = null;
             try {
                 service = CreateScheduleService();
                 if (service == null) {
@@ -320,32 +440,32 @@ namespace VideoKioskSync {
                 string workingDir = Path.GetDirectoryName(exePath) ?? string.Empty;
                 string userId = Environment.UserDomainName + "\\" + Environment.UserName;
 
-                object registration = GetProperty(task, "RegistrationInfo");
+                registration = GetProperty(task, "RegistrationInfo");
                 SetPropertySafe(registration, "Description", "VideoKioskSync Player - Inicialização automática no logon");
                 SetPropertySafe(registration, "Author", "WJR - HITSS");
 
-                object principal = GetProperty(task, "Principal");
+                principal = GetProperty(task, "Principal");
                 SetPropertySafe(principal, "UserId", userId);
                 SetPropertySafe(principal, "LogonType", TASK_LOGON_INTERACTIVE_TOKEN);
                 SetPropertySafe(principal, "RunLevel", TASK_RUNLEVEL_LUA);
 
-                object settings = GetProperty(task, "Settings");
+                settings = GetProperty(task, "Settings");
                 SetPropertySafe(settings, "Enabled", true);
                 SetPropertySafe(settings, "Priority", 4);
                 SetPropertySafe(settings, "StartWhenAvailable", true);
 
-                object triggers = GetProperty(task, "Triggers");
-                object trigger = InvokeMethod(triggers, "Create", 9); // 9 = TASK_TRIGGER_LOGON
+                triggers = GetProperty(task, "Triggers");
+                trigger = InvokeMethod(triggers, "Create", 9); // 9 = TASK_TRIGGER_LOGON
                 SetPropertySafe(trigger, "UserId", userId);
                 SetPropertySafe(trigger, "Enabled", true);
 
-                object actions = GetProperty(task, "Actions");
-                object action = InvokeMethod(actions, "Create", 0); // 0 = TASK_ACTION_EXEC
+                actions = GetProperty(task, "Actions");
+                action = InvokeMethod(actions, "Create", 0); // 0 = TASK_ACTION_EXEC
                 SetPropertySafe(action, "Path", exePath);
                 SetPropertySafe(action, "Arguments", "--task-mode");
                 SetPropertySafe(action, "WorkingDirectory", workingDir);
 
-                InvokeMethod(root, "RegisterTaskDefinition",
+                registeredTask = InvokeMethod(root, "RegisterTaskDefinition",
                     TaskName, task, 6, null, null, TASK_LOGON_INTERACTIVE_TOKEN, null);
 
                 return true;
@@ -353,6 +473,14 @@ namespace VideoKioskSync {
                 message = ex.Message;
                 return false;
             } finally {
+                ReleaseCom(registeredTask);
+                ReleaseCom(action);
+                ReleaseCom(actions);
+                ReleaseCom(trigger);
+                ReleaseCom(triggers);
+                ReleaseCom(settings);
+                ReleaseCom(principal);
+                ReleaseCom(registration);
                 ReleaseCom(task);
                 ReleaseCom(root);
                 ReleaseCom(service);
@@ -376,7 +504,7 @@ namespace VideoKioskSync {
 
         public static bool UninstallTask(out string message) {
             message = null;
-            bool uninstalledAny = false;
+            string comDeleteErr = null;
 
             object service = null;
             object root = null;
@@ -388,30 +516,35 @@ namespace VideoKioskSync {
                     if (root != null) {
                         try {
                             InvokeMethod(root, "DeleteTask", TaskName, 0);
-                            uninstalledAny = true;
-                        } catch { }
+                        } catch (Exception ex) {
+                            comDeleteErr = ex.Message;
+                        }
                     }
                 }
-            } catch { } finally {
+            } catch (Exception ex) {
+                comDeleteErr = ex.Message;
+            } finally {
                 ReleaseCom(root);
                 ReleaseCom(service);
             }
 
-            if (RemoveRunKey()) uninstalledAny = true;
+            RemoveRunKey();
 
-            if (!IsTaskActive() || uninstalledAny) {
+            if (!IsTaskActive()) {
                 message = "Inicialização em Área de Trabalho removida com sucesso.";
                 return true;
             }
 
-            message = "Falha ao remover inicialização.";
+            message = !string.IsNullOrEmpty(comDeleteErr)
+                ? "Falha ao remover inicialização: " + comDeleteErr
+                : "Falha ao remover inicialização.";
             return false;
         }
 
         private static bool RemoveRunKey() {
             try {
                 using (RegistryKey key = Registry.CurrentUser.OpenSubKey(RunKeyPath, true)) {
-                    if (key != null) {
+                    if (key != null && key.GetValue(RunKeyName) != null) {
                         key.DeleteValue(RunKeyName, false);
                         return true;
                     }
@@ -436,8 +569,8 @@ namespace VideoKioskSync {
             bool taskInstalled = IsTaskActive();
             bool kioskActive = IsKioskActive();
 
-            // 1. Instala o novo modo antes de remover o anterior
-            if (mode == StartupModeKind.Kiosk && !kioskActive) {
+            // 1. Instala/atualiza o novo modo antes de remover o anterior (também repara caminhos obsoletos)
+            if (mode == StartupModeKind.Kiosk) {
                 string kErr;
                 if (!EnableCustomShell(targetExe, out kErr)) {
                     error = "Falha ao ativar Modo Kiosk: " + kErr;
@@ -445,7 +578,7 @@ namespace VideoKioskSync {
                 }
             }
 
-            if (mode == StartupModeKind.Task && !taskInstalled) {
+            if (mode == StartupModeKind.Task) {
                 string tErr;
                 if (!InstallTask(targetExe, out tErr)) {
                     error = "Falha ao ativar Modo Área de Trabalho: " + tErr;
@@ -453,15 +586,21 @@ namespace VideoKioskSync {
                 }
             }
 
-            // 2. Remove o modo que deixou de ser o ativo
+            // 2. Remove o modo que deixou de ser o ativo e propaga falhas reais
             if (mode != StartupModeKind.Task && taskInstalled) {
                 string remErr;
-                UninstallTask(out remErr);
+                if (!UninstallTask(out remErr)) {
+                    error = "Falha ao remover Modo Área de Trabalho: " + remErr;
+                    return false;
+                }
             }
 
             if (mode != StartupModeKind.Kiosk && kioskActive) {
                 string remShellErr;
-                DisableCustomShell(out remShellErr);
+                if (!DisableCustomShell(out remShellErr)) {
+                    error = "Falha ao desativar Modo Kiosk: " + remShellErr;
+                    return false;
+                }
             }
 
             // 3. Garante que o Explorer esteja rodando se não estiver no Kiosk
@@ -481,13 +620,22 @@ namespace VideoKioskSync {
                 if (GetShellWindow() != IntPtr.Zero) return true;
             } catch { }
             try {
-                int curSession = Process.GetCurrentProcess().SessionId;
-                Process[] procs = Process.GetProcessesByName("explorer");
-                foreach (var p in procs) {
-                    try {
-                        if (p.SessionId == curSession) return true;
-                    } catch { }
+                int curSession;
+                using (var self = Process.GetCurrentProcess()) {
+                    curSession = self.SessionId;
                 }
+                Process[] procs = Process.GetProcessesByName("explorer");
+                bool found = false;
+                for (int i = 0; i < procs.Length; i++) {
+                    using (var p = procs[i]) {
+                        try {
+                            if (!found && p.SessionId == curSession) {
+                                found = true;
+                            }
+                        } catch { }
+                    }
+                }
+                return found;
             } catch { }
             return false;
         }
@@ -497,19 +645,17 @@ namespace VideoKioskSync {
                 if (IsExplorerRunning()) return true;
                 string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
                 string expPath = Path.Combine(winDir, "explorer.exe");
-                Process.Start(new ProcessStartInfo {
+                if (!File.Exists(expPath)) return false;
+
+                using (var proc = Process.Start(new ProcessStartInfo {
                     FileName = expPath,
                     WorkingDirectory = winDir,
                     UseShellExecute = true
-                });
-                return true;
-            } catch {
-                try {
-                    Process.Start("explorer.exe");
+                })) {
                     return true;
-                } catch {
-                    return false;
                 }
+            } catch {
+                return false;
             }
         }
 

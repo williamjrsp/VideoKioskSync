@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "VideoKioskSyncClient"
 include(":app")
+include(":player-tv")

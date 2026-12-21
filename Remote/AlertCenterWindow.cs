@@ -1,0 +1,1860 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Threading.Tasks;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
+
+namespace VideoKioskSync
+{
+    public static class AlertCenterWindow
+    {
+        public static void Show(Window owner, SyncApiClient api, string playerName, bool canEdit, Action<string, bool, bool> onNotify)
+        {
+            Show(owner, api, playerName, canEdit, onNotify, "send");
+        }
+
+        public static void Show(Window owner, SyncApiClient api, string playerName, bool canEdit, Action<string, bool, bool> onNotify, string initialTab)
+        {
+            if (api == null)
+            {
+                if (onNotify != null) onNotify("Conecte-se ao VKS Player antes de abrir a Central de Avisos.", true, false);
+                return;
+            }
+
+            string safeName = string.IsNullOrWhiteSpace(playerName) ? "VKS Player" : playerName.Trim();
+            ShowInternal(owner, api, safeName, 1, false, canEdit, onNotify, initialTab ?? "send");
+        }
+
+        public static bool ShowForBatch(Window owner, int targetCount, out EmergencyAlertRequest confirmedRequest)
+        {
+            confirmedRequest = null;
+            int safeCount = targetCount > 0 ? targetCount : 1;
+            string targetSummary = string.Format("{0} Players selecionados", safeCount);
+            EmergencyAlertRequest res = ShowInternal(owner, null, targetSummary, safeCount, true, true, null, "send");
+            if (res != null)
+            {
+                confirmedRequest = res;
+                AlertLibraryStore.RecordSent(res, targetSummary);
+                return true;
+            }
+            return false;
+        }
+
+        private static EmergencyAlertRequest ShowInternal(
+            Window owner,
+            SyncApiClient api,
+            string targetDescription,
+            int targetCount,
+            bool isBatch,
+            bool canEdit,
+            Action<string, bool, bool> onNotify,
+            string initialTab)
+        {
+            EmergencyAlertRequest batchResult = null;
+            var defaults = AlertLibraryStore.GetDefaults();
+
+            var dlg = new Window
+            {
+                Title = isBatch
+                    ? string.Format("Central de Avisos — Envio em Lote ({0} Players)", targetCount)
+                    : string.Format("Central de Avisos — {0}", targetDescription),
+                Width = 940,
+                Height = 700,
+                MinWidth = 780,
+                MinHeight = 520,
+                WindowStartupLocation = (owner != null && owner.IsLoaded) ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+                Background = Theme.WindowBg,
+                Foreground = Theme.TextPrimary,
+                Icon = UiStyles.GetAppIcon(),
+                ShowInTaskbar = false
+            };
+            if (owner != null && owner.IsLoaded)
+            {
+                dlg.Owner = owner;
+            }
+            UiStyles.ApplyNotionWindowDefaults(dlg);
+
+            var root = new Grid { Margin = new Thickness(14, 12, 14, 12) };
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Nav bar
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Content
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Footer
+
+            // TOP NAV TABS
+            var navDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+            var btnRefresh = UiStyles.CreateGhostButton("Atualizar Player", 28, UiStyles.IconRefresh);
+            btnRefresh.FontSize = 11;
+            btnRefresh.Visibility = isBatch ? Visibility.Collapsed : Visibility.Visible;
+            DockPanel.SetDock(btnRefresh, Dock.Right);
+            navDock.Children.Add(btnRefresh);
+
+            var navBar = new Border
+            {
+                Background = Theme.PanelAltBrush,
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(3),
+                HorizontalAlignment = HorizontalAlignment.Left
+            };
+            var navStack = new StackPanel { Orientation = Orientation.Horizontal };
+            var tabSend = MakeTabRadio("AlertCenter_Tab", "Enviar Agora", initialTab == "send");
+            var tabActive = MakeTabRadio("AlertCenter_Tab", "Ativos & Fila", initialTab == "active");
+            var tabSched = MakeTabRadio("AlertCenter_Tab", "Agendados", initialTab == "scheduled");
+            var tabTemplates = MakeTabRadio("AlertCenter_Tab", "Modelos", initialTab == "templates");
+            var tabTags = MakeTabRadio("AlertCenter_Tab", "Tags", initialTab == "tags");
+            var tabDefaults = MakeTabRadio("AlertCenter_Tab", "Padrão", initialTab == "defaults");
+
+            navStack.Children.Add(tabSend);
+            if (!isBatch)
+            {
+                navStack.Children.Add(tabActive);
+                navStack.Children.Add(tabSched);
+            }
+            navStack.Children.Add(tabTemplates);
+            navStack.Children.Add(tabTags);
+            navStack.Children.Add(tabDefaults);
+            navBar.Child = navStack;
+            navDock.Children.Add(navBar);
+            Grid.SetRow(navDock, 0);
+            root.Children.Add(navDock);
+
+            // CONTENT HOST
+            var contentHost = new Grid();
+            Grid.SetRow(contentHost, 1);
+            root.Children.Add(contentHost);
+
+            var viewSend = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0) };
+            var viewActive = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
+            var viewSched = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
+            var viewTemplates = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
+            var viewTags = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
+            var viewDefaults = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
+
+            contentHost.Children.Add(viewSend);
+            contentHost.Children.Add(viewActive);
+            contentHost.Children.Add(viewSched);
+            contentHost.Children.Add(viewTemplates);
+            contentHost.Children.Add(viewTags);
+            contentHost.Children.Add(viewDefaults);
+
+            var activeHost = new StackPanel();
+            viewActive.Content = activeHost;
+
+            var schedHost = new StackPanel();
+            viewSched.Content = schedHost;
+
+            var templatesHost = new StackPanel();
+            viewTemplates.Content = templatesHost;
+
+            var tagsHost = new StackPanel();
+            viewTags.Content = tagsHost;
+
+            var defaultsHost = new StackPanel();
+            viewDefaults.Content = defaultsHost;
+
+            // FOOTER
+            var footer = new DockPanel { Margin = new Thickness(0, 10, 0, 0) };
+            var btnClose = UiStyles.CreateGhostButton("Fechar", 28);
+            btnClose.MinWidth = 82;
+            btnClose.IsCancel = true;
+            btnClose.Click += (s, e) => dlg.Close();
+            DockPanel.SetDock(btnClose, Dock.Right);
+            footer.Children.Add(btnClose);
+
+            var lblStatus = new TextBlock
+            {
+                Text = isBatch ? string.Format("Destino em lote: {0}", targetDescription) : "Carregando...",
+                FontSize = 11,
+                Foreground = Theme.TextSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            footer.Children.Add(lblStatus);
+            Grid.SetRow(footer, 2);
+            root.Children.Add(footer);
+
+            bool isClosed = false;
+            dlg.Closed += (s, e) => { isClosed = true; };
+
+            ScheduledAlertsResponse lastResp = new ScheduledAlertsResponse();
+            string activeTagFilter = string.Empty;
+
+            Action switchTab = () =>
+            {
+                viewSend.Visibility = tabSend.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                viewActive.Visibility = tabActive.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                viewSched.Visibility = tabSched.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                viewTemplates.Visibility = tabTemplates.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                viewTags.Visibility = tabTags.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                viewDefaults.Visibility = tabDefaults.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+            };
+            tabSend.Checked += (s, e) => switchTab();
+            tabActive.Checked += (s, e) => switchTab();
+            tabSched.Checked += (s, e) => switchTab();
+            tabTemplates.Checked += (s, e) => switchTab();
+            tabTags.Checked += (s, e) => switchTab();
+            tabDefaults.Checked += (s, e) => switchTab();
+
+            // =========================================================================
+            // ABA 1: ENVIAR AGORA (COM MODELOS, RECENTES, PRÉVIA, QR E AGENDAR INLINE)
+            // =========================================================================
+            var sendCols = new Grid();
+            sendCols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.18, GridUnitType.Star) });
+            sendCols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            sendCols.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.82, GridUnitType.Star) });
+
+            var sendLeftCard = UiStyles.CreateCard(new Thickness(12, 10, 12, 12), 6);
+            var sendLeft = new StackPanel();
+            if (!canEdit)
+            {
+                sendLeft.IsEnabled = false;
+                sendLeft.Opacity = 0.65;
+            }
+
+            sendLeft.Children.Add(MakeFieldLabel("MODELOS RÁPIDOS (1 CLIQUE)"));
+            var quickTplWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            sendLeft.Children.Add(quickTplWrap);
+
+            sendLeft.Children.Add(MakeFieldLabel("TÍTULO (OPCIONAL)"));
+            var txtSendTitle = new TextBox
+            {
+                Text = defaults.DefaultTitlePrefix ?? string.Empty,
+                Height = 28,
+                Style = UiStyles.CreateModernTextBoxStyle(),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            sendLeft.Children.Add(txtSendTitle);
+
+            sendLeft.Children.Add(MakeFieldLabel("MENSAGEM (OBRIGATÓRIA)"));
+            var txtSendMsg = new TextBox
+            {
+                Height = 82,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalContentAlignment = VerticalAlignment.Top,
+                Padding = new Thickness(8, 6, 8, 6),
+                Style = UiStyles.CreateModernTextBoxStyle(),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            sendLeft.Children.Add(txtSendMsg);
+
+            sendLeft.Children.Add(MakeFieldLabel("MODO E SEVERIDADE"));
+            var sendMsRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var radSendTicker = MakeTabRadio("Send_Mode", "Faixa Rolante", !string.Equals(defaults.DefaultMode, "fullscreen", StringComparison.OrdinalIgnoreCase));
+            var radSendFs = MakeTabRadio("Send_Mode", "Tela Cheia", string.Equals(defaults.DefaultMode, "fullscreen", StringComparison.OrdinalIgnoreCase));
+            var radSendInfo = MakeTabRadio("Send_Sev", "Informativo", string.IsNullOrEmpty(defaults.DefaultSeverity) || defaults.DefaultSeverity == "info");
+            var radSendWarn = MakeTabRadio("Send_Sev", "Aviso", defaults.DefaultSeverity == "warning");
+            var radSendCrit = MakeTabRadio("Send_Sev", "Crítico", defaults.DefaultSeverity == "critical");
+            radSendFs.Margin = new Thickness(0, 0, 12, 2);
+            sendMsRow.Children.Add(radSendTicker);
+            sendMsRow.Children.Add(radSendFs);
+            sendMsRow.Children.Add(radSendInfo);
+            sendMsRow.Children.Add(radSendWarn);
+            sendMsRow.Children.Add(radSendCrit);
+            sendLeft.Children.Add(sendMsRow);
+
+            sendLeft.Children.Add(MakeFieldLabel("DURAÇÃO (MINUTOS)"));
+            int defMins = defaults.DefaultDurationSeconds > 0 ? Math.Max(1, defaults.DefaultDurationSeconds / 60) : 3;
+            var sendDurWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var txtSendMins = new TextBox
+            {
+                Text = defMins.ToString(CultureInfo.InvariantCulture),
+                Width = 56,
+                Height = 26,
+                MaxLength = 4,
+                FontFamily = new FontFamily("Consolas"),
+                Style = UiStyles.CreateModernTextBoxStyle(),
+                Margin = new Thickness(0, 0, 6, 4)
+            };
+            sendDurWrap.Children.Add(txtSendMins);
+            int[] quickMins = new int[] { 1, 3, 5, 15, 30 };
+            for (int i = 0; i < quickMins.Length; i++)
+            {
+                int mVal = quickMins[i];
+                var chip = UiStyles.CreateGhostButton(string.Format("{0}m", mVal), 26);
+                chip.FontSize = 10.5;
+                chip.Padding = new Thickness(8, 0, 8, 0);
+                chip.Margin = new Thickness(0, 0, 4, 4);
+                chip.Click += (cs, ce) => { txtSendMins.Text = mVal.ToString(CultureInfo.InvariantCulture); };
+                sendDurWrap.Children.Add(chip);
+            }
+            sendLeft.Children.Add(sendDurWrap);
+
+            sendLeft.Children.Add(MakeFieldLabel("QR CODE OPCIONAL (URL)"));
+            var txtSendQr = new TextBox
+            {
+                Height = 28,
+                Style = UiStyles.CreateModernTextBoxStyle(),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            sendLeft.Children.Add(txtSendQr);
+
+            sendLeft.Children.Add(MakeFieldLabel("TAGS"));
+            var sendSelectedTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var sendTagsWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+            sendLeft.Children.Add(sendTagsWrap);
+
+            var sendNewTagRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 8) };
+            var txtSendNewTag = new TextBox { Width = 145, Height = 25, Style = UiStyles.CreateModernTextBoxStyle(), Margin = new Thickness(0, 0, 6, 0) };
+            var btnSendAddTag = UiStyles.CreateGhostButton("+ Nova tag", 25);
+            btnSendAddTag.FontSize = 10.5;
+            sendNewTagRow.Children.Add(txtSendNewTag);
+            sendNewTagRow.Children.Add(btnSendAddTag);
+            sendLeft.Children.Add(sendNewTagRow);
+
+            // Toggle agendar disparo único (com calendário e relógio do app)
+            var chkSendSchedule = new CheckBox
+            {
+                Content = "Agendar disparo único (até 14 dias)",
+                Style = UiStyles.CreateNotionCheckBoxStyle(),
+                FontSize = 11.5,
+                Foreground = Theme.TextPrimary,
+                Margin = new Thickness(0, 2, 0, 6),
+                Visibility = isBatch ? Visibility.Collapsed : Visibility.Visible
+            };
+            sendLeft.Children.Add(chkSendSchedule);
+
+            DateTime inlineSchedLocal = DateTime.Now.AddMinutes(10);
+            var inlineSchedBox = new Border
+            {
+                Background = Theme.PanelAltBrush,
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, 0, 0, 8),
+                Visibility = Visibility.Collapsed
+            };
+            var inlineSchedDock = new DockPanel();
+            var btnPickInlineDt = UiStyles.CreateGhostButton("Alterar Data / Hora", 26, UiStyles.IconClock);
+            btnPickInlineDt.FontSize = 10.5;
+            DockPanel.SetDock(btnPickInlineDt, Dock.Right);
+            inlineSchedDock.Children.Add(btnPickInlineDt);
+            var lblInlineDt = new TextBlock
+            {
+                Text = inlineSchedLocal.ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.AccentLabelBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            inlineSchedDock.Children.Add(lblInlineDt);
+            inlineSchedBox.Child = inlineSchedDock;
+            sendLeft.Children.Add(inlineSchedBox);
+
+            btnPickInlineDt.Click += (s, e) =>
+            {
+                DateTime chosen;
+                if (ThemedDateTimePicker.ShowDialog(dlg, inlineSchedLocal, DateTime.Today, DateTime.Today.AddDays(14), out chosen))
+                {
+                    inlineSchedLocal = chosen;
+                    lblInlineDt.Text = inlineSchedLocal.ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture);
+                }
+            };
+
+            var lblSendError = new TextBlock
+            {
+                FontSize = 11,
+                Foreground = Theme.DangerBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Visibility = Visibility.Collapsed,
+                Margin = new Thickness(0, 2, 0, 6)
+            };
+            sendLeft.Children.Add(lblSendError);
+
+            var btnSendSubmit = UiStyles.CreatePrimaryButton("Revisar e Enviar", 30, UiStyles.IconAlert);
+            btnSendSubmit.HorizontalAlignment = HorizontalAlignment.Right;
+            btnSendSubmit.MinWidth = 165;
+            btnSendSubmit.IsDefault = true;
+            sendLeft.Children.Add(btnSendSubmit);
+
+            Brush submitBtnFg = Theme.EnterpriseRemoteMode
+                ? Theme.AccentTextBrush
+                : (Theme.IsDark ? Theme.Brush(Color.FromRgb(209, 250, 229)) : Brushes.White);
+
+            chkSendSchedule.Checked += (s, e) =>
+            {
+                inlineSchedBox.Visibility = Visibility.Visible;
+                UiStyles.SetButtonIconText(btnSendSubmit, UiStyles.IconClock, "Revisar e Agendar", submitBtnFg, 11, false);
+            };
+            chkSendSchedule.Unchecked += (s, e) =>
+            {
+                inlineSchedBox.Visibility = Visibility.Collapsed;
+                UiStyles.SetButtonIconText(btnSendSubmit, UiStyles.IconAlert, "Revisar e Enviar", submitBtnFg, 11, false);
+            };
+
+            sendLeftCard.Child = sendLeft;
+            Grid.SetColumn(sendLeftCard, 0);
+            sendCols.Children.Add(sendLeftCard);
+
+            // Coluna Direita de "Enviar Agora": Prévia + Recentes
+            var sendRight = new StackPanel();
+            var previewCard = UiStyles.CreateCard(new Thickness(12, 10, 12, 10), 6);
+            previewCard.Margin = new Thickness(0, 0, 0, 10);
+            var previewInner = new StackPanel();
+            previewInner.Children.Add(UiStyles.CreateSectionHeader("PRÉVIA AO VIVO", UiStyles.IconMonitor, Theme.TextSecondaryBrush));
+
+            var previewScreen = new Border
+            {
+                Background = Theme.Brush(Color.FromRgb(10, 18, 34)),
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Margin = new Thickness(0, 8, 0, 0),
+                Padding = new Thickness(10)
+            };
+            var previewRow = new DockPanel();
+            var qrPreviewBox = new Border
+            {
+                Background = Brushes.White,
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(3),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            var imgQrPreview = new Image { Width = 44, Height = 44, Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapScalingMode(imgQrPreview, BitmapScalingMode.NearestNeighbor);
+            qrPreviewBox.Child = imgQrPreview;
+            DockPanel.SetDock(qrPreviewBox, Dock.Right);
+            previewRow.Children.Add(qrPreviewBox);
+
+            var previewTextStack = new StackPanel();
+            var lblPreviewBadge = UiStyles.CreateBadge("INFORMATIVO", EmergencyAlertDialog.GetSeverityTint("info"), Theme.AccentLabel, 9.5, new Thickness(6, 2, 6, 2));
+            lblPreviewBadge.HorizontalAlignment = HorizontalAlignment.Left;
+            lblPreviewBadge.Margin = new Thickness(0, 0, 0, 5);
+            previewTextStack.Children.Add(lblPreviewBadge);
+
+            var lblPreviewTitle = new TextBlock { FontSize = 12, FontWeight = FontWeights.Bold, Foreground = Brushes.White, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            previewTextStack.Children.Add(lblPreviewTitle);
+            var lblPreviewMsg = new TextBlock { FontSize = 11.5, Foreground = Theme.Brush(Color.FromRgb(226, 232, 240)), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) };
+            previewTextStack.Children.Add(lblPreviewMsg);
+            previewRow.Children.Add(previewTextStack);
+            previewScreen.Child = previewRow;
+            previewInner.Children.Add(previewScreen);
+            previewCard.Child = previewInner;
+            sendRight.Children.Add(previewCard);
+
+            var recentCard = UiStyles.CreateCard(new Thickness(12, 10, 12, 10), 6);
+            var recentInner = new StackPanel();
+            var recentHeader = new DockPanel();
+            var btnClearRecent = UiStyles.CreateDangerButton("Limpar", 20);
+            btnClearRecent.FontSize = 10;
+            btnClearRecent.Padding = new Thickness(7, 0, 7, 0);
+            btnClearRecent.ToolTip = "Apagar todas as mensagens enviadas recentemente";
+            btnClearRecent.Visibility = Visibility.Collapsed;
+            DockPanel.SetDock(btnClearRecent, Dock.Right);
+            recentHeader.Children.Add(btnClearRecent);
+            recentHeader.Children.Add(UiStyles.CreateSectionHeader("ENVIADOS RECENTEMENTE", UiStyles.IconClock, Theme.TextSecondaryBrush));
+            recentInner.Children.Add(recentHeader);
+            var recentStack = new StackPanel { Margin = new Thickness(0, 8, 0, 0) };
+            recentInner.Children.Add(recentStack);
+            recentCard.Child = recentInner;
+            sendRight.Children.Add(recentCard);
+
+            Grid.SetColumn(sendRight, 2);
+            sendCols.Children.Add(sendRight);
+            viewSend.Content = sendCols;
+
+            Func<string> getSendSev = () =>
+            {
+                if (radSendCrit.IsChecked == true) return "critical";
+                if (radSendWarn.IsChecked == true) return "warning";
+                return "info";
+            };
+
+            Action updateSendPreview = () =>
+            {
+                string sev = getSendSev();
+                Color sevColor = EmergencyAlertDialog.GetSeverityColor(sev);
+                Color sevTint = EmergencyAlertDialog.GetSeverityTint(sev);
+                var badgeText = lblPreviewBadge.Child as TextBlock;
+                if (badgeText != null)
+                {
+                    badgeText.Text = EmergencyAlertDialog.GetSeverityDisplayLabel(sev).ToUpperInvariant();
+                    badgeText.Foreground = Theme.Brush(sevColor);
+                }
+                lblPreviewBadge.Background = Theme.Brush(sevTint);
+
+                string t = txtSendTitle.Text != null ? txtSendTitle.Text.Trim() : string.Empty;
+                lblPreviewTitle.Text = t;
+                lblPreviewTitle.Visibility = t.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+                string m = txtSendMsg.Text != null ? txtSendMsg.Text.Trim() : string.Empty;
+                lblPreviewMsg.Text = m.Length > 0 ? m : "Digite a mensagem ao lado ou escolha um modelo...";
+
+                string qrErr;
+                string qrText = txtSendQr.Text != null ? txtSendQr.Text.Trim() : string.Empty;
+                if (qrText.Length > 0 && QrCodeGenerator.IsSupportedUrl(qrText, out qrErr))
+                {
+                    var bmp = QrCodeGenerator.CreateBitmapSource(qrText, 88);
+                    imgQrPreview.Source = bmp;
+                    qrPreviewBox.Visibility = bmp != null ? Visibility.Visible : Visibility.Collapsed;
+                }
+                else
+                {
+                    qrPreviewBox.Visibility = Visibility.Collapsed;
+                }
+            };
+
+            Action rebuildSendTags = null;
+            rebuildSendTags = () =>
+            {
+                sendTagsWrap.Children.Clear();
+                var allTags = AlertLibraryStore.ListTags();
+                if (allTags.Count == 0)
+                {
+                    sendTagsWrap.Children.Add(new TextBlock { Text = "Nenhuma tag cadastrada.", FontSize = 10.5, Foreground = Theme.TextMutedBrush });
+                    return;
+                }
+                for (int i = 0; i < allTags.Count; i++)
+                {
+                    string t = allTags[i];
+                    var chk = new CheckBox { Content = t, IsChecked = sendSelectedTags.Contains(t), Style = UiStyles.CreateNotionCheckBoxStyle(), Margin = new Thickness(0, 0, 8, 4), FontSize = 11, Foreground = Theme.TextPrimary };
+                    chk.Checked += (s, e) => sendSelectedTags.Add(t);
+                    chk.Unchecked += (s, e) => sendSelectedTags.Remove(t);
+                    sendTagsWrap.Children.Add(chk);
+                }
+            };
+
+            Action<EmergencyAlertRequest> loadIntoSendForm = req =>
+            {
+                if (req == null) return;
+                txtSendTitle.Text = req.Title ?? string.Empty;
+                txtSendMsg.Text = req.Message ?? string.Empty;
+                radSendFs.IsChecked = string.Equals(req.Mode, "fullscreen", StringComparison.OrdinalIgnoreCase);
+                radSendTicker.IsChecked = !radSendFs.IsChecked;
+                string sev = (req.Severity ?? "info").ToLowerInvariant();
+                radSendCrit.IsChecked = sev == "critical";
+                radSendWarn.IsChecked = sev == "warning";
+                radSendInfo.IsChecked = sev != "critical" && sev != "warning";
+                if (req.DurationSeconds > 0)
+                {
+                    txtSendMins.Text = Math.Max(1, (int)Math.Ceiling(req.DurationSeconds / 60.0)).ToString(CultureInfo.InvariantCulture);
+                }
+                txtSendQr.Text = req.QrUrl ?? string.Empty;
+                sendSelectedTags.Clear();
+                if (req.Tags != null)
+                {
+                    for (int i = 0; i < req.Tags.Count; i++) sendSelectedTags.Add(req.Tags[i]);
+                }
+                rebuildSendTags();
+                updateSendPreview();
+            };
+
+            Action rebuildQuickTemplatesAndRecent = null;
+            rebuildQuickTemplatesAndRecent = () =>
+            {
+                quickTplWrap.Children.Clear();
+                var list = AlertLibraryStore.ListTemplates();
+                if (list.Count == 0)
+                {
+                    quickTplWrap.Children.Add(new TextBlock { Text = "Nenhum modelo salvo. Crie na aba Modelos.", FontSize = 10.5, Foreground = Theme.TextMutedBrush });
+                }
+                else
+                {
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        var tpl = list[i];
+                        var btn = UiStyles.CreateGhostButton(tpl.Name, 25);
+                        btn.FontSize = 10.5;
+                        btn.Padding = new Thickness(9, 0, 9, 0);
+                        btn.Margin = new Thickness(0, 0, 5, 4);
+                        btn.ToolTip = tpl.Message;
+                        btn.Click += (s, e) =>
+                        {
+                            loadIntoSendForm(new EmergencyAlertRequest
+                            {
+                                Title = tpl.Title,
+                                Message = tpl.Message,
+                                Mode = tpl.Mode,
+                                Severity = tpl.Severity,
+                                DurationSeconds = tpl.DurationSeconds,
+                                QrUrl = tpl.QrUrl,
+                                Tags = tpl.Tags
+                            });
+                            lblStatus.Text = string.Format("Modelo \"{0}\" carregado.", tpl.Name);
+                        };
+                        quickTplWrap.Children.Add(btn);
+                    }
+                }
+
+                recentStack.Children.Clear();
+                var history = AlertLibraryStore.ListHistory();
+                btnClearRecent.Visibility = history.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+                if (history.Count == 0)
+                {
+                    recentStack.Children.Add(new TextBlock { Text = "Nenhum envio recente registrado.", FontSize = 11, Foreground = Theme.TextMutedBrush });
+                }
+                else
+                {
+                    int limit = Math.Min(6, history.Count);
+                    for (int i = 0; i < limit; i++)
+                    {
+                        var h = history[i];
+                        string prefix = !string.IsNullOrWhiteSpace(h.Request.Title) ? h.Request.Title + " — " : string.Empty;
+                        string prev = prefix + (h.Request.Message ?? string.Empty);
+                        if (prev.Length > 64) prev = prev.Substring(0, 61) + "...";
+
+                        var row = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+                        var actionsPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                        DockPanel.SetDock(actionsPanel, Dock.Right);
+
+                        var btnUse = UiStyles.CreateGhostButton("Usar", 22);
+                        btnUse.FontSize = 10;
+                        btnUse.Padding = new Thickness(8, 0, 8, 0);
+                        btnUse.Margin = new Thickness(0, 0, 4, 0);
+                        btnUse.Click += (s, e) => { loadIntoSendForm(h.Request); };
+                        actionsPanel.Children.Add(btnUse);
+
+                        var btnDeleteRecent = UiStyles.CreateDangerButton(null, 22, UiStyles.IconTrash);
+                        btnDeleteRecent.Width = 22;
+                        btnDeleteRecent.Padding = new Thickness(0);
+                        btnDeleteRecent.ToolTip = "Apagar esta mensagem recente";
+                        string entryId = h.Id;
+                        btnDeleteRecent.Click += (s, e) =>
+                        {
+                            if (AlertLibraryStore.RemoveHistoryEntry(entryId))
+                            {
+                                lblStatus.Text = "Mensagem recente removida.";
+                                rebuildQuickTemplatesAndRecent();
+                            }
+                        };
+                        actionsPanel.Children.Add(btnDeleteRecent);
+
+                        row.Children.Add(actionsPanel);
+                        row.Children.Add(new TextBlock
+                        {
+                            Text = prev,
+                            FontSize = 11,
+                            Foreground = Theme.TextSecondaryBrush,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(0, 0, 6, 0)
+                        });
+                        recentStack.Children.Add(row);
+                    }
+                }
+            };
+
+            btnClearRecent.Click += (s, e) =>
+            {
+                var dr = UiStyles.ShowThemedMessage(
+                    dlg,
+                    "Deseja apagar todas as mensagens enviadas recentemente?",
+                    "Limpar Recentes",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (dr == MessageBoxResult.Yes)
+                {
+                    int removed = AlertLibraryStore.ClearHistory();
+                    lblStatus.Text = removed + " mensagem(ns) recente(s) removida(s).";
+                    rebuildQuickTemplatesAndRecent();
+                }
+            };
+
+            btnSendAddTag.Click += (s, e) =>
+            {
+                string t = txtSendNewTag.Text != null ? txtSendNewTag.Text.Trim() : string.Empty;
+                if (t.Length == 0) return;
+                AlertLibraryStore.AddTag(t);
+                sendSelectedTags.Add(t);
+                txtSendNewTag.Text = string.Empty;
+                rebuildSendTags();
+            };
+
+            txtSendTitle.TextChanged += (s, e) => updateSendPreview();
+            txtSendMsg.TextChanged += (s, e) => updateSendPreview();
+            txtSendQr.TextChanged += (s, e) => updateSendPreview();
+            radSendInfo.Checked += (s, e) => updateSendPreview();
+            radSendWarn.Checked += (s, e) => updateSendPreview();
+            radSendCrit.Checked += (s, e) => updateSendPreview();
+
+            Action loadFromPlayerAsync = null;
+
+            btnSendSubmit.Click += async (s, e) =>
+            {
+                if (!canEdit) return;
+                lblSendError.Visibility = Visibility.Collapsed;
+
+                string msg = txtSendMsg.Text != null ? txtSendMsg.Text.Trim() : string.Empty;
+                if (!string.IsNullOrWhiteSpace(defaults.DefaultSignature) &&
+                    msg.Length > 0 &&
+                    msg.IndexOf(defaults.DefaultSignature, StringComparison.OrdinalIgnoreCase) < 0)
+                {
+                    msg = msg + " — " + defaults.DefaultSignature;
+                }
+                if (msg.Length == 0)
+                {
+                    lblSendError.Text = "Digite a mensagem do informativo.";
+                    lblSendError.Visibility = Visibility.Visible;
+                    txtSendMsg.Focus();
+                    return;
+                }
+
+                int mins;
+                if (!int.TryParse((txtSendMins.Text ?? string.Empty).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out mins) || mins < 1 || mins > 1440)
+                {
+                    lblSendError.Text = "Informe uma duração válida entre 1 e 1440 minutos.";
+                    lblSendError.Visibility = Visibility.Visible;
+                    txtSendMins.Focus();
+                    return;
+                }
+
+                string qr = txtSendQr.Text != null ? txtSendQr.Text.Trim() : string.Empty;
+                string qrErr;
+                if (!QrCodeGenerator.IsSupportedUrl(qr, out qrErr))
+                {
+                    lblSendError.Text = qrErr;
+                    lblSendError.Visibility = Visibility.Visible;
+                    txtSendQr.Focus();
+                    return;
+                }
+
+                DateTime? schedLocal = null;
+                if (!isBatch && chkSendSchedule.IsChecked == true)
+                {
+                    if (inlineSchedLocal <= DateTime.Now)
+                    {
+                        lblSendError.Text = "Escolha uma data e horário no futuro para agendar.";
+                        lblSendError.Visibility = Visibility.Visible;
+                        return;
+                    }
+                    schedLocal = inlineSchedLocal;
+                }
+
+                string sev = getSendSev();
+                var req = new EmergencyAlertRequest
+                {
+                    Title = txtSendTitle.Text != null ? txtSendTitle.Text.Trim() : string.Empty,
+                    Message = msg,
+                    Mode = radSendFs.IsChecked == true ? "fullscreen" : "ticker",
+                    Severity = sev,
+                    DurationSeconds = mins * 60,
+                    ScheduledStartUtc = schedLocal.HasValue
+                        ? schedLocal.Value.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture)
+                        : null,
+                    QrUrl = qr,
+                    Tags = new List<string>(sendSelectedTags),
+                    Priority = sev == "critical" ? 1 : 0
+                };
+
+                if (!EmergencyAlertDialog.ShowReviewConfirmationModal(dlg, req, targetDescription, schedLocal, EmergencyAlertDialog.FormatDurationShort(req.DurationSeconds)))
+                {
+                    return;
+                }
+
+                if (isBatch)
+                {
+                    batchResult = req;
+                    dlg.Close();
+                    return;
+                }
+
+                btnSendSubmit.IsEnabled = false;
+                lblStatus.Text = schedLocal.HasValue ? "Agendando aviso..." : "Enviando aviso...";
+                string apiMsg = null;
+                string apiErr = null;
+                bool ok = await Task.Run(() => api.SendOrScheduleAlert(req, out apiMsg, out apiErr));
+                if (isClosed) return;
+
+                btnSendSubmit.IsEnabled = canEdit;
+                if (ok)
+                {
+                    if (!schedLocal.HasValue)
+                    {
+                        AlertLibraryStore.RecordSent(req, targetDescription);
+                        rebuildQuickTemplatesAndRecent();
+                    }
+                    string okText = !string.IsNullOrEmpty(apiMsg)
+                        ? apiMsg
+                        : (schedLocal.HasValue ? "Aviso agendado com sucesso." : "Aviso enviado com sucesso.");
+                    lblStatus.Text = okText;
+                    if (onNotify != null) onNotify(okText, false, true);
+                    if (loadFromPlayerAsync != null) loadFromPlayerAsync();
+                }
+                else
+                {
+                    string failText = !string.IsNullOrEmpty(apiErr) ? apiErr : "Falha ao enviar aviso.";
+                    lblSendError.Text = failText;
+                    lblSendError.Visibility = Visibility.Visible;
+                    lblStatus.Text = failText;
+                    if (onNotify != null) onNotify(failText, true, false);
+                }
+            };
+
+            // =========================================================================
+            // HELPERS PARA AS OUTRAS ABAS
+            // =========================================================================
+            Action<EmergencyAlertRequest, bool> openScheduleEditor = (sourceAlert, isEditMode) =>
+            {
+                if (!canEdit || isBatch) return;
+                EmergencyAlertRequest saved;
+                if (ShowScheduleEditorModal(dlg, api, targetDescription, sourceAlert, isEditMode, out saved))
+                {
+                    if (onNotify != null)
+                    {
+                        onNotify(isEditMode ? "Agendamento atualizado." : "Aviso agendado com sucesso.", false, true);
+                    }
+                    if (loadFromPlayerAsync != null) loadFromPlayerAsync();
+                }
+            };
+
+            Action renderActiveAndQueue = () =>
+            {
+                activeHost.Children.Clear();
+                activeHost.Children.Add(UiStyles.CreateSectionHeader("ALERTA ATIVO AGORA", UiStyles.IconAlert, Theme.TextSecondaryBrush));
+
+                if (lastResp.ActiveAlert != null)
+                {
+                    var act = lastResp.ActiveAlert;
+                    Color sevColor = EmergencyAlertDialog.GetSeverityColor(act.Severity);
+                    Color sevTint = EmergencyAlertDialog.GetSeverityTint(act.Severity);
+                    var card = new Border
+                    {
+                        Background = Theme.Brush(sevTint),
+                        BorderBrush = Theme.Brush(Color.FromArgb(145, sevColor.R, sevColor.G, sevColor.B)),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(6),
+                        Padding = new Thickness(12, 10, 12, 10),
+                        Margin = new Thickness(0, 8, 0, 14)
+                    };
+                    var st = new StackPanel();
+                    var pills = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+                    pills.Children.Add(MakePill(EmergencyAlertDialog.GetSeverityDisplayLabel(act.Severity), sevTint, sevColor));
+                    pills.Children.Add(MakePill(EmergencyAlertDialog.GetModeShortLabel(act.Mode), Theme.Neutral, Theme.TextSecondary));
+                    pills.Children.Add(MakePill(EmergencyAlertDialog.FormatDurationShort(act.DurationSeconds), Theme.Neutral, Theme.TextSecondary));
+                    if (act.Tags != null)
+                    {
+                        for (int i = 0; i < act.Tags.Count; i++)
+                        {
+                            pills.Children.Add(MakePill("#" + act.Tags[i], EmergencyAlertDialog.GetSeverityTint("info"), Theme.AccentLabel));
+                        }
+                    }
+                    st.Children.Add(pills);
+
+                    if (!string.IsNullOrWhiteSpace(act.Title))
+                    {
+                        st.Children.Add(new TextBlock { Text = act.Title, FontSize = 13.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.TextPrimary, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 4) });
+                    }
+                    st.Children.Add(new TextBlock { Text = act.Message ?? string.Empty, FontSize = 12, Foreground = Theme.TextSecondaryBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 10) });
+
+                    var btnClear = UiStyles.CreateDangerButton(
+                        (lastResp.QueuedAlerts != null && lastResp.QueuedAlerts.Count > 0) ? "Encerrar e Avançar Fila" : "Encerrar Alerta Ativo",
+                        28,
+                        UiStyles.IconStop);
+                    btnClear.HorizontalAlignment = HorizontalAlignment.Left;
+                    btnClear.IsEnabled = canEdit;
+                    btnClear.Click += async (s, e) =>
+                    {
+                        btnClear.IsEnabled = false;
+                        string err = null;
+                        bool ok = await Task.Run(() => api.ClearActiveAlert(out err));
+                        if (isClosed) return;
+                        if (ok)
+                        {
+                            if (onNotify != null) onNotify("Alerta ativo encerrado.", false, true);
+                            loadFromPlayerAsync();
+                        }
+                        else
+                        {
+                            btnClear.IsEnabled = canEdit;
+                            lblStatus.Text = err ?? "Falha ao encerrar alerta.";
+                        }
+                    };
+                    st.Children.Add(btnClear);
+                    card.Child = st;
+                    activeHost.Children.Add(card);
+                }
+                else
+                {
+                    var empty = UiStyles.CreateCard(new Thickness(12, 10, 12, 10), 6);
+                    empty.Margin = new Thickness(0, 8, 0, 14);
+                    empty.Child = new TextBlock { Text = "Nenhum alerta ativo no momento.", FontSize = 12, Foreground = Theme.TextMutedBrush };
+                    activeHost.Children.Add(empty);
+                }
+
+                var qList = lastResp.QueuedAlerts ?? new List<EmergencyAlertRequest>();
+                activeHost.Children.Add(UiStyles.CreateSectionHeader(string.Format("FILA DE EXIBIÇÃO ({0})", qList.Count), UiStyles.IconClock, Theme.TextSecondaryBrush));
+                if (qList.Count == 0)
+                {
+                    activeHost.Children.Add(new TextBlock { Text = "Nenhum informativo aguardando na fila.", FontSize = 11.5, Foreground = Theme.TextMutedBrush, Margin = new Thickness(2, 8, 2, 0) });
+                }
+                else
+                {
+                    for (int i = 0; i < qList.Count; i++)
+                    {
+                        var q = qList[i];
+                        var row = UiStyles.CreateCard(new Thickness(10, 8, 10, 8), 6);
+                        row.Margin = new Thickness(0, 6, 0, 0);
+                        var st = new StackPanel();
+                        st.Children.Add(new TextBlock
+                        {
+                            Text = string.Format("#{0} · {1} · {2}", i + 1, EmergencyAlertDialog.GetSeverityDisplayLabel(q.Severity), EmergencyAlertDialog.FormatDurationShort(q.DurationSeconds)),
+                            FontSize = 10.5,
+                            FontWeight = FontWeights.Bold,
+                            Foreground = Theme.AccentLabelBrush
+                        });
+                        if (!string.IsNullOrWhiteSpace(q.Title))
+                        {
+                            st.Children.Add(new TextBlock { Text = q.Title, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.TextPrimary, Margin = new Thickness(0, 2, 0, 0) });
+                        }
+                        st.Children.Add(new TextBlock { Text = q.Message ?? string.Empty, FontSize = 11.5, Foreground = Theme.TextSecondaryBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+                        row.Child = st;
+                        activeHost.Children.Add(row);
+                    }
+                }
+            };
+
+            Action renderScheduled = null;
+            renderScheduled = () =>
+            {
+                schedHost.Children.Clear();
+                var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+                var btnNewSched = UiStyles.CreatePrimaryButton("Novo Agendamento", 28, UiStyles.IconClock);
+                btnNewSched.IsEnabled = canEdit;
+                btnNewSched.Click += (s, e) => openScheduleEditor(null, false);
+                DockPanel.SetDock(btnNewSched, Dock.Right);
+                topBar.Children.Add(btnNewSched);
+                topBar.Children.Add(UiStyles.CreateSectionHeader("AVISOS AGENDADOS", UiStyles.IconClock, Theme.TextSecondaryBrush));
+                schedHost.Children.Add(topBar);
+
+                var allSched = lastResp.ScheduledAlerts ?? new List<EmergencyAlertRequest>();
+                var tagSet = new List<string>(AlertLibraryStore.ListTags());
+                for (int i = 0; i < allSched.Count; i++)
+                {
+                    if (allSched[i].Tags == null) continue;
+                    for (int j = 0; j < allSched[i].Tags.Count; j++)
+                    {
+                        string t = allSched[i].Tags[j];
+                        bool exists = false;
+                        for (int k = 0; k < tagSet.Count; k++)
+                        {
+                            if (string.Equals(tagSet[k], t, StringComparison.OrdinalIgnoreCase)) { exists = true; break; }
+                        }
+                        if (!exists) tagSet.Add(t);
+                    }
+                }
+
+                var filterWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+                var btnAllFilter = string.IsNullOrEmpty(activeTagFilter)
+                    ? UiStyles.CreatePrimaryButton("Todas (" + allSched.Count + ")", 24)
+                    : UiStyles.CreateGhostButton("Todas (" + allSched.Count + ")", 24);
+                btnAllFilter.FontSize = 10.5;
+                btnAllFilter.Margin = new Thickness(0, 0, 6, 4);
+                btnAllFilter.Click += (s, e) => { activeTagFilter = string.Empty; renderScheduled(); };
+                filterWrap.Children.Add(btnAllFilter);
+
+                for (int i = 0; i < tagSet.Count; i++)
+                {
+                    string tag = tagSet[i];
+                    bool isSelected = string.Equals(activeTagFilter, tag, StringComparison.OrdinalIgnoreCase);
+                    var btnTag = isSelected ? UiStyles.CreatePrimaryButton("#" + tag, 24) : UiStyles.CreateGhostButton("#" + tag, 24);
+                    btnTag.FontSize = 10.5;
+                    btnTag.Margin = new Thickness(0, 0, 6, 4);
+                    btnTag.Click += (s, e) => { activeTagFilter = tag; renderScheduled(); };
+                    filterWrap.Children.Add(btnTag);
+                }
+                schedHost.Children.Add(filterWrap);
+
+                var filtered = new List<EmergencyAlertRequest>();
+                for (int i = 0; i < allSched.Count; i++)
+                {
+                    var item = allSched[i];
+                    if (string.IsNullOrEmpty(activeTagFilter)) { filtered.Add(item); continue; }
+                    if (item.Tags != null)
+                    {
+                        for (int j = 0; j < item.Tags.Count; j++)
+                        {
+                            if (string.Equals(item.Tags[j], activeTagFilter, StringComparison.OrdinalIgnoreCase))
+                            {
+                                filtered.Add(item);
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                if (filtered.Count == 0)
+                {
+                    schedHost.Children.Add(new TextBlock
+                    {
+                        Text = string.IsNullOrEmpty(activeTagFilter)
+                            ? "Nenhum alerta agendado neste Player."
+                            : string.Format("Nenhum alerta agendado com a tag #{0}.", activeTagFilter),
+                        FontSize = 12,
+                        Foreground = Theme.TextMutedBrush,
+                        Margin = new Thickness(2, 6, 2, 0)
+                    });
+                    return;
+                }
+
+                for (int i = 0; i < filtered.Count; i++)
+                {
+                    var item = filtered[i];
+                    Color sevColor = EmergencyAlertDialog.GetSeverityColor(item.Severity);
+                    Color sevTint = EmergencyAlertDialog.GetSeverityTint(item.Severity);
+                    var card = UiStyles.CreateCard(new Thickness(12, 10, 12, 10), 6);
+                    card.Margin = new Thickness(0, 0, 0, 8);
+                    var st = new StackPanel();
+
+                    var header = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+                    var actions = new StackPanel { Orientation = Orientation.Horizontal };
+                    DockPanel.SetDock(actions, Dock.Right);
+
+                    string capturedId = item.AlertId;
+
+                    // ANTECIPAR (ENVIAR AGORA)
+                    var btnSendNow = UiStyles.CreatePrimaryButton("Enviar Agora", 24, UiStyles.IconPlay);
+                    btnSendNow.FontSize = 10.5;
+                    btnSendNow.Margin = new Thickness(0, 0, 5, 0);
+                    btnSendNow.IsEnabled = canEdit;
+                    btnSendNow.ToolTip = "Antecipar e exibir este aviso imediatamente no Player";
+                    btnSendNow.Click += async (s, e) =>
+                    {
+                        var immediateReq = new EmergencyAlertRequest
+                        {
+                            Title = item.Title,
+                            Message = item.Message,
+                            Mode = item.Mode,
+                            Severity = item.Severity,
+                            DurationSeconds = item.DurationSeconds,
+                            ScheduledStartUtc = null,
+                            Tags = item.Tags != null ? new List<string>(item.Tags) : new List<string>(),
+                            QrUrl = item.QrUrl ?? string.Empty,
+                            Priority = item.Priority
+                        };
+
+                        bool removeOriginal;
+                        if (!EmergencyAlertDialog.ShowReviewConfirmationModal(
+                            dlg,
+                            immediateReq,
+                            targetDescription,
+                            null,
+                            EmergencyAlertDialog.FormatDurationShort(immediateReq.DurationSeconds),
+                            true,
+                            out removeOriginal))
+                        {
+                            return;
+                        }
+
+                        btnSendNow.IsEnabled = false;
+                        string apiMsg = null;
+                        string apiErr = null;
+                        bool sendOk = await Task.Run(() => api.SendOrScheduleAlert(immediateReq, out apiMsg, out apiErr));
+                        if (isClosed) return;
+
+                        if (sendOk)
+                        {
+                            AlertLibraryStore.RecordSent(immediateReq, targetDescription);
+                            rebuildQuickTemplatesAndRecent();
+
+                            if (removeOriginal && !string.IsNullOrEmpty(capturedId))
+                            {
+                                string cancelErr = null;
+                                await Task.Run(() => api.CancelScheduledAlert(capturedId, out cancelErr));
+                            }
+                            if (onNotify != null)
+                            {
+                                onNotify(removeOriginal ? "Aviso enviado agora e agendamento removido." : "Aviso enviado agora (agendamento mantido).", false, true);
+                            }
+                            loadFromPlayerAsync();
+                        }
+                        else
+                        {
+                            btnSendNow.IsEnabled = canEdit;
+                            lblStatus.Text = apiErr ?? "Falha ao antecipar aviso.";
+                        }
+                    };
+                    actions.Children.Add(btnSendNow);
+
+                    var btnEdit = UiStyles.CreateGhostButton("Editar", 24);
+                    btnEdit.FontSize = 10.5;
+                    btnEdit.Margin = new Thickness(0, 0, 5, 0);
+                    btnEdit.IsEnabled = canEdit;
+                    btnEdit.Click += (s, e) => openScheduleEditor(item, true);
+                    actions.Children.Add(btnEdit);
+
+                    var btnDup = UiStyles.CreateGhostButton("Duplicar", 24);
+                    btnDup.FontSize = 10.5;
+                    btnDup.Margin = new Thickness(0, 0, 5, 0);
+                    btnDup.IsEnabled = canEdit;
+                    btnDup.Click += (s, e) => openScheduleEditor(item, false);
+                    actions.Children.Add(btnDup);
+
+                    var btnCancel = UiStyles.CreateDangerButton("Cancelar", 24, UiStyles.IconClose);
+                    btnCancel.FontSize = 10.5;
+                    btnCancel.IsEnabled = canEdit && !string.IsNullOrEmpty(capturedId);
+                    btnCancel.Click += async (s, e) =>
+                    {
+                        btnCancel.IsEnabled = false;
+                        string err = null;
+                        bool ok = await Task.Run(() => api.CancelScheduledAlert(capturedId, out err));
+                        if (isClosed) return;
+                        if (ok)
+                        {
+                            if (onNotify != null) onNotify("Agendamento cancelado.", false, true);
+                            loadFromPlayerAsync();
+                        }
+                        else
+                        {
+                            btnCancel.IsEnabled = canEdit;
+                            lblStatus.Text = err ?? "Falha ao cancelar agendamento.";
+                        }
+                    };
+                    actions.Children.Add(btnCancel);
+                    header.Children.Add(actions);
+
+                    header.Children.Add(new TextBlock
+                    {
+                        Text = EmergencyAlertDialog.FormatScheduledUtcAsLocal(item.ScheduledStartUtc),
+                        FontSize = 12,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Theme.AccentLabelBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                    st.Children.Add(header);
+
+                    var pills = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
+                    pills.Children.Add(MakePill(EmergencyAlertDialog.GetSeverityDisplayLabel(item.Severity), sevTint, sevColor));
+                    pills.Children.Add(MakePill(EmergencyAlertDialog.GetModeShortLabel(item.Mode), Theme.Neutral, Theme.TextSecondary));
+                    pills.Children.Add(MakePill(EmergencyAlertDialog.FormatDurationShort(item.DurationSeconds), Theme.Neutral, Theme.TextSecondary));
+                    if (!string.IsNullOrWhiteSpace(item.QrUrl))
+                    {
+                        pills.Children.Add(MakePill("QR Code", Theme.Neutral, Theme.TextSecondary));
+                    }
+                    if (item.Tags != null)
+                    {
+                        for (int t = 0; t < item.Tags.Count; t++)
+                        {
+                            pills.Children.Add(MakePill("#" + item.Tags[t], EmergencyAlertDialog.GetSeverityTint("info"), Theme.AccentLabel));
+                        }
+                    }
+                    st.Children.Add(pills);
+
+                    if (!string.IsNullOrWhiteSpace(item.Title))
+                    {
+                        st.Children.Add(new TextBlock { Text = item.Title, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.TextPrimary });
+                    }
+                    st.Children.Add(new TextBlock { Text = item.Message ?? string.Empty, FontSize = 11.5, Foreground = Theme.TextSecondaryBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+
+                    card.Child = st;
+                    schedHost.Children.Add(card);
+                }
+            };
+
+            Action renderTemplates = null;
+            renderTemplates = () =>
+            {
+                templatesHost.Children.Clear();
+                var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+                var btnNewTpl = UiStyles.CreatePrimaryButton("Novo Modelo", 28, UiStyles.IconAlert);
+                btnNewTpl.Click += (s, e) =>
+                {
+                    if (ShowTemplateEditorModal(dlg, null))
+                    {
+                        renderTemplates();
+                        rebuildQuickTemplatesAndRecent();
+                    }
+                };
+                DockPanel.SetDock(btnNewTpl, Dock.Right);
+                topBar.Children.Add(btnNewTpl);
+                topBar.Children.Add(UiStyles.CreateSectionHeader("MODELOS SALVOS (REAPROVEITAMENTO EM 1 CLIQUE)", UiStyles.IconAlert, Theme.TextSecondaryBrush));
+                templatesHost.Children.Add(topBar);
+
+                var list = AlertLibraryStore.ListTemplates();
+                if (list.Count == 0)
+                {
+                    templatesHost.Children.Add(new TextBlock
+                    {
+                        Text = "Nenhum modelo salvo ainda. Clique em \"Novo Modelo\" para salvar uma mensagem reutilizável.",
+                        FontSize = 12,
+                        Foreground = Theme.TextMutedBrush
+                    });
+                    return;
+                }
+
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var tpl = list[i];
+                    var card = UiStyles.CreateCard(new Thickness(12, 10, 12, 10), 6);
+                    card.Margin = new Thickness(0, 0, 0, 8);
+                    var st = new StackPanel();
+
+                    var hdr = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                    var btns = new StackPanel { Orientation = Orientation.Horizontal };
+                    DockPanel.SetDock(btns, Dock.Right);
+
+                    var btnUseTpl = UiStyles.CreatePrimaryButton("Usar em Enviar Agora", 24);
+                    btnUseTpl.FontSize = 10.5;
+                    btnUseTpl.Margin = new Thickness(0, 0, 6, 0);
+                    btnUseTpl.Click += (s, e) =>
+                    {
+                        loadIntoSendForm(new EmergencyAlertRequest
+                        {
+                            Title = tpl.Title,
+                            Message = tpl.Message,
+                            Mode = tpl.Mode,
+                            Severity = tpl.Severity,
+                            DurationSeconds = tpl.DurationSeconds,
+                            QrUrl = tpl.QrUrl,
+                            Tags = tpl.Tags
+                        });
+                        tabSend.IsChecked = true;
+                    };
+                    btns.Children.Add(btnUseTpl);
+
+                    var btnEdit = UiStyles.CreateGhostButton("Editar", 24);
+                    btnEdit.FontSize = 10.5;
+                    btnEdit.Margin = new Thickness(0, 0, 6, 0);
+                    btnEdit.Click += (s, e) =>
+                    {
+                        if (ShowTemplateEditorModal(dlg, tpl))
+                        {
+                            renderTemplates();
+                            rebuildQuickTemplatesAndRecent();
+                        }
+                    };
+                    btns.Children.Add(btnEdit);
+
+                    string tplId = tpl.Id;
+                    var btnDel = UiStyles.CreateDangerButton("Excluir", 24, UiStyles.IconClose);
+                    btnDel.FontSize = 10.5;
+                    btnDel.Click += (s, e) =>
+                    {
+                        AlertLibraryStore.RemoveTemplate(tplId);
+                        renderTemplates();
+                        rebuildQuickTemplatesAndRecent();
+                    };
+                    btns.Children.Add(btnDel);
+                    hdr.Children.Add(btns);
+
+                    hdr.Children.Add(new TextBlock { Text = tpl.Name, FontSize = 13, FontWeight = FontWeights.SemiBold, Foreground = Theme.TextPrimary, VerticalAlignment = VerticalAlignment.Center });
+                    st.Children.Add(hdr);
+
+                    var pills = new WrapPanel { Margin = new Thickness(0, 0, 0, 4) };
+                    pills.Children.Add(MakePill(EmergencyAlertDialog.GetSeverityDisplayLabel(tpl.Severity), EmergencyAlertDialog.GetSeverityTint(tpl.Severity), EmergencyAlertDialog.GetSeverityColor(tpl.Severity)));
+                    pills.Children.Add(MakePill(EmergencyAlertDialog.GetModeShortLabel(tpl.Mode), Theme.Neutral, Theme.TextSecondary));
+                    pills.Children.Add(MakePill(EmergencyAlertDialog.FormatDurationShort(tpl.DurationSeconds), Theme.Neutral, Theme.TextSecondary));
+                    st.Children.Add(pills);
+
+                    if (!string.IsNullOrWhiteSpace(tpl.Title))
+                    {
+                        st.Children.Add(new TextBlock { Text = tpl.Title, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Theme.TextPrimary });
+                    }
+                    st.Children.Add(new TextBlock { Text = tpl.Message ?? string.Empty, FontSize = 11.5, Foreground = Theme.TextSecondaryBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
+
+                    card.Child = st;
+                    templatesHost.Children.Add(card);
+                }
+            };
+
+            Action renderTags = null;
+            renderTags = () =>
+            {
+                tagsHost.Children.Clear();
+                tagsHost.Children.Add(UiStyles.CreateSectionHeader("GERENCIAR TAGS", UiStyles.IconTag, Theme.TextSecondaryBrush));
+
+                var addRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 10, 0, 12) };
+                var txtTag = new TextBox { Width = 220, Height = 28, Style = UiStyles.CreateModernTextBoxStyle(), Margin = new Thickness(0, 0, 8, 0) };
+                var btnAdd = UiStyles.CreatePrimaryButton("Adicionar Tag", 28);
+                btnAdd.Click += (s, e) =>
+                {
+                    string v = txtTag.Text != null ? txtTag.Text.Trim() : string.Empty;
+                    if (v.Length == 0) return;
+                    AlertLibraryStore.AddTag(v);
+                    txtTag.Text = string.Empty;
+                    renderTags();
+                    renderScheduled();
+                    rebuildSendTags();
+                };
+                addRow.Children.Add(txtTag);
+                addRow.Children.Add(btnAdd);
+                tagsHost.Children.Add(addRow);
+
+                var tags = AlertLibraryStore.ListTags();
+                if (tags.Count == 0)
+                {
+                    tagsHost.Children.Add(new TextBlock { Text = "Nenhuma tag cadastrada ainda.", FontSize = 12, Foreground = Theme.TextMutedBrush });
+                    return;
+                }
+
+                for (int i = 0; i < tags.Count; i++)
+                {
+                    string tag = tags[i];
+                    var rowCard = UiStyles.CreateCard(new Thickness(10, 8, 10, 8), 6);
+                    rowCard.Margin = new Thickness(0, 0, 0, 6);
+                    var dock = new DockPanel();
+                    var btns = new StackPanel { Orientation = Orientation.Horizontal };
+                    DockPanel.SetDock(btns, Dock.Right);
+
+                    var txtRename = new TextBox { Width = 150, Height = 24, Text = tag, Style = UiStyles.CreateModernTextBoxStyle(), Margin = new Thickness(0, 0, 6, 0) };
+                    var btnRename = UiStyles.CreateGhostButton("Renomear", 24);
+                    btnRename.FontSize = 10.5;
+                    btnRename.Margin = new Thickness(0, 0, 6, 0);
+                    btnRename.Click += (s, e) =>
+                    {
+                        string next = txtRename.Text != null ? txtRename.Text.Trim() : string.Empty;
+                        if (next.Length > 0 && AlertLibraryStore.RenameTag(tag, next))
+                        {
+                            renderTags();
+                            renderTemplates();
+                            renderScheduled();
+                            rebuildSendTags();
+                        }
+                    };
+                    var btnDel = UiStyles.CreateDangerButton("Excluir", 24, UiStyles.IconClose);
+                    btnDel.FontSize = 10.5;
+                    btnDel.Click += (s, e) =>
+                    {
+                        AlertLibraryStore.RemoveTag(tag);
+                        if (string.Equals(activeTagFilter, tag, StringComparison.OrdinalIgnoreCase)) activeTagFilter = string.Empty;
+                        renderTags();
+                        renderTemplates();
+                        renderScheduled();
+                        rebuildSendTags();
+                    };
+
+                    btns.Children.Add(txtRename);
+                    btns.Children.Add(btnRename);
+                    btns.Children.Add(btnDel);
+                    dock.Children.Add(btns);
+                    dock.Children.Add(new TextBlock { Text = "#" + tag, FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.AccentLabelBrush, VerticalAlignment = VerticalAlignment.Center });
+                    rowCard.Child = dock;
+                    tagsHost.Children.Add(rowCard);
+                }
+            };
+
+            Action renderDefaults = () =>
+            {
+                defaultsHost.Children.Clear();
+                var cur = AlertLibraryStore.GetDefaults();
+                var card = UiStyles.CreateCard(new Thickness(14, 12, 14, 12), 6);
+                var st = new StackPanel();
+                st.Children.Add(UiStyles.CreateSectionHeader("CONTROLE DE MENSAGEM PADRÃO (PREENCHIMENTO INICIAL)", UiStyles.IconSettings, Theme.TextSecondaryBrush));
+                st.Children.Add(new TextBlock
+                {
+                    Text = "Define os valores iniciais carregados automaticamente ao abrir a aba Enviar Agora.",
+                    FontSize = 11.5,
+                    Foreground = Theme.TextSecondaryBrush,
+                    Margin = new Thickness(0, 6, 0, 12)
+                });
+
+                st.Children.Add(MakeFieldLabel("MODO PADRÃO"));
+                var modeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+                var radT = MakeTabRadio("Def_Mode", "Faixa Rolante", !string.Equals(cur.DefaultMode, "fullscreen", StringComparison.OrdinalIgnoreCase));
+                var radF = MakeTabRadio("Def_Mode", "Tela Cheia", string.Equals(cur.DefaultMode, "fullscreen", StringComparison.OrdinalIgnoreCase));
+                modeRow.Children.Add(radT);
+                modeRow.Children.Add(radF);
+                st.Children.Add(modeRow);
+
+                st.Children.Add(MakeFieldLabel("SEVERIDADE PADRÃO"));
+                var sevRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+                var radI = MakeTabRadio("Def_Sev", "Informativo", cur.DefaultSeverity == "info");
+                var radW = MakeTabRadio("Def_Sev", "Aviso", cur.DefaultSeverity == "warning");
+                var radC = MakeTabRadio("Def_Sev", "Crítico", cur.DefaultSeverity == "critical");
+                sevRow.Children.Add(radI);
+                sevRow.Children.Add(radW);
+                sevRow.Children.Add(radC);
+                st.Children.Add(sevRow);
+
+                st.Children.Add(MakeFieldLabel("DURAÇÃO PADRÃO (MINUTOS)"));
+                var txtDur = new TextBox
+                {
+                    Width = 90,
+                    Height = 28,
+                    HorizontalAlignment = HorizontalAlignment.Left,
+                    Text = Math.Max(1, cur.DefaultDurationSeconds / 60).ToString(CultureInfo.InvariantCulture),
+                    Style = UiStyles.CreateModernTextBoxStyle(),
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                st.Children.Add(txtDur);
+
+                st.Children.Add(MakeFieldLabel("TÍTULO INICIAL / PREFIXO PADRÃO (OPCIONAL)"));
+                var txtPrefix = new TextBox { Height = 28, Text = cur.DefaultTitlePrefix ?? string.Empty, Style = UiStyles.CreateModernTextBoxStyle(), Margin = new Thickness(0, 0, 0, 10) };
+                st.Children.Add(txtPrefix);
+
+                st.Children.Add(MakeFieldLabel("ASSINATURA PADRÃO AO FINAL DA MENSAGEM (OPCIONAL)"));
+                var txtSig = new TextBox { Height = 28, Text = cur.DefaultSignature ?? string.Empty, Style = UiStyles.CreateModernTextBoxStyle(), Margin = new Thickness(0, 0, 0, 12) };
+                st.Children.Add(txtSig);
+
+                var btnSaveDef = UiStyles.CreatePrimaryButton("Salvar Padrão", 30, UiStyles.IconCheck);
+                btnSaveDef.HorizontalAlignment = HorizontalAlignment.Left;
+                btnSaveDef.Click += (s, e) =>
+                {
+                    int mins;
+                    if (!int.TryParse((txtDur.Text ?? string.Empty).Trim(), out mins) || mins < 1) mins = 3;
+                    string sev = radC.IsChecked == true ? "critical" : (radW.IsChecked == true ? "warning" : "info");
+                    AlertLibraryStore.SaveDefaults(new DefaultAlertSettings
+                    {
+                        DefaultMode = radF.IsChecked == true ? "fullscreen" : "ticker",
+                        DefaultSeverity = sev,
+                        DefaultDurationSeconds = mins * 60,
+                        DefaultTitlePrefix = txtPrefix.Text ?? string.Empty,
+                        DefaultSignature = txtSig.Text ?? string.Empty
+                    });
+                    defaults = AlertLibraryStore.GetDefaults();
+                    lblStatus.Text = "Configuração padrão salva com sucesso.";
+                    if (onNotify != null) onNotify("Mensagem padrão atualizada.", false, true);
+                };
+                st.Children.Add(btnSaveDef);
+
+                card.Child = st;
+                defaultsHost.Children.Add(card);
+            };
+
+            loadFromPlayerAsync = async () =>
+            {
+                if (isClosed || isBatch || api == null) return;
+                btnRefresh.IsEnabled = false;
+                lblStatus.Text = "Consultando Player...";
+                ScheduledAlertsResponse resp = null;
+                string err = null;
+                bool ok = await Task.Run(() => api.GetAlerts(out resp, out err));
+                if (isClosed) return;
+                btnRefresh.IsEnabled = true;
+
+                if (ok && resp != null)
+                {
+                    lastResp = resp;
+                    int qCount = resp.QueuedAlerts != null ? resp.QueuedAlerts.Count : 0;
+                    int sCount = resp.ScheduledAlerts != null ? resp.ScheduledAlerts.Count : 0;
+                    tabActive.Content = qCount > 0 ? string.Format("Ativos & Fila ({0})", (resp.ActiveAlert != null ? 1 : 0) + qCount) : "Ativos & Fila";
+                    tabSched.Content = string.Format("Agendados ({0})", sCount);
+                    lblStatus.Text = string.Format("{0} ativo · {1} na fila · {2} agendado(s)", resp.ActiveAlert != null ? 1 : 0, qCount, sCount);
+                }
+                else
+                {
+                    lblStatus.Text = err ?? "Falha ao consultar alertas.";
+                }
+                renderActiveAndQueue();
+                renderScheduled();
+            };
+
+            btnRefresh.Click += (s, e) => loadFromPlayerAsync();
+
+            dlg.Loaded += (s, e) =>
+            {
+                switchTab();
+                rebuildSendTags();
+                rebuildQuickTemplatesAndRecent();
+                updateSendPreview();
+                renderTemplates();
+                renderTags();
+                renderDefaults();
+                if (!isBatch) loadFromPlayerAsync();
+            };
+
+            UiStyles.ApplyNotionChrome(dlg, dlg.Title, root, true, true);
+            dlg.ShowDialog();
+            return batchResult;
+        }
+
+        private static bool ShowScheduleEditorModal(
+            Window owner,
+            SyncApiClient api,
+            string playerName,
+            EmergencyAlertRequest source,
+            bool isEdit,
+            out EmergencyAlertRequest savedResult)
+        {
+            savedResult = null;
+            bool done = false;
+            var defaults = AlertLibraryStore.GetDefaults();
+
+            var dlg = new Window
+            {
+                Title = isEdit ? "Editar Aviso Agendado" : "Novo Aviso Agendado",
+                Width = 540,
+                Height = 600,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = owner,
+                Background = Theme.WindowBg,
+                Foreground = Theme.TextPrimary,
+                Icon = UiStyles.GetAppIcon(),
+                ShowInTaskbar = false
+            };
+            UiStyles.ApplyNotionWindowDefaults(dlg);
+
+            var root = new Grid { Margin = new Thickness(14, 12, 14, 12) };
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var st = new StackPanel();
+            st.Children.Add(MakeFieldLabel("TÍTULO (OPCIONAL)"));
+            var txtTitle = new TextBox
+            {
+                Height = 28,
+                Text = source != null ? (source.Title ?? string.Empty) : (defaults.DefaultTitlePrefix ?? string.Empty),
+                Style = UiStyles.CreateModernTextBoxStyle(),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            st.Children.Add(txtTitle);
+
+            st.Children.Add(MakeFieldLabel("MENSAGEM (OBRIGATÓRIA)"));
+            var txtMsg = new TextBox
+            {
+                Height = 80,
+                AcceptsReturn = true,
+                TextWrapping = TextWrapping.Wrap,
+                VerticalContentAlignment = VerticalAlignment.Top,
+                Padding = new Thickness(8, 6, 8, 6),
+                Text = source != null ? (source.Message ?? string.Empty) : string.Empty,
+                Style = UiStyles.CreateModernTextBoxStyle(),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            st.Children.Add(txtMsg);
+
+            st.Children.Add(MakeFieldLabel("MODO E SEVERIDADE"));
+            var msRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            bool isFs = source != null
+                ? string.Equals(source.Mode, "fullscreen", StringComparison.OrdinalIgnoreCase)
+                : string.Equals(defaults.DefaultMode, "fullscreen", StringComparison.OrdinalIgnoreCase);
+            string initSev = source != null ? (source.Severity ?? "info") : (defaults.DefaultSeverity ?? "info");
+            var radT = MakeTabRadio("Ed_Mode", "Faixa Rolante", !isFs);
+            var radF = MakeTabRadio("Ed_Mode", "Tela Cheia", isFs);
+            var radI = MakeTabRadio("Ed_Sev", "Informativo", initSev == "info");
+            var radW = MakeTabRadio("Ed_Sev", "Aviso", initSev == "warning");
+            var radC = MakeTabRadio("Ed_Sev", "Crítico", initSev == "critical");
+            msRow.Children.Add(radT);
+            msRow.Children.Add(radF);
+            msRow.Children.Add(radI);
+            msRow.Children.Add(radW);
+            msRow.Children.Add(radC);
+            st.Children.Add(msRow);
+
+            st.Children.Add(MakeFieldLabel("DURAÇÃO (MINUTOS, 0 = MANUAL)"));
+            int initMins = source != null ? (source.DurationSeconds / 60) : Math.Max(1, defaults.DefaultDurationSeconds / 60);
+            var txtMins = new TextBox
+            {
+                Width = 90,
+                Height = 28,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                Text = initMins.ToString(CultureInfo.InvariantCulture),
+                Style = UiStyles.CreateModernTextBoxStyle(),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            st.Children.Add(txtMins);
+
+            st.Children.Add(MakeFieldLabel("DATA E HORÁRIO (LOCAL, ATÉ 14 DIAS)"));
+            DateTime selectedLocal = DateTime.Now.AddMinutes(10);
+            DateTime parsedUtc;
+            if (source != null && !string.IsNullOrWhiteSpace(source.ScheduledStartUtc) &&
+                DateTime.TryParse(source.ScheduledStartUtc, CultureInfo.InvariantCulture, DateTimeStyles.AdjustToUniversal | DateTimeStyles.AssumeUniversal, out parsedUtc))
+            {
+                selectedLocal = parsedUtc.ToLocalTime();
+            }
+
+            var dtCard = new Border
+            {
+                Background = Theme.PanelAltBrush,
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var dtDock = new DockPanel();
+            var btnPickDt = UiStyles.CreateGhostButton("Escolher Data / Hora", 26, UiStyles.IconClock);
+            btnPickDt.FontSize = 10.5;
+            DockPanel.SetDock(btnPickDt, Dock.Right);
+            dtDock.Children.Add(btnPickDt);
+            var lblDt = new TextBlock
+            {
+                Text = selectedLocal.ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.AccentLabelBrush,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            dtDock.Children.Add(lblDt);
+            dtCard.Child = dtDock;
+            st.Children.Add(dtCard);
+
+            btnPickDt.Click += (s, e) =>
+            {
+                DateTime chosen;
+                if (ThemedDateTimePicker.ShowDialog(dlg, selectedLocal, DateTime.Today, DateTime.Today.AddDays(14), out chosen))
+                {
+                    selectedLocal = chosen;
+                    lblDt.Text = selectedLocal.ToString("dd/MM/yyyy 'às' HH:mm", CultureInfo.InvariantCulture);
+                }
+            };
+
+            st.Children.Add(MakeFieldLabel("QR CODE OPCIONAL (URL)"));
+            var txtQr = new TextBox
+            {
+                Height = 28,
+                Text = source != null ? (source.QrUrl ?? string.Empty) : string.Empty,
+                Style = UiStyles.CreateModernTextBoxStyle(),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            st.Children.Add(txtQr);
+
+            st.Children.Add(MakeFieldLabel("TAGS"));
+            var selTags = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (source != null && source.Tags != null)
+            {
+                for (int i = 0; i < source.Tags.Count; i++) selTags.Add(source.Tags[i]);
+            }
+            var tagsWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            var knownTags = AlertLibraryStore.ListTags();
+            for (int i = 0; i < knownTags.Count; i++)
+            {
+                string t = knownTags[i];
+                var chk = new CheckBox { Content = t, IsChecked = selTags.Contains(t), Style = UiStyles.CreateNotionCheckBoxStyle(), Margin = new Thickness(0, 0, 8, 4), Foreground = Theme.TextPrimary };
+                chk.Checked += (s, e) => selTags.Add(t);
+                chk.Unchecked += (s, e) => selTags.Remove(t);
+                tagsWrap.Children.Add(chk);
+            }
+            st.Children.Add(tagsWrap);
+
+            var lblErr = new TextBlock { Foreground = Theme.DangerBrush, FontSize = 11, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+            st.Children.Add(lblErr);
+
+            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = st };
+            Grid.SetRow(scroll, 0);
+            root.Children.Add(scroll);
+
+            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+            var btnCancel = UiStyles.CreateGhostButton("Cancelar", 28);
+            btnCancel.IsCancel = true;
+            btnCancel.Margin = new Thickness(0, 0, 8, 0);
+            btnCancel.Click += (s, e) => dlg.Close();
+            var btnSave = UiStyles.CreatePrimaryButton(isEdit ? "Revisar e Salvar" : "Revisar e Agendar", 28, UiStyles.IconCheck);
+            btnSave.IsDefault = true;
+            btnRow.Children.Add(btnCancel);
+            btnRow.Children.Add(btnSave);
+            Grid.SetRow(btnRow, 1);
+            root.Children.Add(btnRow);
+
+            EmergencyAlertRequest pendingResult = null;
+            btnSave.Click += async (s, e) =>
+            {
+                lblErr.Visibility = Visibility.Collapsed;
+                string msg = txtMsg.Text != null ? txtMsg.Text.Trim() : string.Empty;
+                if (msg.Length == 0) { lblErr.Text = "Informe a mensagem."; lblErr.Visibility = Visibility.Visible; return; }
+
+                int mins;
+                if (!int.TryParse((txtMins.Text ?? string.Empty).Trim(), out mins) || mins < 0)
+                {
+                    lblErr.Text = "Duração inválida."; lblErr.Visibility = Visibility.Visible; return;
+                }
+
+                if (selectedLocal <= DateTime.Now)
+                {
+                    lblErr.Text = "Escolha uma data/hora no futuro."; lblErr.Visibility = Visibility.Visible; return;
+                }
+
+                string qr = txtQr.Text != null ? txtQr.Text.Trim() : string.Empty;
+                string qrErr;
+                if (!QrCodeGenerator.IsSupportedUrl(qr, out qrErr))
+                {
+                    lblErr.Text = qrErr; lblErr.Visibility = Visibility.Visible; return;
+                }
+
+                string sev = radC.IsChecked == true ? "critical" : (radW.IsChecked == true ? "warning" : "info");
+                var req = new EmergencyAlertRequest
+                {
+                    AlertId = (isEdit && source != null) ? source.AlertId : null,
+                    Title = txtTitle.Text != null ? txtTitle.Text.Trim() : string.Empty,
+                    Message = msg,
+                    Mode = radF.IsChecked == true ? "fullscreen" : "ticker",
+                    Severity = sev,
+                    DurationSeconds = mins * 60,
+                    ScheduledStartUtc = selectedLocal.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
+                    QrUrl = qr,
+                    Tags = new List<string>(selTags),
+                    Priority = sev == "critical" ? 1 : 0
+                };
+
+                if (!EmergencyAlertDialog.ShowReviewConfirmationModal(dlg, req, playerName, selectedLocal, EmergencyAlertDialog.FormatDurationShort(req.DurationSeconds)))
+                {
+                    return;
+                }
+
+                btnSave.IsEnabled = false;
+                string apiMsg = null;
+                string apiErr = null;
+                bool ok = await Task.Run(() => api.SendOrScheduleAlert(req, out apiMsg, out apiErr));
+                if (ok)
+                {
+                    pendingResult = req;
+                    done = true;
+                    dlg.Close();
+                }
+                else
+                {
+                    btnSave.IsEnabled = true;
+                    lblErr.Text = apiErr ?? "Falha ao salvar agendamento.";
+                    lblErr.Visibility = Visibility.Visible;
+                }
+            };
+
+            UiStyles.ApplyNotionChrome(dlg, dlg.Title, root, false, false);
+            dlg.ShowDialog();
+            savedResult = pendingResult;
+            return done;
+        }
+
+        private static bool ShowTemplateEditorModal(Window owner, SavedAlertTemplate existing)
+        {
+            bool saved = false;
+            var dlg = new Window
+            {
+                Title = existing == null ? "Novo Modelo Salvo" : "Editar Modelo Salvo",
+                Width = 480,
+                Height = 500,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = owner,
+                Background = Theme.WindowBg,
+                Foreground = Theme.TextPrimary,
+                Icon = UiStyles.GetAppIcon(),
+                ShowInTaskbar = false
+            };
+            UiStyles.ApplyNotionWindowDefaults(dlg);
+
+            var root = new Grid { Margin = new Thickness(14, 12, 14, 12) };
+            root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var st = new StackPanel();
+            st.Children.Add(MakeFieldLabel("NOME DO MODELO (BOTÃO RÁPIDO)"));
+            var txtName = new TextBox { Height = 28, Text = existing != null ? existing.Name : string.Empty, Style = UiStyles.CreateModernTextBoxStyle(), Margin = new Thickness(0, 0, 0, 8) };
+            st.Children.Add(txtName);
+
+            st.Children.Add(MakeFieldLabel("TÍTULO (OPCIONAL)"));
+            var txtTitle = new TextBox { Height = 28, Text = existing != null ? existing.Title : string.Empty, Style = UiStyles.CreateModernTextBoxStyle(), Margin = new Thickness(0, 0, 0, 8) };
+            st.Children.Add(txtTitle);
+
+            st.Children.Add(MakeFieldLabel("MENSAGEM"));
+            var txtMsg = new TextBox { Height = 95, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap, VerticalContentAlignment = VerticalAlignment.Top, Padding = new Thickness(8, 6, 8, 6), Text = existing != null ? existing.Message : string.Empty, Style = UiStyles.CreateModernTextBoxStyle(), Margin = new Thickness(0, 0, 0, 8) };
+            st.Children.Add(txtMsg);
+
+            st.Children.Add(MakeFieldLabel("MODO E SEVERIDADE"));
+            var msRow = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
+            bool isFs = existing != null && string.Equals(existing.Mode, "fullscreen", StringComparison.OrdinalIgnoreCase);
+            string sev = existing != null ? (existing.Severity ?? "info") : "info";
+            var radT = MakeTabRadio("Tpl_Mode", "Faixa Rolante", !isFs);
+            var radF = MakeTabRadio("Tpl_Mode", "Tela Cheia", isFs);
+            var radI = MakeTabRadio("Tpl_Sev", "Informativo", sev == "info");
+            var radW = MakeTabRadio("Tpl_Sev", "Aviso", sev == "warning");
+            var radC = MakeTabRadio("Tpl_Sev", "Crítico", sev == "critical");
+            msRow.Children.Add(radT); msRow.Children.Add(radF); msRow.Children.Add(radI); msRow.Children.Add(radW); msRow.Children.Add(radC);
+            st.Children.Add(msRow);
+
+            st.Children.Add(MakeFieldLabel("DURAÇÃO PADRÃO (MINUTOS)"));
+            int minsInit = existing != null && existing.DurationSeconds > 0 ? Math.Max(1, existing.DurationSeconds / 60) : 3;
+            var txtMins = new TextBox { Width = 80, Height = 28, HorizontalAlignment = HorizontalAlignment.Left, Text = minsInit.ToString(CultureInfo.InvariantCulture), Style = UiStyles.CreateModernTextBoxStyle(), Margin = new Thickness(0, 0, 0, 8) };
+            st.Children.Add(txtMins);
+
+            st.Children.Add(MakeFieldLabel("QR CODE OPCIONAL (URL)"));
+            var txtQr = new TextBox { Height = 28, Text = existing != null ? (existing.QrUrl ?? string.Empty) : string.Empty, Style = UiStyles.CreateModernTextBoxStyle(), Margin = new Thickness(0, 0, 0, 8) };
+            st.Children.Add(txtQr);
+
+            var lblTplErr = new TextBlock { Foreground = Theme.DangerBrush, FontSize = 11, TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed, Margin = new Thickness(0, 2, 0, 4) };
+            st.Children.Add(lblTplErr);
+
+            var scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Content = st };
+            Grid.SetRow(scroll, 0);
+            root.Children.Add(scroll);
+
+            var btns = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 10, 0, 0) };
+            var btnCancel = UiStyles.CreateGhostButton("Cancelar", 28);
+            btnCancel.IsCancel = true;
+            btnCancel.Margin = new Thickness(0, 0, 8, 0);
+            btnCancel.Click += (s, e) => dlg.Close();
+            var btnSave = UiStyles.CreatePrimaryButton("Salvar Modelo", 28, UiStyles.IconCheck);
+            btnSave.IsDefault = true;
+            btnSave.Click += (s, e) =>
+            {
+                lblTplErr.Visibility = Visibility.Collapsed;
+                string tplName = txtName.Text != null ? txtName.Text.Trim() : string.Empty;
+                string tplMsg = txtMsg.Text != null ? txtMsg.Text.Trim() : string.Empty;
+                if (tplName.Length == 0)
+                {
+                    lblTplErr.Text = "Informe o nome do modelo.";
+                    lblTplErr.Visibility = Visibility.Visible;
+                    txtName.Focus();
+                    return;
+                }
+                if (tplMsg.Length == 0)
+                {
+                    lblTplErr.Text = "Informe a mensagem do modelo.";
+                    lblTplErr.Visibility = Visibility.Visible;
+                    txtMsg.Focus();
+                    return;
+                }
+                string qrUrl = txtQr.Text != null ? txtQr.Text.Trim() : string.Empty;
+                string qrErr;
+                if (!QrCodeGenerator.IsSupportedUrl(qrUrl, out qrErr))
+                {
+                    lblTplErr.Text = qrErr;
+                    lblTplErr.Visibility = Visibility.Visible;
+                    txtQr.Focus();
+                    return;
+                }
+                int mins;
+                if (!int.TryParse((txtMins.Text ?? string.Empty).Trim(), out mins) || mins < 1) mins = 3;
+                string sVal = radC.IsChecked == true ? "critical" : (radW.IsChecked == true ? "warning" : "info");
+                AlertLibraryStore.UpsertTemplate(new SavedAlertTemplate
+                {
+                    Id = existing != null ? existing.Id : null,
+                    Name = tplName,
+                    Title = txtTitle.Text,
+                    Message = tplMsg,
+                    Mode = radF.IsChecked == true ? "fullscreen" : "ticker",
+                    Severity = sVal,
+                    DurationSeconds = mins * 60,
+                    QrUrl = qrUrl,
+                    Tags = existing != null ? existing.Tags : new List<string>()
+                });
+                saved = true;
+                dlg.Close();
+            };
+            btns.Children.Add(btnCancel);
+            btns.Children.Add(btnSave);
+            Grid.SetRow(btns, 1);
+            root.Children.Add(btns);
+
+            UiStyles.ApplyNotionChrome(dlg, dlg.Title, root, false, false);
+            dlg.ShowDialog();
+            return saved;
+        }
+
+        private static RadioButton MakeTabRadio(string group, string text, bool isChecked)
+        {
+            return new RadioButton
+            {
+                GroupName = group,
+                Content = text,
+                IsChecked = isChecked,
+                Height = 26,
+                Padding = new Thickness(10, 3, 10, 3),
+                Margin = new Thickness(0, 0, 4, 2),
+                Style = UiStyles.CreateModeSegmentStyle()
+            };
+        }
+
+        private static Border MakePill(string text, Color bg, Color fg)
+        {
+            var b = UiStyles.CreateBadge(text, bg, fg, 9.5, new Thickness(6, 1.5, 6, 1.5));
+            b.Margin = new Thickness(0, 0, 5, 2);
+            return b;
+        }
+
+        private static TextBlock MakeFieldLabel(string text)
+        {
+            return new TextBlock
+            {
+                Text = text,
+                FontSize = 10,
+                FontWeight = FontWeights.Bold,
+                Foreground = Theme.TextSecondaryBrush,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+        }
+    }
+}

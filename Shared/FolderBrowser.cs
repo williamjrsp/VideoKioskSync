@@ -1,12 +1,13 @@
 using System;
 using System.IO;
 using System.Runtime.InteropServices;
-using System.Text;
+using System.Windows;
+using System.Windows.Interop;
 
 namespace VideoKioskSync {
     /// <summary>
-    /// Seletor moderno de pasta do Windows usando IFileDialog (IFileOpenDialog com FOS_PICKFOLDERS).
-    /// Permite navegar pelas pastas e visualizar os arquivos dentro delas.
+    /// Seletor moderno de pasta do Windows usando IFileDialog (IFileOpenDialog com FOS_PICKFOLDERS),
+    /// com fallback seguro para System.Windows.Forms.FolderBrowserDialog.
     /// </summary>
     public static class FolderBrowser {
         private const uint FOS_NOCHANGEDIR = 0x00000008;
@@ -57,7 +58,7 @@ namespace VideoKioskSync {
         [Guid("43826d1e-e718-42ee-bc55-a1e261c37bfe")]
         [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
         private interface IShellItem {
-            void BindToHandler(ref Guid bhid, ref Guid riid, out IntPtr ppv);
+            void BindToHandler(IntPtr pbc, ref Guid bhid, ref Guid riid, out IntPtr ppv);
             void GetParent([MarshalAs(UnmanagedType.Interface)] out IShellItem ppsi);
             void GetDisplayName(int sigdnName, out IntPtr ppszName);
             void GetAttributes(uint sfgaoMask, out uint psfgaoAttribs);
@@ -74,50 +75,42 @@ namespace VideoKioskSync {
         [DllImport("ole32.dll")]
         private static extern void CoTaskMemFree(IntPtr pv);
 
-        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-        private struct BrowseInfo {
-            public IntPtr hwndOwner;
-            public IntPtr pidlRoot;
-            [MarshalAs(UnmanagedType.LPWStr)] public StringBuilder pszDisplayName;
-            [MarshalAs(UnmanagedType.LPWStr)] public string lpszTitle;
-            public uint ulFlags;
-            public IntPtr lpfn;
-            public IntPtr lParam;
-            public int iImage;
+        private sealed class Win32WindowWrapper : System.Windows.Forms.IWin32Window {
+            private readonly IntPtr _handle;
+            public Win32WindowWrapper(IntPtr handle) { _handle = handle; }
+            public IntPtr Handle { get { return _handle; } }
         }
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
-        private static extern IntPtr SHBrowseForFolder(
-            ref BrowseInfo lpBrowseInfo,
-            [MarshalAs(UnmanagedType.LPWStr)] string pszDisplayName,
-            uint ulFlags,
-            IntPtr hwndParent,
-            out IntPtr ppidl);
+        public static string ShowDialog(string title = null, string initialPath = null) {
+            return ShowDialogInternal(IntPtr.Zero, title, initialPath);
+        }
 
-        [DllImport("shell32.dll", CharSet = CharSet.Unicode, EntryPoint = "SHGetPathFromIDList")]
-        private static extern bool SHGetPathFromIDList(IntPtr pidl, StringBuilder pszPath);
+        public static string ShowDialog(Window owner, string title = null, string initialPath = null) {
+            IntPtr ownerHwnd = IntPtr.Zero;
+            if (owner != null) {
+                try {
+                    ownerHwnd = new WindowInteropHelper(owner).Handle;
+                } catch { }
+            }
+            return ShowDialogInternal(ownerHwnd, title, initialPath);
+        }
 
-        private const uint BIF_RETURNONLYFSDIRS = 0x00000001;
-        private const uint BIF_NEWDIALOGSTYLE = 0x00000040;
-        private const uint BIF_EDITBOX = 0x00000020;
-        private const int MAX_PATH = 260;
-
-        public static string ShowDialog(string title, string initialPath = null) {
+        private static string ShowDialogInternal(IntPtr ownerHwnd, string title, string initialPath) {
             string safeTitle = string.IsNullOrEmpty(title) ? "Selecione a Pasta de Mídias" : title;
 
             try {
-                return ShowModernDialog(safeTitle, initialPath);
+                return ShowModernDialog(ownerHwnd, safeTitle, initialPath);
             } catch (COMException ex) {
                 if (ex.ErrorCode == RPC_E_CANCELLED || (ex.ErrorCode & 0xFFFF) == ERROR_CANCELLED) {
                     return null;
                 }
-                return ShowLegacyDialog(safeTitle, initialPath);
+                return ShowLegacyDialog(ownerHwnd, safeTitle, initialPath);
             } catch {
-                return ShowLegacyDialog(safeTitle, initialPath);
+                return ShowLegacyDialog(ownerHwnd, safeTitle, initialPath);
             }
         }
 
-        private static string ShowModernDialog(string title, string initialPath) {
+        private static string ShowModernDialog(IntPtr ownerHwnd, string title, string initialPath) {
             IFileOpenDialog dialog = (IFileOpenDialog)new FileOpenDialogRcw();
             try {
                 uint options;
@@ -137,10 +130,11 @@ namespace VideoKioskSync {
                     }
                 }
 
-                dialog.Show(IntPtr.Zero);
+                dialog.Show(ownerHwnd);
 
                 IShellItem item;
                 dialog.GetResult(out item);
+                if (item == null) return null;
                 try {
                     IntPtr namePtr;
                     item.GetDisplayName(SIGDN_FILESYSPATH, out namePtr);
@@ -166,28 +160,24 @@ namespace VideoKioskSync {
             return item as IShellItem;
         }
 
-        private static string ShowLegacyDialog(string title, string initialPath) {
-            IntPtr pidl = IntPtr.Zero;
+        private static string ShowLegacyDialog(IntPtr ownerHwnd, string title, string initialPath) {
             try {
-                BrowseInfo info = new BrowseInfo();
-                info.hwndOwner = IntPtr.Zero;
-                info.pidlRoot = IntPtr.Zero;
-                info.pszDisplayName = new StringBuilder(MAX_PATH);
-                info.lpszTitle = title;
-                info.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX;
-
-                IntPtr result = SHBrowseForFolder(ref info, null, info.ulFlags, IntPtr.Zero, out pidl);
-                if (result == IntPtr.Zero || pidl == IntPtr.Zero) return null;
-
-                StringBuilder sb = new StringBuilder(MAX_PATH);
-                if (!SHGetPathFromIDList(pidl, sb)) return null;
-
-                string selected = sb.ToString();
-                return string.IsNullOrEmpty(selected) ? null : selected;
+                using (var dlg = new System.Windows.Forms.FolderBrowserDialog()) {
+                    dlg.Description = title;
+                    dlg.ShowNewFolderButton = true;
+                    if (!string.IsNullOrEmpty(initialPath) && Directory.Exists(initialPath)) {
+                        dlg.SelectedPath = initialPath;
+                    }
+                    System.Windows.Forms.DialogResult dr = ownerHwnd != IntPtr.Zero
+                        ? dlg.ShowDialog(new Win32WindowWrapper(ownerHwnd))
+                        : dlg.ShowDialog();
+                    if (dr == System.Windows.Forms.DialogResult.OK && !string.IsNullOrEmpty(dlg.SelectedPath)) {
+                        return dlg.SelectedPath;
+                    }
+                    return null;
+                }
             } catch {
                 return null;
-            } finally {
-                if (pidl != IntPtr.Zero) CoTaskMemFree(pidl);
             }
         }
     }

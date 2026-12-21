@@ -1,12 +1,12 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
 
-[assembly: AssemblyTitle("VideoKioskSync Player v1.0")]
-[assembly: AssemblyDescription("VideoKioskSync Player - Player de Mídia e Totem em Tela Cheia")]
-[assembly: AssemblyCompany("WJR - HITSS")]
-[assembly: AssemblyProduct("VideoKioskSync Player v1.0")]
+[assembly: AssemblyTitle("VideoKioskSync Player")]
+[assembly: AssemblyDescription("VKS Player - Player de Mídia e Totem em Tela Cheia")]
+[assembly: AssemblyCompany("WJR - William Jr")]
+[assembly: AssemblyProduct("VideoKioskSync Player")]
 [assembly: AssemblyCopyright("WJR - William Jr | 2026")]
-[assembly: AssemblyVersion("1.0.0.0")]
-[assembly: AssemblyFileVersion("1.0.0.0")]
-[assembly: AssemblyInformationalVersion("VideoKioskSync Player v1.0")]
+[assembly: AssemblyVersion("1.1.0.1226")]
+[assembly: AssemblyFileVersion("1.1.0.1226")]
+[assembly: AssemblyInformationalVersion("1.1.0.211226")]
 [assembly: ComVisible(false)]

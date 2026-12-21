@@ -1,0 +1,10 @@
+{
+  "profiles": {
+    "VideoKioskSync.Remote (Package)": {
+      "commandName": "MsixPackage"
+    },
+    "VideoKioskSync.Remote (Unpackaged)": {
+      "commandName": "Project"
+    }
+  }
+}

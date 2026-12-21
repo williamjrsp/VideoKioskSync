@@ -1,0 +1,8 @@
+# VideoKioskSync v1.0.0.091226 (1.0.0.1226)
+
+- Data UTC: 2026-12-09T20:58:42Z
+- Player SHA-256: `b6667ad708d9f191866855e2cb25a284973677294dc45460a621b637d89b8af6`
+- Remote SHA-256: `f10700a1b7b9f7bbe8b838ed9fe56d2d814bf5f621732395633fd489a9f326dd`
+
+## Alteracoes
+- Build da versao v1.0.0.091226 (1.0.0.1226).
