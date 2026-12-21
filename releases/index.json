@@ -1,5 +1,16 @@
 [
     {
+        "version":  "1.1.1.211226",
+        "displayVersion":  "1.1.1.1226",
+        "tag":  "v1.1.1",
+        "path":  "releases/v1.1.1",
+        "releasedAtUtc":  "2026-12-21T05:06:31Z",
+        "playerFile":  "VKSPlayer_v1.1.1.exe",
+        "playerSha256":  "39be3fbea3095106c9b3cadcb0ccd29b6a0e8e12a51f2f7ade2acb78e9ea92a6",
+        "remoteFile":  "VKSRemote_v1.1.1.exe",
+        "remoteSha256":  "4721b36e3de7eb5e55a93799171d72e38f5194949a3a971af220022c6d25afd0"
+    },
+    {
         "version":  "1.1.0.211226",
         "displayVersion":  "1.1.0.1226",
         "path":  "releases/v1.1.0.211226",

@@ -4,6 +4,21 @@ Todas as mudanças notáveis do **VideoKioskSync** (Player Windows, Remote Windo
 
 O projeto utiliza o formato de versão `MAJOR.MINOR.PATCH.DDMMYY` (exibição: `vMAJOR.MINOR.PATCH.MMYY`).
 
+## [1.1.1.211226] - 2026-12-21
+
+### Adicionado
+- **Atualização automática pela internet (sem token)** no **VKS Player** e no **VKS Remote** via GitHub Releases públicas (`williamjrsp/VideoKioskSync`).
+- **Download em segundo plano** com verificação obrigatória de **SHA-256** e assinatura digital **RSA-SHA256** (`UpdateManager.cs`).
+- **Aviso no rodapé ao lado da versão** (`• Atualização vX.Y.Z pronta`) com os botões **Reiniciar e atualizar** e **O que há de novo**.
+- **Janela de novidades da versão** (`ReleaseNotesWindow.cs`) renderizando o Markdown da Release do GitHub (títulos, listas, negrito e código inline).
+- **Instalação automática fora do horário** opcional no Player (padrão desativado, horário `03:00` configurável localmente ou pelo Remote via `/api/config/updates`).
+- **Distribuição pela rede local:** o Remote também baixa o executável assinado do Player e exibe o botão **Atualizar** nos Players desatualizados da lista.
+- **Pacote de Release padronizado** em `releases/vX.Y.Z/` (`VKSPlayer_vX.Y.Z.exe`, `VKSRemote_vX.Y.Z.exe`, `manifest.json` e `RELEASE_NOTES.md`).
+
+### Alterado
+- Removidos os campos de **Token** e **Repositório** das telas de Configuração do Player e do Remote.
+- Reconhecimento automático de assets versionados (`VKSPlayer_v*.exe`, `VKSRemote_v*.exe`) e nomes com ponto (`VideoKioskSync.Player.exe`, `VideoKioskSync.Remote.exe`).
+
 ## [1.1.0.211226] - 2026-12-21
 
 ### Adicionado
