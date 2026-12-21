@@ -4,6 +4,16 @@ Todas as mudanças notáveis do **VideoKioskSync** (Player Windows, Remote Windo
 
 O projeto utiliza o formato de versão `MAJOR.MINOR.PATCH.DDMMYY` (exibição: `vMAJOR.MINOR.PATCH.MMYY`).
 
+## [1.1.2.211226] - 2026-12-21
+
+### Alterado
+- **Notificações unificadas no rodapé** no **VKS Remote** e no **VKS Player**: todos os avisos e banners (`Offline`, `Modo Observador`, `Avisos rápidos`, `Atualizações` e `Recebimento de mídia`) passaram a aparecer no espaço ao lado direito da versão no rodapé, sem sobrepor o layout principal.
+- **Fila de prioridade no rodapé:** `Offline` → `Modo Observador` (botões compactos **Assumir** / **Forçar**) → `Aviso rápido / Erro` (4 s ou `×`) → `Atualização via rede` → `Atualização pela internet`.
+- Texto em linha única com reticências (`...`) e tooltip com a mensagem completa.
+
+### Corrigido
+- Contraste do badge **`• Atualizado`** no card **ATUALIZAÇÕES** em ambos os apps (tema escuro/claro).
+
 ## [1.1.1.211226] - 2026-12-21
 
 ### Adicionado

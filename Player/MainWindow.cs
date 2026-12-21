@@ -1759,6 +1759,7 @@ namespace VideoKioskSync {
 
                 string safeName = string.IsNullOrEmpty(filename) ? "arquivo" : filename;
                 _uploadTransferBar.Visibility = Visibility.Visible;
+                if (_updateFooterBadge != null) _updateFooterBadge.Root.Visibility = Visibility.Collapsed;
 
                 if (!string.IsNullOrEmpty(error)) {
                     _pbIncomingTransfer.Visibility = Visibility.Collapsed;
@@ -1817,6 +1818,9 @@ namespace VideoKioskSync {
                     _incomingTransferHideTimer.Stop();
                     if (_uploadTransferBar != null) {
                         _uploadTransferBar.Visibility = Visibility.Collapsed;
+                    }
+                    if (_updateFooterBadge != null && _updateManager != null) {
+                        _updateFooterBadge.Apply(_updateManager);
                     }
                 };
             }
@@ -3325,10 +3329,10 @@ namespace VideoKioskSync {
                     UiStyles.UpdateStatusBadge(badgeUpd, Theme.DangerTint, Theme.Danger, Theme.Danger, "Erro");
                     lblUpdStatus.Foreground = Theme.DangerBrush;
                 } else if (_updateManager.State == UpdateState.UpToDate) {
-                    UiStyles.UpdateStatusBadge(badgeUpd, Theme.Neutral, Theme.Border, Theme.TextSecondary, "Atualizado");
+                    UiStyles.UpdateStatusBadge(badgeUpd, Theme.SuccessTint, Theme.Success, Theme.Success, "Atualizado");
                     lblUpdStatus.Foreground = Theme.SuccessBrush;
                 } else {
-                    UiStyles.UpdateStatusBadge(badgeUpd, Theme.Neutral, Theme.Border, Theme.TextSecondary, "v" + AppInfo.Version);
+                    UiStyles.UpdateStatusBadge(badgeUpd, Theme.Neutral, Theme.TextSecondary, Theme.TextMuted, "v" + AppInfo.Version);
                     lblUpdStatus.Foreground = Theme.TextSecondaryBrush;
                 }
             };
@@ -3466,7 +3470,8 @@ namespace VideoKioskSync {
                     Dispatcher.BeginInvoke(action);
                 });
             _updateManager.StateChanged += () => {
-                if (_updateFooterBadge != null) _updateFooterBadge.Apply(_updateManager);
+                bool transferActive = _uploadTransferBar != null && _uploadTransferBar.Visibility == Visibility.Visible;
+                if (_updateFooterBadge != null && !transferActive) _updateFooterBadge.Apply(_updateManager);
                 if (_updateManager.IsUpdateReady && _updateManager.HasNewerRelease) {
                     string ver = _updateManager.LatestRelease.Version;
                     if (!string.Equals(_notifiedOnlineVersion, ver, StringComparison.OrdinalIgnoreCase)) {

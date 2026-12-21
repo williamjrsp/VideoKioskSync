@@ -93,6 +93,19 @@ namespace VideoKioskSync.Client
         private TextBlock _lblOperatorFooter;
         private UpdateFooterBadge _updateFooterBadge;
         private UpdateManager _updateManager;
+        private Grid _footerNoticeHost;
+        private StackPanel _footerNoticeIconHost;
+        private TextBlock _footerNoticeText;
+        private StackPanel _footerNoticeButtons;
+        private bool _inlineAlertActive;
+        private string _inlineAlertText = string.Empty;
+        private bool _inlineAlertIsWarning;
+        private bool _inlineAlertIsSuccess;
+        private bool _observerBannerActive;
+        private bool _peerUpdateBannerActive;
+        private string _peerUpdateMessage = string.Empty;
+        private string _peerUpdateActionLabel = "Atualizar agora";
+        private bool _peerUpdateActionEnabled = true;
 
         // UI Controls - Folder & Files Card
         private TextBlock _lblCurrentFolder;
@@ -786,145 +799,12 @@ namespace VideoKioskSync.Client
 
         private Border BuildObserverBanner()
         {
-            Color bg = Theme.IsDark ? Color.FromRgb(43, 33, 18) : Color.FromRgb(255, 251, 235);
-            Color fg = Theme.IsDark ? Color.FromRgb(253, 230, 180) : Color.FromRgb(120, 53, 15);
-            Color bd = Color.FromArgb(120, Theme.Warning.R, Theme.Warning.G, Theme.Warning.B);
-
-            var banner = new Border
-            {
-                Background = Theme.Brush(bg),
-                BorderBrush = Theme.Brush(bd),
-                BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(18, 6, 18, 6),
-                Visibility = Visibility.Collapsed
-            };
-
-            var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-            var msgPanel = new Grid { VerticalAlignment = VerticalAlignment.Center };
-            msgPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            msgPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-
-            var eyeIcon = UiStyles.CreateVectorIcon(UiStyles.IconEye, Theme.WarningBrush, 14, 1.8, false);
-            eyeIcon.Margin = new Thickness(0, 0, 8, 0);
-            Grid.SetColumn(eyeIcon, 0);
-            msgPanel.Children.Add(eyeIcon);
-
-            _lblObserverBannerText = new TextBlock
-            {
-                Text = "Modo Observador — Outro operador está controlando o Totem em tempo real.",
-                FontSize = 12,
-                Foreground = Theme.Brush(fg),
-                FontWeight = FontWeights.SemiBold,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            Grid.SetColumn(_lblObserverBannerText, 1);
-            msgPanel.Children.Add(_lblObserverBannerText);
-            Grid.SetColumn(msgPanel, 0);
-            grid.Children.Add(msgPanel);
-
-            var btns = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
-
-            var btnTake = UiStyles.CreatePrimaryButton("Assumir Controle", 26);
-            btnTake.Padding = new Thickness(10, 2, 10, 2);
-            btnTake.FontSize = 11.5;
-            btnTake.Click += (s, e) => RunSafeAsync(() => TryAcquireExclusiveControlAsync(), "Assumir controle");
-            btns.Children.Add(btnTake);
-
-            var btnForce = UiStyles.CreateDangerButton("Forçar Liberação", 26, UiStyles.IconUnlock);
-            btnForce.FontSize = 11.5;
-            btnForce.Margin = new Thickness(6, 0, 0, 0);
-            btnForce.Click += OnForceUnlockClick;
-            btns.Children.Add(btnForce);
-
-            Grid.SetColumn(btns, 1);
-            grid.Children.Add(btns);
-
-            banner.Child = grid;
-            return banner;
+            return new Border { Visibility = Visibility.Collapsed };
         }
 
         private Border BuildRemoteUpdateBanner()
         {
-            Color bg = Theme.IsDark ? Color.FromRgb(18, 36, 56) : Color.FromRgb(235, 244, 255);
-            Color bd = Color.FromArgb(120, Theme.Accent.R, Theme.Accent.G, Theme.Accent.B);
-
-            var banner = new Border
-            {
-                Background = Theme.Brush(bg),
-                BorderBrush = Theme.Brush(bd),
-                BorderThickness = new Thickness(0, 0, 0, 1),
-                Padding = new Thickness(18, 6, 18, 6),
-                Visibility = Visibility.Collapsed
-            };
-
-            var dock = new DockPanel();
-            var rightBtns = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 0, 0)
-            };
-
-            _btnApplyRemoteSelfUpdate = UiStyles.CreatePrimaryButton("Atualizar agora", 26, UiStyles.IconRefresh);
-            _btnApplyRemoteSelfUpdate.FontSize = 11.5;
-            _btnApplyRemoteSelfUpdate.Padding = new Thickness(10, 2, 10, 2);
-            _btnApplyRemoteSelfUpdate.Click += (s, e) =>
-            {
-                if (_bannerIsPlayerUpdate)
-                {
-                    RunSafeAsync(() => TriggerActivePlayerUpdateFromBannerAsync(), "Atualizar VKS Player");
-                }
-                else
-                {
-                    RunSafeAsync(() => StartRemoteSelfUpdateAsync(), "Atualizar Remote");
-                }
-            };
-            rightBtns.Children.Add(_btnApplyRemoteSelfUpdate);
-
-            _btnDismissRemoteSelfUpdate = UiStyles.CreateGhostButton("Depois", 26);
-            _btnDismissRemoteSelfUpdate.FontSize = 11.5;
-            _btnDismissRemoteSelfUpdate.Margin = new Thickness(6, 0, 0, 0);
-            _btnDismissRemoteSelfUpdate.Click += (s, e) =>
-            {
-                if (_bannerIsPlayerUpdate)
-                {
-                    string idKey = _config != null ? (!string.IsNullOrEmpty(_config.PairedTotemId) ? _config.PairedTotemId : _config.LastKnownIp) : string.Empty;
-                    _dismissedPlayerUpdateKey = string.Format("{0}:{1}:{2}", idKey ?? string.Empty, _outdatedPlayerVersion ?? string.Empty, AppInfo.Version);
-                }
-                else
-                {
-                    _dismissedRemoteUpdateVersion = _availableRemoteUpdateVersion;
-                }
-                if (_remoteUpdateBanner != null) _remoteUpdateBanner.Visibility = Visibility.Collapsed;
-            };
-            rightBtns.Children.Add(_btnDismissRemoteSelfUpdate);
-
-            DockPanel.SetDock(rightBtns, Dock.Right);
-            dock.Children.Add(rightBtns);
-
-            var leftPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var ico = UiStyles.CreateVectorIcon(UiStyles.IconRefresh, Theme.AccentLabelBrush, 14, 1.85, false);
-            ico.Margin = new Thickness(0, 0, 8, 0);
-            leftPanel.Children.Add(ico);
-
-            _lblRemoteUpdateBanner = new TextBlock
-            {
-                Text = "Nova versão do VKS Remote disponível neste Player.",
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Theme.TextPrimary,
-                VerticalAlignment = VerticalAlignment.Center,
-                TextTrimming = TextTrimming.CharacterEllipsis
-            };
-            leftPanel.Children.Add(_lblRemoteUpdateBanner);
-            dock.Children.Add(leftPanel);
-
-            banner.Child = dock;
-            return banner;
+            return new Border { Visibility = Visibility.Collapsed };
         }
 
         public void ShowPostUpdateNotice(bool success, string errorMessage)
@@ -941,21 +821,8 @@ namespace VideoKioskSync.Client
 
         private void SetBannerActionButtonLabel(string label)
         {
-            if (_btnApplyRemoteSelfUpdate == null) return;
-            var stack = _btnApplyRemoteSelfUpdate.Content as StackPanel;
-            if (stack != null)
-            {
-                for (int i = 0; i < stack.Children.Count; i++)
-                {
-                    var tb = stack.Children[i] as TextBlock;
-                    if (tb != null)
-                    {
-                        tb.Text = label;
-                        return;
-                    }
-                }
-            }
-            _btnApplyRemoteSelfUpdate.Content = label;
+            _peerUpdateActionLabel = string.IsNullOrEmpty(label) ? "Atualizar agora" : label;
+            RefreshFooterNotification();
         }
 
         private async Task CheckRemotePackageUpdateAsync(SyncApiClient api)
@@ -985,16 +852,14 @@ namespace VideoKioskSync.Client
                 _bannerIsPlayerUpdate = false;
                 _outdatedPlayerVersion = null;
                 _availableRemoteUpdateVersion = info.RemotePackageVersion;
-                if (_lblRemoteUpdateBanner != null)
-                {
-                    _lblRemoteUpdateBanner.Text = string.Format(
-                        "Nova versão do VKS Remote disponível neste Player (atual v{0} → nova v{1}).",
-                        AppInfo.Version,
-                        info.RemotePackageVersion);
-                }
-                SetBannerActionButtonLabel("Atualizar Remote");
-                if (_btnApplyRemoteSelfUpdate != null) _btnApplyRemoteSelfUpdate.IsEnabled = true;
-                if (_remoteUpdateBanner != null) _remoteUpdateBanner.Visibility = Visibility.Visible;
+                _peerUpdateMessage = string.Format(
+                    "Nova versão do VKS Remote disponível neste Player (v{0} → v{1})",
+                    AppInfo.Version,
+                    info.RemotePackageVersion);
+                _peerUpdateActionLabel = "Atualizar Remote";
+                _peerUpdateActionEnabled = true;
+                _peerUpdateBannerActive = true;
+                RefreshFooterNotification();
             }
             else if (!string.IsNullOrEmpty(info.Version) &&
                      AppInfo.CompareVersions(AppInfo.Version, info.Version) > 0)
@@ -1007,24 +872,23 @@ namespace VideoKioskSync.Client
                     _outdatedPlayerVersion = info.Version;
                     _availableRemoteUpdateVersion = null;
                     string playerName = GetConnectedPlayerShortName();
-                    if (_lblRemoteUpdateBanner != null)
-                    {
-                        _lblRemoteUpdateBanner.Text = string.Format(
-                            "Atualização disponível para {0}: Player v{1} → Nova v{2} (versão do Remote).",
-                            string.IsNullOrEmpty(playerName) ? "VKS Player" : playerName,
-                            info.Version,
-                            AppInfo.Version);
-                    }
-                    SetBannerActionButtonLabel("Atualizar Player");
-                    if (_btnApplyRemoteSelfUpdate != null)
-                    {
-                        _btnApplyRemoteSelfUpdate.IsEnabled = !_isObserverMode && !_isUpdatingPlayers && !_isUploading;
-                    }
-                    if (_remoteUpdateBanner != null) _remoteUpdateBanner.Visibility = Visibility.Visible;
+                    _peerUpdateMessage = string.Format(
+                        "Atualização para {0}: v{1} → v{2}",
+                        string.IsNullOrEmpty(playerName) ? "VKS Player" : playerName,
+                        info.Version,
+                        AppInfo.Version);
+                    _peerUpdateActionLabel = "Atualizar Player";
+                    _peerUpdateActionEnabled = !_isObserverMode && !_isUpdatingPlayers && !_isUploading;
+                    _peerUpdateBannerActive = true;
+                    RefreshFooterNotification();
                 }
                 else
                 {
-                    if (_remoteUpdateBanner != null && !_isSelfUpdatingRemote) _remoteUpdateBanner.Visibility = Visibility.Collapsed;
+                    if (!_isSelfUpdatingRemote)
+                    {
+                        _peerUpdateBannerActive = false;
+                        RefreshFooterNotification();
+                    }
                 }
             }
             else
@@ -1032,7 +896,11 @@ namespace VideoKioskSync.Client
                 _bannerIsPlayerUpdate = false;
                 _outdatedPlayerVersion = null;
                 _availableRemoteUpdateVersion = null;
-                if (_remoteUpdateBanner != null && !_isSelfUpdatingRemote) _remoteUpdateBanner.Visibility = Visibility.Collapsed;
+                if (!_isSelfUpdatingRemote)
+                {
+                    _peerUpdateBannerActive = false;
+                    RefreshFooterNotification();
+                }
             }
         }
 
@@ -2182,8 +2050,61 @@ namespace VideoKioskSync.Client
             _updateFooterBadge = new UpdateFooterBadge(
                 () => ApplyReadyRemoteUpdate(this),
                 () => ShowRemoteReleaseNotesDialog(this));
-            DockPanel.SetDock(_updateFooterBadge.Root, Dock.Left);
-            dock.Children.Add(_updateFooterBadge.Root);
+
+            _footerNoticeHost = new Grid
+            {
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 12, 0),
+                Visibility = Visibility.Collapsed
+            };
+            _footerNoticeHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 0: bullet
+            _footerNoticeHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 1: icon
+            _footerNoticeHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // 2: text
+            _footerNoticeHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // 3: buttons
+
+            var sepDot = new TextBlock
+            {
+                Text = "•",
+                FontSize = 11,
+                Foreground = Theme.TextMutedBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            Grid.SetColumn(sepDot, 0);
+            _footerNoticeHost.Children.Add(sepDot);
+
+            _footerNoticeIconHost = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            Grid.SetColumn(_footerNoticeIconHost, 1);
+            _footerNoticeHost.Children.Add(_footerNoticeIconHost);
+
+            _footerNoticeText = new TextBlock
+            {
+                FontSize = 11,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.TextPrimary,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            Grid.SetColumn(_footerNoticeText, 2);
+            _footerNoticeHost.Children.Add(_footerNoticeText);
+
+            _footerNoticeButtons = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0)
+            };
+            Grid.SetColumn(_footerNoticeButtons, 3);
+            _footerNoticeHost.Children.Add(_footerNoticeButtons);
+
+            var centerFooterHost = new Grid { VerticalAlignment = VerticalAlignment.Center };
+            centerFooterHost.Children.Add(_footerNoticeHost);
+            centerFooterHost.Children.Add(_updateFooterBadge.Root);
 
             var rightFooter = new StackPanel
             {
@@ -2248,9 +2169,11 @@ namespace VideoKioskSync.Client
                 TextTrimming = TextTrimming.CharacterEllipsis,
                 Margin = new Thickness(14, 0, 14, 0)
             };
-            dock.Children.Add(_lblSessionInfo);
+            centerFooterHost.Children.Add(_lblSessionInfo);
+            dock.Children.Add(centerFooterHost);
 
             footerBorder.Child = dock;
+            RefreshFooterNotification();
             return footerBorder;
         }
 
@@ -2304,7 +2227,7 @@ namespace VideoKioskSync.Client
                 });
             _updateManager.StateChanged += () =>
             {
-                if (_updateFooterBadge != null) _updateFooterBadge.Apply(_updateManager);
+                RefreshFooterNotification();
                 if (_updateManager.IsUpdateReady && !_isClosing)
                 {
                     RefreshTotemsPlaylist();
@@ -2664,6 +2587,8 @@ namespace VideoKioskSync.Client
                 return;
             }
             _lblOfflineBannerText.Text = string.Format("Conexão perdida · Reconectando ({0}s)", remaining);
+            _offlineMessage = _lblOfflineBannerText.Text;
+            RefreshFooterNotification();
         }
 
         private bool IsAutoReconnectWindowExpired()
@@ -6155,12 +6080,12 @@ namespace VideoKioskSync.Client
                     }
                     else if (_updateManager.State == UpdateState.UpToDate)
                     {
-                        UiStyles.UpdateStatusBadge(badgeUpd, Theme.Neutral, Theme.Border, Theme.TextSecondary, "Atualizado");
+                        UiStyles.UpdateStatusBadge(badgeUpd, Theme.SuccessTint, Theme.Success, Theme.Success, "Atualizado");
                         lblUpdStatus.Foreground = Theme.SuccessBrush;
                     }
                     else
                     {
-                        UiStyles.UpdateStatusBadge(badgeUpd, Theme.Neutral, Theme.Border, Theme.TextSecondary, "v" + AppInfo.Version);
+                        UiStyles.UpdateStatusBadge(badgeUpd, Theme.Neutral, Theme.TextSecondary, Theme.TextMuted, "v" + AppInfo.Version);
                         lblUpdStatus.Foreground = Theme.TextSecondaryBrush;
                     }
                 };
@@ -6540,60 +6465,169 @@ namespace VideoKioskSync.Client
 
         private Border BuildInlineAlertBanner()
         {
-            var banner = new Border
-            {
-                Background = Theme.CardBg,
-                BorderBrush = Theme.AccentBrush,
-                BorderThickness = new Thickness(1.5),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(12, 8, 10, 8),
-                Margin = new Thickness(0, 10, 18, 0),
-                HorizontalAlignment = HorizontalAlignment.Right,
-                VerticalAlignment = VerticalAlignment.Top,
-                MaxWidth = 420,
-                Visibility = Visibility.Collapsed
-            };
-            var dock = new DockPanel();
-            var btnClose = UiStyles.CreateGhostButton("×", 22);
-            btnClose.Padding = new Thickness(6, 0, 6, 0);
-            btnClose.Margin = new Thickness(8, 0, 0, 0);
-            btnClose.Click += (s, e) => { banner.Visibility = Visibility.Collapsed; };
-            DockPanel.SetDock(btnClose, Dock.Right);
-            dock.Children.Add(btnClose);
-
-            _lblInlineAlert = new TextBlock
-            {
-                Text = "",
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = Theme.TextPrimary,
-                TextWrapping = TextWrapping.Wrap,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            dock.Children.Add(_lblInlineAlert);
-            banner.Child = dock;
-            return banner;
+            return new Border { Visibility = Visibility.Collapsed };
         }
 
         private void ShowInlineAlert(string message, bool isWarning, bool isSuccess)
         {
-            if (_inlineAlertBanner == null || _lblInlineAlert == null || string.IsNullOrEmpty(message)) return;
-            _lblInlineAlert.Text = message;
-            _inlineAlertBanner.BorderBrush = isWarning ? Theme.WarningBrush : (isSuccess ? Theme.SuccessBrush : Theme.AccentBrush);
-            _lblInlineAlert.Foreground = isWarning ? Theme.WarningBrush : (isSuccess ? Theme.SuccessBrush : Theme.TextPrimary);
-            _inlineAlertBanner.Visibility = Visibility.Visible;
+            if (string.IsNullOrEmpty(message)) return;
+            _inlineAlertText = message;
+            _inlineAlertIsWarning = isWarning;
+            _inlineAlertIsSuccess = isSuccess;
+            _inlineAlertActive = true;
+            RefreshFooterNotification();
 
             if (_inlineAlertTimer == null)
             {
-                _inlineAlertTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
+                _inlineAlertTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(4) };
                 _inlineAlertTimer.Tick += (s, e) =>
                 {
                     _inlineAlertTimer.Stop();
-                    if (_inlineAlertBanner != null) _inlineAlertBanner.Visibility = Visibility.Collapsed;
+                    _inlineAlertActive = false;
+                    RefreshFooterNotification();
                 };
             }
             _inlineAlertTimer.Stop();
             _inlineAlertTimer.Start();
+        }
+
+        private void RefreshFooterNotification()
+        {
+            if (_footerNoticeHost == null || _footerNoticeText == null || _footerNoticeButtons == null || _footerNoticeIconHost == null)
+            {
+                return;
+            }
+
+            _footerNoticeIconHost.Children.Clear();
+            _footerNoticeButtons.Children.Clear();
+
+            // Prioridade: Offline > Modo Observador > Aviso rápido/Erro > Atualização do Player/Remote (via rede) > UpdateManager (internet)
+            if (_offlineBannerShown)
+            {
+                string msg = string.IsNullOrEmpty(_offlineMessage) ? "Conexão perdida · Tentando reconectar..." : _offlineMessage;
+                _footerNoticeIconHost.Children.Add(UiStyles.CreateVectorIcon(UiStyles.IconAlert, Theme.DangerBrush, 12, 1.9, false));
+                _footerNoticeText.Text = msg;
+                _footerNoticeText.ToolTip = msg;
+                _footerNoticeText.Foreground = Theme.DangerBrush;
+                _footerNoticeHost.Visibility = Visibility.Visible;
+                if (_updateFooterBadge != null) _updateFooterBadge.Root.Visibility = Visibility.Collapsed;
+                if (_lblSessionInfo != null) _lblSessionInfo.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (_observerBannerActive)
+            {
+                string msg = string.IsNullOrEmpty(_observerMessage) ? "Modo Observador — Outro operador no controle." : _observerMessage;
+                _footerNoticeIconHost.Children.Add(UiStyles.CreateVectorIcon(UiStyles.IconEye, Theme.WarningBrush, 12, 1.8, false));
+                _footerNoticeText.Text = msg;
+                _footerNoticeText.ToolTip = msg;
+                _footerNoticeText.Foreground = Theme.WarningBrush;
+
+                var btnTake = UiStyles.CreatePrimaryButton("Assumir", 22);
+                btnTake.FontSize = 10;
+                btnTake.Padding = new Thickness(7, 0, 7, 0);
+                btnTake.Margin = new Thickness(0, 0, 5, 0);
+                btnTake.ToolTip = "Assumir Controle exclusivo deste Player";
+                btnTake.Click += (s, e) => RunSafeAsync(() => TryAcquireExclusiveControlAsync(), "Assumir controle");
+                _footerNoticeButtons.Children.Add(btnTake);
+
+                var btnForce = UiStyles.CreateDangerButton("Forçar", 22, UiStyles.IconUnlock);
+                btnForce.FontSize = 10;
+                btnForce.Padding = new Thickness(7, 0, 7, 0);
+                btnForce.ToolTip = "Forçar Liberação da sessão atual";
+                btnForce.Click += OnForceUnlockClick;
+                _footerNoticeButtons.Children.Add(btnForce);
+
+                _footerNoticeHost.Visibility = Visibility.Visible;
+                if (_updateFooterBadge != null) _updateFooterBadge.Root.Visibility = Visibility.Collapsed;
+                if (_lblSessionInfo != null) _lblSessionInfo.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (_inlineAlertActive && !string.IsNullOrEmpty(_inlineAlertText))
+            {
+                Brush fg = _inlineAlertIsWarning ? Theme.WarningBrush : (_inlineAlertIsSuccess ? Theme.SuccessBrush : Theme.AccentLabelBrush);
+                string ico = _inlineAlertIsWarning ? UiStyles.IconAlert : (_inlineAlertIsSuccess ? UiStyles.IconCheck : UiStyles.IconInfo);
+                _footerNoticeIconHost.Children.Add(UiStyles.CreateVectorIcon(ico, fg, 12, 1.9, false));
+                _footerNoticeText.Text = _inlineAlertText;
+                _footerNoticeText.ToolTip = _inlineAlertText;
+                _footerNoticeText.Foreground = fg;
+
+                var btnClose = UiStyles.CreateGhostButton("×", 20);
+                btnClose.FontSize = 11;
+                btnClose.Padding = new Thickness(6, 0, 6, 0);
+                btnClose.ToolTip = "Fechar aviso";
+                btnClose.Click += (s, e) =>
+                {
+                    if (_inlineAlertTimer != null) _inlineAlertTimer.Stop();
+                    _inlineAlertActive = false;
+                    RefreshFooterNotification();
+                };
+                _footerNoticeButtons.Children.Add(btnClose);
+
+                _footerNoticeHost.Visibility = Visibility.Visible;
+                if (_updateFooterBadge != null) _updateFooterBadge.Root.Visibility = Visibility.Collapsed;
+                if (_lblSessionInfo != null) _lblSessionInfo.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (_peerUpdateBannerActive && !string.IsNullOrEmpty(_peerUpdateMessage))
+            {
+                _footerNoticeIconHost.Children.Add(UiStyles.CreateVectorIcon(UiStyles.IconRefresh, Theme.AccentLabelBrush, 12, 1.9, false));
+                _footerNoticeText.Text = _peerUpdateMessage;
+                _footerNoticeText.ToolTip = _peerUpdateMessage;
+                _footerNoticeText.Foreground = Theme.AccentLabelBrush;
+
+                var btnAction = UiStyles.CreatePrimaryButton(_peerUpdateActionLabel, 22, UiStyles.IconRefresh);
+                btnAction.FontSize = 10;
+                btnAction.Padding = new Thickness(7, 0, 7, 0);
+                btnAction.Margin = new Thickness(0, 0, 5, 0);
+                btnAction.IsEnabled = _peerUpdateActionEnabled;
+                btnAction.Click += (s, e) =>
+                {
+                    if (_bannerIsPlayerUpdate)
+                        RunSafeAsync(() => TriggerActivePlayerUpdateFromBannerAsync(), "Atualizar VKS Player");
+                    else
+                        RunSafeAsync(() => StartRemoteSelfUpdateAsync(), "Atualizar Remote");
+                };
+                _footerNoticeButtons.Children.Add(btnAction);
+
+                var btnLater = UiStyles.CreateGhostButton("Depois", 22);
+                btnLater.FontSize = 10;
+                btnLater.Padding = new Thickness(6, 0, 6, 0);
+                btnLater.Click += (s, e) =>
+                {
+                    if (_bannerIsPlayerUpdate)
+                    {
+                        string idKey = _config != null ? (!string.IsNullOrEmpty(_config.PairedTotemId) ? _config.PairedTotemId : _config.LastKnownIp) : string.Empty;
+                        _dismissedPlayerUpdateKey = string.Format("{0}:{1}:{2}", idKey ?? string.Empty, _outdatedPlayerVersion ?? string.Empty, AppInfo.Version);
+                    }
+                    else
+                    {
+                        _dismissedRemoteUpdateVersion = _availableRemoteUpdateVersion;
+                    }
+                    _peerUpdateBannerActive = false;
+                    RefreshFooterNotification();
+                };
+                _footerNoticeButtons.Children.Add(btnLater);
+
+                _footerNoticeHost.Visibility = Visibility.Visible;
+                if (_updateFooterBadge != null) _updateFooterBadge.Root.Visibility = Visibility.Collapsed;
+                if (_lblSessionInfo != null) _lblSessionInfo.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            _footerNoticeHost.Visibility = Visibility.Collapsed;
+            if (_updateFooterBadge != null && _updateManager != null)
+            {
+                _updateFooterBadge.Apply(_updateManager);
+                bool updVisible = _updateFooterBadge.Root.Visibility == Visibility.Visible;
+                if (_lblSessionInfo != null) _lblSessionInfo.Visibility = updVisible ? Visibility.Collapsed : Visibility.Visible;
+            }
+            else if (_lblSessionInfo != null)
+            {
+                _lblSessionInfo.Visibility = Visibility.Visible;
+            }
         }
 
         private string GetConnectedPlayerShortName()
@@ -9380,38 +9414,26 @@ namespace VideoKioskSync.Client
             if (!string.IsNullOrEmpty(message)) _offlineMessage = message;
 
             if (_offlineBanner != null) _offlineBanner.Visibility = Visibility.Collapsed;
-            if (_inlineOfflineStatusPanel != null)
-            {
-                _inlineOfflineStatusPanel.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-            }
-            if (_lblTotemSubtitle != null)
-            {
-                _lblTotemSubtitle.Visibility = show ? Visibility.Collapsed : Visibility.Visible;
-            }
+            if (_inlineOfflineStatusPanel != null) _inlineOfflineStatusPanel.Visibility = Visibility.Collapsed;
+            if (_lblTotemSubtitle != null) _lblTotemSubtitle.Visibility = Visibility.Visible;
             if (_autoReconnectWindowStartUtc.HasValue)
             {
                 UpdateAutoReconnectCountdownText();
+                return;
             }
             else if (!string.IsNullOrEmpty(message) && _lblOfflineBannerText != null)
             {
                 _lblOfflineBannerText.Text = message;
             }
+            RefreshFooterNotification();
         }
 
         public void ShowObserverBanner(bool show, string message = null)
         {
+            _observerBannerActive = show;
             if (!string.IsNullOrEmpty(message)) _observerMessage = message;
-
-            if (_observerBanner == null) return;
-            Visibility targetVis = show ? Visibility.Visible : Visibility.Collapsed;
-            if (_observerBanner.Visibility != targetVis)
-            {
-                _observerBanner.Visibility = targetVis;
-            }
-            if (!string.IsNullOrEmpty(message) && _lblObserverBannerText != null && _lblObserverBannerText.Text != message)
-            {
-                _lblObserverBannerText.Text = message;
-            }
+            if (_observerBanner != null) _observerBanner.Visibility = Visibility.Collapsed;
+            RefreshFooterNotification();
         }
 
         private void OnRemoteWindowKeyDown(object sender, KeyEventArgs e)

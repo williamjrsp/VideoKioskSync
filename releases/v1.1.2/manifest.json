@@ -1,0 +1,15 @@
+{
+    "version":  "1.1.2.211226",
+    "displayVersion":  "1.1.2.1226",
+    "tag":  "v1.1.2",
+    "releasedAtUtc":  "2026-12-21T05:38:54Z",
+    "playerFile":  "VKSPlayer_v1.1.2.exe",
+    "playerSha256":  "ebf434c2cdd163f33ed13eee2509126bd3149eb866854de7a490690cf4f72295",
+    "playerSignature":  "SuV5OS8vOrZrAIUKxSYoQ6f+rjmTdGAvDLZSvuahmhMVOfR5+Z+YqFqXj+wzIBSAu9hFJijX54FsvxFwH0sBqAnbv5ov2SypxHy6bI7dgO8Zaa+WpXLXnm+NtIB16/kaK1ak27LKmjBJB4OUGmdRNpaha5l84pBeSuWT1yMkjRMnuiv3+G4IVj7oU0AwkdrmMuV7YkQMzqUvy/hWfWxQ3Cdc2aTl6tgjdQaYu4nKQi3CirSthehdhfC9A8C2aWGr54436hHu/YjUJV78soCUhRX5oah9xnQxGMPLkeT0s/5tHOYUQLBqeLfrMCmTGemvcaoR/ac2/aOabVXpMKZNrA==",
+    "playerSizeBytes":  918016,
+    "remoteFile":  "VKSRemote_v1.1.2.exe",
+    "remoteSha256":  "6202a21c48c76c6160f4228541a2fa23492275e0850caedad1d83f512b10b53f",
+    "remoteSignature":  "356z+l7pBvuAxe9nI/CQP7k1Vh9mbpfFpJ63/IRZTJaOQKe2Fy9RPwHcbg+OVFmpo5fh9RkB+qZuuIhIDO4nMNafzwVcZ6L+i9x8ROb8Sia0wJ+nBZ9dHyaiGpuhLMF6ztIgHLZuE4Be0OdCdjXliODQNInhxcO0F2rdM8pjPll0lQkA4Of+j00XGV2KFGMTNZ06S7YMH/tJuq8xaWhmgQrXbv83h53I8KsTNXq2ZGam72y951X96ufVg3OQtGX6sBZjzcE5cXGAtVcwam47GRkDpctS7hbFG1pYwgIaPiK47FIDBrAsktl+8RVW/ybGzhKKww8n5bm3oyZHhcdU4A==",
+    "remoteSizeBytes":  1103360,
+    "notes":  ""
+}
