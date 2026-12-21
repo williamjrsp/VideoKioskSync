@@ -148,8 +148,8 @@ if ($ArchiveRelease -or $SignRoot) {
         $verMatchFinal = [regex]::Match($currentFull, '^(\d+\.\d+\.\d+)\.')
         $shortSemVer = if ($verMatchFinal.Success) { $verMatchFinal.Groups[1].Value } else { $currentFull }
         $releaseTag = "v" + $shortSemVer
-        $playerReleaseName = "VKSPlayer_$releaseTag.exe"
-        $remoteReleaseName = "VKSRemote_$releaseTag.exe"
+        $playerReleaseName = "VideoKioskSyncPlayer.exe"
+        $remoteReleaseName = "VideoKioskSyncRemote.exe"
 
         $releasesDir = Join-Path $rootDir "releases"
         $versionDir = Join-Path $releasesDir $releaseTag

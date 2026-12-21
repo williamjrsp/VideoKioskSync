@@ -4,10 +4,10 @@
         "displayVersion":  "1.1.2.1226",
         "tag":  "v1.1.2",
         "path":  "releases/v1.1.2",
-        "releasedAtUtc":  "2026-12-21T06:03:01Z",
-        "playerFile":  "VKSPlayer_v1.1.2.exe",
+        "releasedAtUtc":  "2026-12-21T17:14:44Z",
+        "playerFile":  "VideoKioskSyncPlayer.exe",
         "playerSha256":  "e9415691ee42ad88d881a3320f8e960626229d8bfbec032526a1401ccf5ce46b",
-        "remoteFile":  "VKSRemote_v1.1.2.exe",
+        "remoteFile":  "VideoKioskSyncRemote.exe",
         "remoteSha256":  "7db0fa4c94ad8814ad6b31fb5f06e397d3aa96bbfd27b3ed1571a75f0c0a7ccf"
     },
     {

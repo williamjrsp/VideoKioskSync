@@ -10,5 +10,5 @@
 
 ---
 - **Versao completa:** `1.1.2.211226`
-- **Player:** `VKSPlayer_v1.1.2.exe` (SHA-256: `e9415691ee42ad88d881a3320f8e960626229d8bfbec032526a1401ccf5ce46b`)
-- **Remote:** `VKSRemote_v1.1.2.exe` (SHA-256: `7db0fa4c94ad8814ad6b31fb5f06e397d3aa96bbfd27b3ed1571a75f0c0a7ccf`)
+- **Player:** `VideoKioskSyncPlayer.exe` (SHA-256: `e9415691ee42ad88d881a3320f8e960626229d8bfbec032526a1401ccf5ce46b`)
+- **Remote:** `VideoKioskSyncRemote.exe` (SHA-256: `7db0fa4c94ad8814ad6b31fb5f06e397d3aa96bbfd27b3ed1571a75f0c0a7ccf`)
