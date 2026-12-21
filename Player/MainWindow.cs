@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -86,7 +87,12 @@ namespace VideoKioskSync {
         private Border _progressTrack;
         private Border _progressFill;
         private TextBlock _lblFooterDisplay;
+        private UpdateFooterBadge _updateFooterBadge;
+        private UpdateManager _updateManager;
         private DispatcherTimer _monitorTimer;
+        private string _notifiedOnlineVersion = string.Empty;
+        private DateTime? _lastOffHoursInstallAttemptDate;
+        private DateTime _lastOffHoursPollUtc = DateTime.MinValue;
 
         // UI Controls - Configurações (Inicialização)
         private Border _badgeShell;
@@ -168,6 +174,7 @@ namespace VideoKioskSync {
 
             Loaded += (s, e) => {
                 UpdateFooterDisplayResolution();
+                StartInternetUpdateMonitor();
             };
             StateChanged += (s, e) => {
                 if (_btnTitleMax != null) {
@@ -195,6 +202,7 @@ namespace VideoKioskSync {
                 RefreshMonitorDisplay();
                 RefreshSessionBadge();
                 PollScheduledAlertsFromMain();
+                CheckOffHoursAutoInstall();
             };
             _monitorTimer.Start();
 
@@ -234,6 +242,10 @@ namespace VideoKioskSync {
                 _isClosing = true;
                 DisposeTrayIcon();
                 if (_monitorTimer != null) _monitorTimer.Stop();
+                if (_updateManager != null) {
+                    _updateManager.Dispose();
+                    _updateManager = null;
+                }
                 if (_incomingTransferHideTimer != null) _incomingTransferHideTimer.Stop();
                 if (_copyPinTimer != null) _copyPinTimer.Stop();
                 if (_hwndSource != null) {
@@ -559,12 +571,12 @@ namespace VideoKioskSync {
             // Right: Aviso Rápido + Primary CTA (Tela Cheia) + Theme + Port Settings
             var rightHeader = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
-            _btnQuickAlert = UiStyles.CreateGhostButton("Aviso Rápido", 30, UiStyles.IconAlert);
+            _btnQuickAlert = UiStyles.CreateGhostButton("Central de Avisos", 30, UiStyles.IconBell);
             _btnQuickAlert.FontSize = 11.5;
             _btnQuickAlert.Padding = new Thickness(10, 0, 10, 0);
             _btnQuickAlert.Margin = new Thickness(0, 0, 6, 0);
-            _btnQuickAlert.ToolTip = "Exibir ou encerrar um aviso de emergência na tela do Player";
-            _btnQuickAlert.Click += (s, e) => ShowLocalAlertDialog();
+            _btnQuickAlert.ToolTip = "Enviar avisos, gerenciar fila e agendamentos locais no Player";
+            _btnQuickAlert.Click += (s, e) => LocalAlertCenterWindow.Show(this, () => _kioskWindow, _config != null ? _config.TotemName : "VKS Player", null);
             rightHeader.Children.Add(_btnQuickAlert);
 
             _cmbTargetDisplay = new ComboBox {
@@ -1683,6 +1695,12 @@ namespace VideoKioskSync {
             };
             DockPanel.SetDock(txtVersionLeft, Dock.Left);
             dock.Children.Add(txtVersionLeft);
+
+            _updateFooterBadge = new UpdateFooterBadge(
+                () => ApplyReadyUpdate(this),
+                () => ShowReleaseNotesDialog(this));
+            DockPanel.SetDock(_updateFooterBadge.Root, Dock.Left);
+            dock.Children.Add(_updateFooterBadge.Root);
 
             _uploadTransferBar = new StackPanel {
                 Orientation = Orientation.Horizontal,
@@ -2867,6 +2885,7 @@ namespace VideoKioskSync {
                     UpdateAudioVisual();
                     UpdateFooterDisplayResolution();
                     RefreshMonitorDisplay();
+                    if (_updateManager != null) _updateManager.UpdateScheduleState();
                 } finally {
                     _applyingMode = false;
                 }
@@ -3156,6 +3175,194 @@ namespace VideoKioskSync {
                 }
             };
 
+            // --- CARD: ATUALIZAÇÕES ---
+            var updCard = UiStyles.CreateCard(new Thickness(14, 12, 14, 12), 8);
+            updCard.Margin = new Thickness(0, 0, 0, 14);
+            var updStack = new StackPanel();
+
+            var updTop = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var badgeUpd = UiStyles.CreateStatusBadge(
+                "v" + AppInfo.Version,
+                Theme.Neutral,
+                Theme.Border,
+                Theme.TextSecondary,
+                10.5,
+                new Thickness(8, 2, 8, 2));
+            DockPanel.SetDock(badgeUpd, Dock.Right);
+            updTop.Children.Add(badgeUpd);
+            updTop.Children.Add(UiStyles.CreateSectionHeader("ATUALIZAÇÕES", UiStyles.IconRefresh, Theme.AccentLabelBrush));
+            updStack.Children.Add(updTop);
+
+            updStack.Children.Add(new TextBlock {
+                Text = string.Format("Versão atual: {0} ({1})", AppInfo.DisplayVersion, AppInfo.Version),
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.TextPrimary,
+                Margin = new Thickness(0, 0, 0, 2)
+            });
+
+            var lblUpdStatus = new TextBlock {
+                Text = "Ainda não verificado.",
+                FontSize = 11.5,
+                Foreground = Theme.TextSecondaryBrush,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            updStack.Children.Add(lblUpdStatus);
+
+            var chkAutoUpdate = new CheckBox {
+                Content = "Verificar automaticamente (ao abrir e a cada 6 horas)",
+                IsChecked = _config.AutoCheckUpdates != false,
+                Style = UiStyles.CreateNotionCheckBoxStyle(),
+                Foreground = Theme.TextPrimary,
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            chkAutoUpdate.Checked += (s, e) => {
+                _config.AutoCheckUpdates = true;
+                _config.Save();
+                if (_updateManager != null) _updateManager.UpdateScheduleState();
+            };
+            chkAutoUpdate.Unchecked += (s, e) => {
+                _config.AutoCheckUpdates = false;
+                _config.Save();
+                if (_updateManager != null) _updateManager.UpdateScheduleState();
+            };
+            updStack.Children.Add(chkAutoUpdate);
+
+            var offHoursRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+            var chkOffHours = new CheckBox {
+                Content = "Instalar automaticamente fora do horário às",
+                IsChecked = _config.AutoInstallOffHours,
+                Style = UiStyles.CreateNotionCheckBoxStyle(),
+                Foreground = Theme.TextPrimary,
+                FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            var txtOffHoursTime = new TextBox {
+                Text = SharedGitHubUpdateService.NormalizeInstallTime(_config.AutoInstallTime),
+                Width = 62,
+                Height = 26,
+                FontSize = 11.5,
+                HorizontalContentAlignment = HorizontalAlignment.Center,
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Style = UiStyles.CreateModernTextBoxStyle(),
+                IsEnabled = _config.AutoInstallOffHours
+            };
+            var btnSaveTime = UiStyles.CreateGhostButton("Salvar", 26);
+            btnSaveTime.Margin = new Thickness(6, 0, 0, 0);
+            btnSaveTime.IsEnabled = _config.AutoInstallOffHours;
+
+            Action saveOffHours = () => {
+                int h, m;
+                if (!SharedGitHubUpdateService.IsValidInstallTime(txtOffHoursTime.Text, out h, out m)) {
+                    UiStyles.ShowThemedMessage(dlg, "Informe um horário válido no formato HH:mm (ex.: 03:00).", "Horário inválido", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    txtOffHoursTime.Text = SharedGitHubUpdateService.NormalizeInstallTime(_config.AutoInstallTime);
+                    return;
+                }
+                _config.AutoInstallOffHours = chkOffHours.IsChecked == true;
+                _config.AutoInstallTime = string.Format("{0:00}:{1:00}", h, m);
+                txtOffHoursTime.Text = _config.AutoInstallTime;
+                _config.Save();
+                lblUpdStatus.Foreground = Theme.SuccessBrush;
+                lblUpdStatus.Text = _config.AutoInstallOffHours
+                    ? ("Instalação automática agendada para às " + _config.AutoInstallTime + ".")
+                    : "Instalação automática fora do horário desativada.";
+            };
+            chkOffHours.Checked += (s, e) => {
+                txtOffHoursTime.IsEnabled = true;
+                btnSaveTime.IsEnabled = true;
+                _config.AutoInstallOffHours = true;
+                _config.Save();
+            };
+            chkOffHours.Unchecked += (s, e) => {
+                txtOffHoursTime.IsEnabled = false;
+                btnSaveTime.IsEnabled = false;
+                _config.AutoInstallOffHours = false;
+                _config.Save();
+            };
+            btnSaveTime.Click += (s, e) => saveOffHours();
+
+            offHoursRow.Children.Add(chkOffHours);
+            offHoursRow.Children.Add(txtOffHoursTime);
+            offHoursRow.Children.Add(btnSaveTime);
+            updStack.Children.Add(offHoursRow);
+
+            var updBtns = new WrapPanel { Orientation = Orientation.Horizontal };
+            var btnRestartUpd = UiStyles.CreatePrimaryButton("Reiniciar e atualizar", 28, UiStyles.IconRefresh);
+            btnRestartUpd.Margin = new Thickness(0, 0, 8, 4);
+            btnRestartUpd.Visibility = Visibility.Collapsed;
+            var btnCheckUpdNow = UiStyles.CreatePrimaryButton("Verificar atualizações", 28, UiStyles.IconRefresh);
+            btnCheckUpdNow.Margin = new Thickness(0, 0, 8, 4);
+            var btnReleaseNotes = UiStyles.CreateGhostButton("Novidades da versão", 28, UiStyles.IconFile);
+            btnReleaseNotes.Margin = new Thickness(0, 0, 8, 4);
+            var btnForceUpd = UiStyles.CreateGhostButton("Forçar atualização", 28, UiStyles.IconRefresh);
+            btnForceUpd.Margin = new Thickness(0, 0, 0, 4);
+            updBtns.Children.Add(btnRestartUpd);
+            updBtns.Children.Add(btnCheckUpdNow);
+            updBtns.Children.Add(btnReleaseNotes);
+            updBtns.Children.Add(btnForceUpd);
+            updStack.Children.Add(updBtns);
+
+            Action syncUpdateCardUi = () => {
+                if (_updateManager == null) return;
+                bool busy = _updateManager.State == UpdateState.Checking || _updateManager.State == UpdateState.Downloading;
+                bool ready = _updateManager.IsUpdateReady;
+                btnCheckUpdNow.IsEnabled = !busy;
+                btnForceUpd.IsEnabled = !busy;
+                btnReleaseNotes.IsEnabled = _updateManager.LatestRelease != null;
+                btnRestartUpd.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+                btnCheckUpdNow.Style = ready
+                    ? UiStyles.CreateGhostButton("", 28).Style
+                    : UiStyles.CreatePrimaryButton("", 28).Style;
+                lblUpdStatus.Text = _updateManager.StatusMessage;
+
+                if (ready) {
+                    UiStyles.UpdateStatusBadge(badgeUpd, Theme.SuccessTint, Theme.Success, Theme.Success, "v" + _updateManager.LatestRelease.Version);
+                    lblUpdStatus.Foreground = Theme.SuccessBrush;
+                } else if (_updateManager.State == UpdateState.Error) {
+                    UiStyles.UpdateStatusBadge(badgeUpd, Theme.DangerTint, Theme.Danger, Theme.Danger, "Erro");
+                    lblUpdStatus.Foreground = Theme.DangerBrush;
+                } else if (_updateManager.State == UpdateState.UpToDate) {
+                    UiStyles.UpdateStatusBadge(badgeUpd, Theme.Neutral, Theme.Border, Theme.TextSecondary, "Atualizado");
+                    lblUpdStatus.Foreground = Theme.SuccessBrush;
+                } else {
+                    UiStyles.UpdateStatusBadge(badgeUpd, Theme.Neutral, Theme.Border, Theme.TextSecondary, "v" + AppInfo.Version);
+                    lblUpdStatus.Foreground = Theme.TextSecondaryBrush;
+                }
+            };
+
+            Action onDlgUpdateChanged = () => syncUpdateCardUi();
+            if (_updateManager != null) _updateManager.StateChanged += onDlgUpdateChanged;
+            dlg.Closed += (s, e) => {
+                if (_updateManager != null) _updateManager.StateChanged -= onDlgUpdateChanged;
+            };
+            syncUpdateCardUi();
+
+            btnRestartUpd.Click += (s, e) => ApplyReadyUpdate(dlg);
+            btnCheckUpdNow.Click += async (s, e) => {
+                if (_updateManager != null) await _updateManager.CheckAndDownloadAsync(false);
+            };
+            btnReleaseNotes.Click += (s, e) => ShowReleaseNotesDialog(dlg);
+            btnForceUpd.Click += async (s, e) => {
+                if (_updateManager == null) return;
+                var ans = UiStyles.ShowThemedMessage(
+                    dlg,
+                    "Deseja baixar e reinstalar a última versão publicada mesmo que seja igual à atual?",
+                    "Forçar atualização",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (ans != MessageBoxResult.Yes) return;
+                await _updateManager.CheckAndDownloadAsync(true);
+                if (_updateManager.IsUpdateReady) {
+                    ApplyReadyUpdate(dlg);
+                }
+            };
+
+            updCard.Child = updStack;
+            root.Children.Add(updCard);
+
             // --- CARD 3: PASTA PADRÃO DO SISTEMA ---
             var deployCard = UiStyles.CreateCard(new Thickness(14, 12, 14, 12), 8);
             deployCard.Margin = new Thickness(0, 0, 0, 14);
@@ -3245,6 +3452,76 @@ namespace VideoKioskSync {
 
             UiStyles.ApplyNotionChrome(dlg, dlg.Title, root, false, false);
             dlg.ShowDialog();
+        }
+
+        private void StartInternetUpdateMonitor() {
+            if (_updateManager != null) return;
+            string updatesDir = Path.Combine(SyncConfig.GetConfigDirectory(), "updates");
+            _updateManager = new UpdateManager(
+                true,
+                updatesDir,
+                () => _config.AutoCheckUpdates != false,
+                action => {
+                    if (_isClosing || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                    Dispatcher.BeginInvoke(action);
+                });
+            _updateManager.StateChanged += () => {
+                if (_updateFooterBadge != null) _updateFooterBadge.Apply(_updateManager);
+                if (_updateManager.IsUpdateReady && _updateManager.HasNewerRelease) {
+                    string ver = _updateManager.LatestRelease.Version;
+                    if (!string.Equals(_notifiedOnlineVersion, ver, StringComparison.OrdinalIgnoreCase)) {
+                        _notifiedOnlineVersion = ver;
+                        AuditLogger.Log("ONLINE_UPDATE_READY", "Player", "GitHub", "Atualização baixada e validada: v" + ver);
+                        if (_trayIcon != null && !IsVisible) {
+                            try {
+                                _trayIcon.ShowBalloonTip(
+                                    5000,
+                                    "VideoKioskSync Player",
+                                    string.Format("Atualização v{0} pronta para instalar.", ver),
+                                    System.Windows.Forms.ToolTipIcon.Info);
+                            } catch { }
+                        }
+                    }
+                }
+            };
+            _updateManager.Start();
+        }
+
+        private void CheckOffHoursAutoInstall() {
+            if (_isClosing || _updateManager == null || !_updateManager.IsUpdateReady || !_updateManager.HasNewerRelease) return;
+            if (!_config.AutoInstallOffHours) return;
+            DateTime utcNow = DateTime.UtcNow;
+            if ((utcNow - _lastOffHoursPollUtc).TotalSeconds < 15) return;
+            _lastOffHoursPollUtc = utcNow;
+
+            DateTime nowLocal = DateTime.Now;
+            if (SharedGitHubUpdateService.ShouldAutoInstallNow(
+                _config.AutoInstallOffHours,
+                _config.AutoInstallTime,
+                nowLocal,
+                _lastOffHoursInstallAttemptDate)) {
+                _lastOffHoursInstallAttemptDate = nowLocal.Date;
+                AuditLogger.Log("ONLINE_UPDATE_OFFHOURS", "Player", "Agendador", "Aplicando atualização automática fora do horário: v" + _updateManager.LatestRelease.Version);
+                ApplyReadyUpdate(this);
+            }
+        }
+
+        private void ShowReleaseNotesDialog(Window owner) {
+            if (_updateManager == null || _updateManager.LatestRelease == null) return;
+            var rel = _updateManager.LatestRelease;
+            bool canInstall = _updateManager.IsUpdateReady;
+            bool shouldInstall = ReleaseNotesWindow.Show(owner ?? this, rel.Version, AppInfo.Version, rel.ReleaseNotes, canInstall);
+            if (shouldInstall && canInstall) {
+                ApplyReadyUpdate(owner ?? this);
+            }
+        }
+
+        private void ApplyReadyUpdate(Window owner) {
+            if (_updateManager == null || !_updateManager.IsUpdateReady) return;
+            string applyErr;
+            if (!App.BeginSelfUpdateFromInternet(_updateManager.StagedExePath, _updateManager.LatestRelease.Version, out applyErr)) {
+                UiStyles.ShowThemedMessage(owner ?? this, applyErr ?? "Não foi possível iniciar a atualização.", "Erro na Atualização", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         private void OpenMediaPreview(string filePath) {

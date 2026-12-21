@@ -4,7 +4,7 @@
 /utf8output
 /win32icon:vks.ico
 /win32manifest:app.manifest
-/out:"VideoKioskSync Player.exe"
+/out:"VideoKioskSyncPlayer.exe"
 
 /lib:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF
 /r:PresentationFramework.dll
@@ -26,7 +26,11 @@ Shared\Theme.cs
 Shared\UiStyles.cs
 Shared\FolderBrowser.cs
 Shared\QrCodeGenerator.cs
+Shared\ThemedDateTimePicker.cs
 Shared\SelfUpdater.cs
+Shared\GitHubUpdateService.cs
+Shared\UpdateManager.cs
+Shared\ReleaseNotesWindow.cs
 Player\App.cs
 Player\SyncConfig.cs
 Player\AuditLogger.cs
@@ -45,4 +49,5 @@ Player\PlaylistManager.cs
 Player\DisplayHelper.cs
 Player\MediaOrientationHelper.cs
 Player\KioskPlayerWindow.cs
+Player\LocalAlertCenterWindow.cs
 Player\MainWindow.cs

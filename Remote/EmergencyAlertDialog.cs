@@ -164,7 +164,7 @@ namespace VideoKioskSync
             rightGrid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
             var rightHeaderDock = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-            var btnRefresh = UiStyles.CreateGhostButton("Atualizar", 24, UiStyles.IconRefresh);
+            var btnRefresh = UiStyles.CreateGhostButton("Recarregar", 24, UiStyles.IconRefresh);
             btnRefresh.FontSize = 10.5;
             DockPanel.SetDock(btnRefresh, Dock.Right);
             rightHeaderDock.Children.Add(btnRefresh);

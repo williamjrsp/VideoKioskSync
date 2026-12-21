@@ -81,6 +81,9 @@ namespace VideoKioskSync {
         public string FixedPasswordHash { get; set; }
         public string DiscoveryProofKey { get; set; }
         public bool FirewallPrompted { get; set; }
+        public bool? AutoCheckUpdates { get; set; }
+        public bool AutoInstallOffHours { get; set; }
+        public string AutoInstallTime { get; set; }
         public List<string> FolderHistory { get; set; }
 
         [ScriptIgnore]
@@ -127,6 +130,9 @@ namespace VideoKioskSync {
             TaskDelaySeconds = 5;
             Theme = ThemeKind.Dark;
             DiscoveryProofKey = GenerateProofKey();
+            AutoCheckUpdates = true;
+            AutoInstallOffHours = false;
+            AutoInstallTime = "03:00";
             FolderHistory = new List<string>();
         }
 
@@ -327,6 +333,15 @@ namespace VideoKioskSync {
 
             if (!string.IsNullOrEmpty(cfg.FolderPath) && cfg.FolderHistory.Count == 0) {
                 cfg.AddFolderToHistory(cfg.FolderPath);
+                changed = true;
+            }
+            if (!cfg.AutoCheckUpdates.HasValue) {
+                cfg.AutoCheckUpdates = true;
+                changed = true;
+            }
+            string normalizedTime = SharedGitHubUpdateService.NormalizeInstallTime(cfg.AutoInstallTime);
+            if (!string.Equals(cfg.AutoInstallTime, normalizedTime, StringComparison.Ordinal)) {
+                cfg.AutoInstallTime = normalizedTime;
                 changed = true;
             }
             return changed;

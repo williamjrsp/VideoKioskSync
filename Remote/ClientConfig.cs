@@ -44,6 +44,9 @@ namespace VideoKioskSync {
         public bool NotifySessionExpiring { get; set; }
         public bool NotifySound { get; set; }
         public string ExtraScanSubnets { get; set; }
+        public bool? AutoCheckUpdates { get; set; }
+        public string GitHubRepo { get; set; }
+        public string GitHubUpdateToken { get; set; }
         public List<SavedTotemEntry> SavedTotems { get; set; }
 
         public ClientConfig() {
@@ -61,6 +64,9 @@ namespace VideoKioskSync {
             NotifySessionExpiring = true;
             NotifySound = true;
             ExtraScanSubnets = string.Empty;
+            AutoCheckUpdates = true;
+            GitHubRepo = "williamjrsp/VideoKioskSync";
+            GitHubUpdateToken = string.Empty;
             SavedTotems = new List<SavedTotemEntry>();
         }
 
@@ -117,6 +123,10 @@ namespace VideoKioskSync {
             ServerProofKey = UnprotectToken(ServerProofKey, out keyPlain);
             if (keyPlain) hadPlaintext = true;
 
+            bool ghPlain;
+            GitHubUpdateToken = UnprotectToken(GitHubUpdateToken, out ghPlain);
+            if (ghPlain) hadPlaintext = true;
+
             if (SavedTotems != null) {
                 for (int i = 0; i < SavedTotems.Count; i++) {
                     var entry = SavedTotems[i];
@@ -147,6 +157,10 @@ namespace VideoKioskSync {
                 NotifyUploadComplete = NotifyUploadComplete,
                 NotifySessionExpiring = NotifySessionExpiring,
                 NotifySound = NotifySound,
+                ExtraScanSubnets = ExtraScanSubnets ?? string.Empty,
+                AutoCheckUpdates = AutoCheckUpdates != false,
+                GitHubRepo = string.IsNullOrWhiteSpace(GitHubRepo) ? "williamjrsp/VideoKioskSync" : GitHubRepo.Trim(),
+                GitHubUpdateToken = ProtectToken(GitHubUpdateToken),
                 SavedTotems = new List<SavedTotemEntry>()
             };
             if (SavedTotems != null) {
@@ -276,6 +290,7 @@ namespace VideoKioskSync {
         private void NormalizeAfterLoad() {
             if (string.IsNullOrEmpty(ClientName) || string.Equals(ClientName, "Usuario1", StringComparison.OrdinalIgnoreCase)) ClientName = "Usuario";
             if (HttpPort <= 0) HttpPort = AppInfo.DefaultHttpPort;
+            if (!AutoCheckUpdates.HasValue) AutoCheckUpdates = true;
             if (SavedTotems == null) SavedTotems = new List<SavedTotemEntry>();
 
             for (int i = 0; i < SavedTotems.Count; i++) {

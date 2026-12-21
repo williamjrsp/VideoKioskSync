@@ -22,6 +22,9 @@ Shared\UiStyles.cs
 Shared\FolderBrowser.cs
 Shared\QrCodeGenerator.cs
 Shared\SelfUpdater.cs
+Shared\GitHubUpdateService.cs
+Shared\UpdateManager.cs
+Shared\ReleaseNotesWindow.cs
 Player\SyncConfig.cs
 Player\AuditLogger.cs
 Player\FirewallHelper.cs

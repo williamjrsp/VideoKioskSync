@@ -39,6 +39,8 @@ namespace VideoKioskSync.Client
         private readonly object _totemAvailabilityLock = new object();
         private readonly System.Collections.Generic.Dictionary<string, bool> _totemAvailability =
             new System.Collections.Generic.Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
+        private readonly System.Collections.Generic.Dictionary<string, string> _totemKnownVersions =
+            new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         // UI Controls - Header & Banners
         private TextBlock _lblTotemTitle;
@@ -89,6 +91,8 @@ namespace VideoKioskSync.Client
         private Border _badgePlaying;
         private TextBlock _lblSessionInfo;
         private TextBlock _lblOperatorFooter;
+        private UpdateFooterBadge _updateFooterBadge;
+        private UpdateManager _updateManager;
 
         // UI Controls - Folder & Files Card
         private TextBlock _lblCurrentFolder;
@@ -962,6 +966,17 @@ namespace VideoKioskSync.Client
             bool ok = await Task.Run(() => api.TestConnection(out info, out err, 2500));
             if (_isClosing || _api != api || !ok || info == null) return;
 
+            string activeIdKey = _config != null ? (!string.IsNullOrEmpty(_config.PairedTotemId) ? _config.PairedTotemId : _config.LastKnownIp) : string.Empty;
+            if (!string.IsNullOrEmpty(info.Version))
+            {
+                var activeEntryObj = _config != null ? _config.FindSavedTotem(_config.PairedTotemId, _config.LastKnownIp) : null;
+                string vKey = activeEntryObj != null ? GetTotemUploadStateKey(activeEntryObj) : activeIdKey;
+                if (!string.IsNullOrEmpty(vKey))
+                {
+                    lock (_totemAvailabilityLock) { _totemKnownVersions[vKey] = info.Version; }
+                }
+            }
+
             if (info.HasRemotePackage &&
                 !string.IsNullOrEmpty(info.RemotePackageVersion) &&
                 AppInfo.CompareVersions(info.RemotePackageVersion, AppInfo.Version) > 0 &&
@@ -1465,7 +1480,7 @@ namespace VideoKioskSync.Client
             _btnToggleAllTargets.Click += (s, e) => OnToggleAllTargetsClick();
             rightHdrBtns.Children.Add(_btnToggleAllTargets);
 
-            _btnUpdatePlayers = UiStyles.CreateGhostButton("Atualizar", 26, UiStyles.IconRefresh);
+            _btnUpdatePlayers = UiStyles.CreateGhostButton("Atualizar Versão", 26, UiStyles.IconUpload);
             _btnUpdatePlayers.FontSize = 10.5;
             _btnUpdatePlayers.Padding = new Thickness(8, 0, 8, 0);
             _btnUpdatePlayers.Margin = new Thickness(0, 0, 5, 0);
@@ -1678,7 +1693,7 @@ namespace VideoKioskSync.Client
             };
             wrap.Children.Add(btnBatchAlert);
 
-            var btnBatchUpdate = CreateCompactBatchButton("Atualizar", UiStyles.IconRefresh, "Atualizar remotamente os Players marcados");
+            var btnBatchUpdate = CreateCompactBatchButton("Atualizar Versão", UiStyles.IconUpload, "Atualizar remotamente a versão dos Players marcados");
             btnBatchUpdate.Click += (s, e) => RunSafeAsync(() => StartRemotePlayerUpdateAsync(), "Atualização em lote");
             wrap.Children.Add(btnBatchUpdate);
 
@@ -2164,6 +2179,12 @@ namespace VideoKioskSync.Client
             DockPanel.SetDock(lblVersionLeft, Dock.Left);
             dock.Children.Add(lblVersionLeft);
 
+            _updateFooterBadge = new UpdateFooterBadge(
+                () => ApplyReadyRemoteUpdate(this),
+                () => ShowRemoteReleaseNotesDialog(this));
+            DockPanel.SetDock(_updateFooterBadge.Root, Dock.Left);
+            dock.Children.Add(_updateFooterBadge.Root);
+
             var rightFooter = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -2263,13 +2284,87 @@ namespace VideoKioskSync.Client
             _autoReconnectCountdownTimer.Tick += (s, ev) => UpdateAutoReconnectCountdownText();
 
             SetConnectionState(false, "Desconectado");
+            StartOnlineUpdateMonitor();
             if (_lblCurrentFolder != null) _lblCurrentFolder.Text = "Pasta: Clique em \"Parear\" ou \"Buscar\" para iniciar";
             RunSafeAsync(() => RefreshTotemsAvailabilityAsync());
+        }
+
+        private void StartOnlineUpdateMonitor()
+        {
+            if (_updateManager != null) return;
+            string updatesDir = Path.Combine(ClientConfig.GetConfigDirectory(), "updates");
+            _updateManager = new UpdateManager(
+                false,
+                updatesDir,
+                () => _config == null || _config.AutoCheckUpdates != false,
+                action =>
+                {
+                    if (_isClosing || Dispatcher.HasShutdownStarted || Dispatcher.HasShutdownFinished) return;
+                    Dispatcher.BeginInvoke(action);
+                });
+            _updateManager.StateChanged += () =>
+            {
+                if (_updateFooterBadge != null) _updateFooterBadge.Apply(_updateManager);
+                if (_updateManager.IsUpdateReady && !_isClosing)
+                {
+                    RefreshTotemsPlaylist();
+                }
+            };
+            _updateManager.Start();
+        }
+
+        private string GetBestCachedPlayerExePath(out string cachedVersion)
+        {
+            cachedVersion = string.Empty;
+            if (_updateManager != null && !string.IsNullOrEmpty(_updateManager.StagedCompanionExePath) && File.Exists(_updateManager.StagedCompanionExePath))
+            {
+                cachedVersion = _updateManager.StagedCompanionVersion;
+                return _updateManager.StagedCompanionExePath;
+            }
+            string diskCache = Path.Combine(Path.Combine(ClientConfig.GetConfigDirectory(), "updates"), Path.Combine("player_cache", "VideoKioskSyncPlayer.exe"));
+            if (File.Exists(diskCache))
+            {
+                try
+                {
+                    var fvi = System.Diagnostics.FileVersionInfo.GetVersionInfo(diskCache);
+                    cachedVersion = !string.IsNullOrEmpty(fvi.ProductVersion) ? fvi.ProductVersion.Trim() : (fvi.FileVersion ?? string.Empty);
+                }
+                catch { }
+                return diskCache;
+            }
+            return null;
+        }
+
+        private void ShowRemoteReleaseNotesDialog(Window owner)
+        {
+            if (_updateManager == null || _updateManager.LatestRelease == null) return;
+            var rel = _updateManager.LatestRelease;
+            bool canInstall = _updateManager.IsUpdateReady;
+            bool shouldInstall = ReleaseNotesWindow.Show(owner ?? this, rel.Version, AppInfo.Version, rel.ReleaseNotes, canInstall);
+            if (shouldInstall && canInstall)
+            {
+                ApplyReadyRemoteUpdate(owner ?? this);
+            }
+        }
+
+        private void ApplyReadyRemoteUpdate(Window owner)
+        {
+            if (_updateManager == null || !_updateManager.IsUpdateReady) return;
+            string applyErr;
+            if (!RemoteUpdateCoordinator.BeginRemoteSelfUpdate(owner ?? this, _updateManager.StagedExePath, out applyErr))
+            {
+                UiStyles.ShowThemedMessage(owner ?? this, applyErr ?? "Falha ao aplicar atualização.", "Erro na Atualização", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
         }
 
         private void OnWindowClosing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             _isClosing = true;
+            if (_updateManager != null)
+            {
+                _updateManager.Dispose();
+                _updateManager = null;
+            }
             CancelPendingConnectionAttempts();
 
             var uploadCts = _uploadCts;
@@ -4396,7 +4491,9 @@ namespace VideoKioskSync.Client
 
         private async Task StartRemotePlayerUpdateAsync()
         {
-            await RunPlayerUpdateForTargetsAsync(GetSelectedUploadTargets(), null);
+            string cachedVer;
+            string cachedExe = GetBestCachedPlayerExePath(out cachedVer);
+            await RunPlayerUpdateForTargetsAsync(GetSelectedUploadTargets(), cachedExe);
         }
 
         private async Task TriggerActivePlayerUpdateFromBannerAsync()
@@ -4427,9 +4524,19 @@ namespace VideoKioskSync.Client
                 };
             }
 
-            string localPlayerExe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VideoKioskSync Player.exe");
+            string cachedVer;
+            string cachedExe = GetBestCachedPlayerExePath(out cachedVer);
             string preselectedExe = null;
-            if (File.Exists(localPlayerExe))
+            if (!string.IsNullOrEmpty(cachedExe) &&
+                (string.IsNullOrEmpty(_outdatedPlayerVersion) ||
+                 string.IsNullOrEmpty(cachedVer) ||
+                 AppInfo.CompareVersions(cachedVer, _outdatedPlayerVersion) > 0))
+            {
+                preselectedExe = cachedExe;
+            }
+            string localPlayerExe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VideoKioskSyncPlayer.exe");
+            if (!File.Exists(localPlayerExe)) localPlayerExe = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VideoKioskSync Player.exe");
+            if (string.IsNullOrEmpty(preselectedExe) && File.Exists(localPlayerExe))
             {
                 try
                 {
@@ -5956,6 +6063,143 @@ namespace VideoKioskSync.Client
 
                 card.Child = stack;
                 _settingsContentHost.Children.Add(card);
+
+                // Card: Atualizações
+                var updCard = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
+                updCard.Margin = new Thickness(0, 12, 0, 0);
+                var updStack = new StackPanel();
+                var updHeaderDock = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                var badgeUpd = UiStyles.CreateStatusBadge(
+                    "v" + AppInfo.Version,
+                    Theme.Neutral,
+                    Theme.Border,
+                    Theme.TextSecondary,
+                    10.5,
+                    new Thickness(8, 2, 8, 2));
+                DockPanel.SetDock(badgeUpd, Dock.Right);
+                updHeaderDock.Children.Add(badgeUpd);
+                updHeaderDock.Children.Add(UiStyles.CreateSectionHeader("ATUALIZAÇÕES", UiStyles.IconRefresh, Theme.AccentLabelBrush));
+                updStack.Children.Add(updHeaderDock);
+
+                updStack.Children.Add(CreateSettingsInfoRow("Versão atual", AppInfo.DisplayVersion + " (" + AppInfo.Version + ")"));
+
+                var lblUpdStatus = new TextBlock
+                {
+                    Text = "Ainda não verificado.",
+                    FontSize = 11.5,
+                    Foreground = Theme.TextSecondaryBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 8, 0, 8)
+                };
+                updStack.Children.Add(lblUpdStatus);
+
+                var chkAutoCheck = new CheckBox
+                {
+                    Content = "Verificar automaticamente (ao abrir e a cada 6 horas)",
+                    IsChecked = _config.AutoCheckUpdates != false,
+                    Style = UiStyles.CreateNotionCheckBoxStyle(),
+                    Foreground = Theme.TextPrimary,
+                    FontSize = 12,
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                chkAutoCheck.Checked += (s, e) =>
+                {
+                    _config.AutoCheckUpdates = true;
+                    _config.Save();
+                    if (_updateManager != null) _updateManager.UpdateScheduleState();
+                };
+                chkAutoCheck.Unchecked += (s, e) =>
+                {
+                    _config.AutoCheckUpdates = false;
+                    _config.Save();
+                    if (_updateManager != null) _updateManager.UpdateScheduleState();
+                };
+                updStack.Children.Add(chkAutoCheck);
+
+                var updBtns = new WrapPanel { Orientation = Orientation.Horizontal };
+                var btnRestartUpd = UiStyles.CreatePrimaryButton("Reiniciar e atualizar", 28, UiStyles.IconRefresh);
+                btnRestartUpd.Margin = new Thickness(0, 0, 8, 4);
+                btnRestartUpd.Visibility = Visibility.Collapsed;
+                var btnCheckUpd = UiStyles.CreatePrimaryButton("Verificar atualizações", 28, UiStyles.IconRefresh);
+                btnCheckUpd.Margin = new Thickness(0, 0, 8, 4);
+                var btnReleaseNotes = UiStyles.CreateGhostButton("Novidades da versão", 28, UiStyles.IconFile);
+                btnReleaseNotes.Margin = new Thickness(0, 0, 8, 4);
+                var btnForceUpd = UiStyles.CreateGhostButton("Forçar atualização", 28, UiStyles.IconRefresh);
+                btnForceUpd.Margin = new Thickness(0, 0, 0, 4);
+                updBtns.Children.Add(btnRestartUpd);
+                updBtns.Children.Add(btnCheckUpd);
+                updBtns.Children.Add(btnReleaseNotes);
+                updBtns.Children.Add(btnForceUpd);
+                updStack.Children.Add(updBtns);
+
+                Action syncRemoteUpdUi = () =>
+                {
+                    if (_updateManager == null) return;
+                    bool busy = _updateManager.State == UpdateState.Checking || _updateManager.State == UpdateState.Downloading;
+                    bool ready = _updateManager.IsUpdateReady;
+                    btnCheckUpd.IsEnabled = !busy;
+                    btnForceUpd.IsEnabled = !busy;
+                    btnReleaseNotes.IsEnabled = _updateManager.LatestRelease != null;
+                    btnRestartUpd.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+                    lblUpdStatus.Text = _updateManager.StatusMessage;
+
+                    if (ready)
+                    {
+                        UiStyles.UpdateStatusBadge(badgeUpd, Theme.SuccessTint, Theme.Success, Theme.Success, "v" + _updateManager.LatestRelease.Version);
+                        lblUpdStatus.Foreground = Theme.SuccessBrush;
+                    }
+                    else if (_updateManager.State == UpdateState.Error)
+                    {
+                        UiStyles.UpdateStatusBadge(badgeUpd, Theme.DangerTint, Theme.Danger, Theme.Danger, "Erro");
+                        lblUpdStatus.Foreground = Theme.DangerBrush;
+                    }
+                    else if (_updateManager.State == UpdateState.UpToDate)
+                    {
+                        UiStyles.UpdateStatusBadge(badgeUpd, Theme.Neutral, Theme.Border, Theme.TextSecondary, "Atualizado");
+                        lblUpdStatus.Foreground = Theme.SuccessBrush;
+                    }
+                    else
+                    {
+                        UiStyles.UpdateStatusBadge(badgeUpd, Theme.Neutral, Theme.Border, Theme.TextSecondary, "v" + AppInfo.Version);
+                        lblUpdStatus.Foreground = Theme.TextSecondaryBrush;
+                    }
+                };
+                if (_updateManager != null)
+                {
+                    Action handler = () => syncRemoteUpdUi();
+                    _updateManager.StateChanged += handler;
+                    updCard.Unloaded += (s, e) =>
+                    {
+                        if (_updateManager != null) _updateManager.StateChanged -= handler;
+                    };
+                }
+                syncRemoteUpdUi();
+
+                btnRestartUpd.Click += (s, e) => ApplyReadyRemoteUpdate(this);
+                btnCheckUpd.Click += async (s, e) =>
+                {
+                    if (_updateManager != null) await _updateManager.CheckAndDownloadAsync(false);
+                };
+                btnReleaseNotes.Click += (s, e) => ShowRemoteReleaseNotesDialog(this);
+                btnForceUpd.Click += async (s, e) =>
+                {
+                    if (_updateManager == null) return;
+                    var ans = UiStyles.ShowThemedMessage(
+                        this,
+                        "Deseja baixar e reinstalar a última versão publicada mesmo que seja igual à atual?",
+                        "Forçar atualização",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Question);
+                    if (ans != MessageBoxResult.Yes) return;
+                    await _updateManager.CheckAndDownloadAsync(true);
+                    if (_updateManager.IsUpdateReady)
+                    {
+                        ApplyReadyRemoteUpdate(this);
+                    }
+                };
+
+                updCard.Child = updStack;
+                _settingsContentHost.Children.Add(updCard);
             }
             else if (tab == "Player")
             {
@@ -6057,6 +6301,140 @@ namespace VideoKioskSync.Client
 
                 card.Child = stack;
                 _settingsContentHost.Children.Add(card);
+
+                // Card: Atualização automática do Player
+                var pUpdCard = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
+                pUpdCard.Margin = new Thickness(0, 12, 0, 0);
+                var pUpdStack = new StackPanel();
+                pUpdStack.Children.Add(UiStyles.CreateSectionHeader("ATUALIZAÇÃO AUTOMÁTICA DO PLAYER", UiStyles.IconRefresh, Theme.AccentLabelBrush));
+
+                if (!isConnected)
+                {
+                    pUpdStack.Children.Add(CreateSettingsInfoRow("Agendamento no Player", "Conecte-se a um VKS Player para configurar a verificação e instalação fora do horário."));
+                }
+                else
+                {
+                    var lblPUpdStatus = new TextBlock
+                    {
+                        Text = "Carregando configurações de atualização do Player...",
+                        FontSize = 11.5,
+                        Foreground = Theme.TextSecondaryBrush,
+                        TextWrapping = TextWrapping.Wrap,
+                        Margin = new Thickness(0, 4, 0, 8)
+                    };
+                    pUpdStack.Children.Add(lblPUpdStatus);
+
+                    var chkPAutoCheck = new CheckBox
+                    {
+                        Content = "Verificar novas versões automaticamente pela internet",
+                        Style = UiStyles.CreateNotionCheckBoxStyle(),
+                        Foreground = Theme.TextPrimary,
+                        FontSize = 12,
+                        IsEnabled = false,
+                        Margin = new Thickness(0, 0, 0, 8)
+                    };
+                    pUpdStack.Children.Add(chkPAutoCheck);
+
+                    var pTimeRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+                    var chkPOffHours = new CheckBox
+                    {
+                        Content = "Instalar automaticamente fora do horário às",
+                        Style = UiStyles.CreateNotionCheckBoxStyle(),
+                        Foreground = Theme.TextPrimary,
+                        FontSize = 12,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        IsEnabled = false,
+                        Margin = new Thickness(0, 0, 8, 0)
+                    };
+                    var txtPTime = new TextBox
+                    {
+                        Text = "03:00",
+                        Width = 62,
+                        Height = 26,
+                        FontSize = 11.5,
+                        HorizontalContentAlignment = HorizontalAlignment.Center,
+                        VerticalContentAlignment = VerticalAlignment.Center,
+                        Style = UiStyles.CreateModernTextBoxStyle(),
+                        IsEnabled = false
+                    };
+                    pTimeRow.Children.Add(chkPOffHours);
+                    pTimeRow.Children.Add(txtPTime);
+                    pUpdStack.Children.Add(pTimeRow);
+
+                    var btnSavePUpd = UiStyles.CreatePrimaryButton("Salvar no Player", 28, UiStyles.IconCheck);
+                    btnSavePUpd.HorizontalAlignment = HorizontalAlignment.Left;
+                    btnSavePUpd.IsEnabled = false;
+                    pUpdStack.Children.Add(btnSavePUpd);
+
+                    chkPOffHours.Checked += (s, e) => { txtPTime.IsEnabled = canEdit; };
+                    chkPOffHours.Unchecked += (s, e) => { txtPTime.IsEnabled = false; };
+
+                    var apiRefUpd = _api;
+                    Task.Run(() =>
+                    {
+                        UpdateConfigResponse uResp;
+                        string uErr;
+                        bool ok = apiRefUpd.GetUpdateConfig(out uResp, out uErr);
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (_isClosing) return;
+                            if (!ok || uResp == null)
+                            {
+                                lblPUpdStatus.Text = "Este Player ainda não suporta esta opção remotamente (atualize-o uma vez).";
+                                return;
+                            }
+                            chkPAutoCheck.IsChecked = uResp.AutoCheckUpdates;
+                            chkPOffHours.IsChecked = uResp.AutoInstallOffHours;
+                            txtPTime.Text = SharedGitHubUpdateService.NormalizeInstallTime(uResp.AutoInstallTime);
+                            chkPAutoCheck.IsEnabled = canEdit;
+                            chkPOffHours.IsEnabled = canEdit;
+                            txtPTime.IsEnabled = canEdit && uResp.AutoInstallOffHours;
+                            btnSavePUpd.IsEnabled = canEdit;
+                            lblPUpdStatus.Text = canEdit
+                                ? "Configure se o Player busca versões na internet e se instala sozinho no horário escolhido."
+                                : "Modo Observador: somente o operador exclusivo pode alterar estas opções.";
+                        }));
+                    });
+
+                    btnSavePUpd.Click += (s, e) =>
+                    {
+                        int hh, mm;
+                        if (!SharedGitHubUpdateService.IsValidInstallTime(txtPTime.Text, out hh, out mm))
+                        {
+                            UiStyles.ShowThemedMessage(this, "Informe um horário válido no formato HH:mm (ex.: 03:00).", "Horário inválido", MessageBoxButton.OK, MessageBoxImage.Warning);
+                            return;
+                        }
+                        string normTime = string.Format("{0:00}:{1:00}", hh, mm);
+                        bool ac = chkPAutoCheck.IsChecked == true;
+                        bool oh = chkPOffHours.IsChecked == true;
+                        btnSavePUpd.IsEnabled = false;
+                        RunSafeAsync(async () =>
+                        {
+                            string setErr = null;
+                            bool ok = await Task.Run(() => apiRefUpd.SetUpdateConfig(ac, oh, normTime, out setErr));
+                            if (!_isClosing)
+                            {
+                                btnSavePUpd.IsEnabled = canEdit;
+                                if (ok)
+                                {
+                                    txtPTime.Text = normTime;
+                                    ShowInlineAlert("Configurações de atualização salvas no Player.", false, true);
+                                    lblPUpdStatus.Foreground = Theme.SuccessBrush;
+                                    lblPUpdStatus.Text = oh
+                                        ? ("Salvo! Instalação automática fora do horário às " + normTime + ".")
+                                        : "Salvo! Instalação automática fora do horário desativada.";
+                                }
+                                else
+                                {
+                                    ShowInlineAlert(setErr ?? "Falha ao salvar no Player.", true, false);
+                                }
+                            }
+                        }, "Salvar atualização do Player");
+                    };
+                }
+
+                pUpdCard.Child = pUpdStack;
+                _settingsContentHost.Children.Add(pUpdCard);
             }
             else if (tab == "Privacidade")
             {
@@ -6547,6 +6925,35 @@ namespace VideoKioskSync.Client
                         ShowChangeTotemGroupDialog(groupEntry);
                     };
                     badgesPanel.Children.Add(groupBtn);
+
+                    string knownTotemVer = null;
+                    lock (_totemAvailabilityLock) { _totemKnownVersions.TryGetValue(entryKey, out knownTotemVer); }
+                    string availPlayerVer;
+                    string availPlayerExe = GetBestCachedPlayerExePath(out availPlayerVer);
+                    if (string.IsNullOrEmpty(availPlayerVer)) availPlayerVer = AppInfo.Version;
+                    bool totemOutdated = !string.IsNullOrEmpty(knownTotemVer) &&
+                                         !string.IsNullOrEmpty(availPlayerVer) &&
+                                         AppInfo.CompareVersions(availPlayerVer, knownTotemVer) > 0;
+                    if (totemOutdated && !isTokenRevoked)
+                    {
+                        var updRowEntry = entry;
+                        var updRowExe = availPlayerExe;
+                        var btnRowUpdate = UiStyles.CreatePrimaryButton("Atualizar", 20, UiStyles.IconUpload);
+                        btnRowUpdate.FontSize = 9.5;
+                        btnRowUpdate.Padding = new Thickness(6, 0, 6, 0);
+                        btnRowUpdate.Margin = new Thickness(5, 0, 0, 0);
+                        btnRowUpdate.VerticalAlignment = VerticalAlignment.Center;
+                        btnRowUpdate.IsEnabled = !_isUpdatingPlayers && !_isUploading && (!isActive || !_isObserverMode);
+                        btnRowUpdate.ToolTip = string.Format("Atualizar Player de v{0} para v{1}", knownTotemVer, availPlayerVer);
+                        btnRowUpdate.Click += (us, ue) =>
+                        {
+                            ue.Handled = true;
+                            RunSafeAsync(() => RunPlayerUpdateForTargetsAsync(
+                                new System.Collections.Generic.List<SavedTotemEntry> { updRowEntry },
+                                updRowExe), "Atualizar Player");
+                        };
+                        badgesPanel.Children.Add(btnRowUpdate);
+                    }
 
                     var pendingQueue = GetPendingBatchCommandsSnapshot(entryKey);
                     if (pendingQueue.Count > 0)
@@ -7181,6 +7588,15 @@ namespace VideoKioskSync.Client
                             {
                                 _totemAvailability[key] = online;
                                 anyChanged = true;
+                            }
+                            if (online && info != null && !string.IsNullOrEmpty(info.Version))
+                            {
+                                string prevVer;
+                                if (!_totemKnownVersions.TryGetValue(key, out prevVer) || !string.Equals(prevVer, info.Version, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    _totemKnownVersions[key] = info.Version;
+                                    anyChanged = true;
+                                }
                             }
                         }
 

@@ -4,7 +4,7 @@
 /utf8output
 /win32icon:vks.ico
 /win32manifest:app.manifest
-/out:"VideoKioskSync Remote.exe"
+/out:"VideoKioskSyncRemote.exe"
 
 /lib:C:\Windows\Microsoft.NET\Framework64\v4.0.30319\WPF
 /r:PresentationFramework.dll
@@ -26,7 +26,11 @@ Shared\Theme.cs
 Shared\UiStyles.cs
 Shared\FolderBrowser.cs
 Shared\QrCodeGenerator.cs
+Shared\ThemedDateTimePicker.cs
 Shared\SelfUpdater.cs
+Shared\GitHubUpdateService.cs
+Shared\UpdateManager.cs
+Shared\ReleaseNotesWindow.cs
 Remote\App.cs
 Remote\ClientConfig.cs
 Remote\AlertLibraryStore.cs
@@ -36,11 +40,11 @@ Remote\ChimePlayer.cs
 Remote\MediaPreviewWindow.cs
 Remote\ImageDurationDialog.cs
 Remote\RemoteUpdateCoordinator.cs
+Remote\GitHubUpdateService.cs
 Remote\RemoteScreenshotWindow.cs
 Remote\TrustedClientsAuditDialog.cs
 Remote\MediaScheduleDialog.cs
 Remote\EmergencyAlertDialog.cs
-Remote\ThemedDateTimePicker.cs
 Remote\QuickInfoDialog.cs
 Remote\AlertCenterWindow.cs
 Remote\PairingDialog.cs

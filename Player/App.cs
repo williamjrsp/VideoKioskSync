@@ -404,6 +404,10 @@ namespace VideoKioskSync {
             return state;
         }
 
+        public static bool BeginSelfUpdateFromInternet(string stagedExePath, string targetVersion, out string error) {
+            return BeginSelfUpdate(Current as App, stagedExePath, targetVersion, out error);
+        }
+
         private static bool BeginSelfUpdate(App app, string stagedExePath, string targetVersion, out string error) {
             error = null;
             try {

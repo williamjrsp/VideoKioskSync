@@ -23,7 +23,7 @@ namespace VideoKioskSync {
         public const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         public const string RunKeyName = "VideoKioskSync";
         public const string DeploymentFolderName = "VideoKioskSync";
-        public const string DeployedExeName = "VideoKioskSync Player.exe";
+        public const string DeployedExeName = "VideoKioskSyncPlayer.exe";
         public const string EmergencyScriptName = "RESTAURAR_EXPLORER.cmd";
 
         private const int TASK_LOGON_INTERACTIVE_TOKEN = 3;

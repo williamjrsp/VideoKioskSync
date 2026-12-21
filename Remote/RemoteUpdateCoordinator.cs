@@ -289,7 +289,16 @@ namespace VideoKioskSync.Client
                 : null;
             if (string.IsNullOrEmpty(exePath))
             {
-                string defaultExePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VideoKioskSync Player.exe");
+                string cachedPlayerPath = Path.Combine(Path.Combine(ClientConfig.GetConfigDirectory(), "updates"), Path.Combine("player_cache", "VideoKioskSyncPlayer.exe"));
+                if (File.Exists(cachedPlayerPath))
+                {
+                    exePath = cachedPlayerPath;
+                }
+            }
+            if (string.IsNullOrEmpty(exePath))
+            {
+                string defaultExePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VideoKioskSyncPlayer.exe");
+                if (!File.Exists(defaultExePath)) defaultExePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VideoKioskSync Player.exe");
                 if (File.Exists(defaultExePath))
                 {
                     exePath = defaultExePath;
@@ -299,7 +308,7 @@ namespace VideoKioskSync.Client
             {
                 var ofd = new Microsoft.Win32.OpenFileDialog
                 {
-                    Title = "Selecionar VideoKioskSync Player.exe atualizado",
+                    Title = "Selecionar VideoKioskSyncPlayer.exe atualizado",
                     Filter = "Executável VKS Player (*.exe)|*.exe",
                     Multiselect = false
                 };
@@ -351,7 +360,7 @@ namespace VideoKioskSync.Client
             {
                 var warnRes = UiStyles.ShowThemedMessage(
                     owner,
-                    "Não foi encontrada a assinatura digital OTA (manifest.json) correspondente a este arquivo \"VideoKioskSync Player.exe\".\n\nPlayers atualizados exigem assinatura digital válida e podem rejeitar o pacote (HTTP 403). Deseja tentar enviar mesmo assim (ex.: para atualizar um Player legado)?",
+                    "Não foi encontrada a assinatura digital OTA (manifest.json) correspondente a este arquivo \"VideoKioskSyncPlayer.exe\".\n\nPlayers atualizados exigem assinatura digital válida e podem rejeitar o pacote (HTTP 403). Deseja tentar enviar mesmo assim (ex.: para atualizar um Player legado)?",
                     "Assinatura Digital OTA Ausente",
                     MessageBoxButton.YesNo,
                     MessageBoxImage.Warning);

@@ -89,8 +89,8 @@ if ($shouldBump) {
 }
 
 if ($ArchiveRelease -or $SignRoot) {
-    $playerExe = Join-Path $rootDir "VideoKioskSync Player.exe"
-    $remoteExe = Join-Path $rootDir "VideoKioskSync Remote.exe"
+    $playerExe = Join-Path $rootDir "VideoKioskSyncPlayer.exe"
+    $remoteExe = Join-Path $rootDir "VideoKioskSyncRemote.exe"
     if (-not (Test-Path $playerExe) -or -not (Test-Path $remoteExe)) {
         throw "Executaveis compilados nao encontrados para assinar/arquivar."
     }
@@ -128,11 +128,11 @@ if ($ArchiveRelease -or $SignRoot) {
         version = $currentFull
         displayVersion = $currentDisplay
         releasedAtUtc = $releasedAt
-        playerFile = "VideoKioskSync Player.exe"
+        playerFile = "VideoKioskSyncPlayer.exe"
         playerSha256 = $playerSha
         playerSignature = $playerSig
         playerSizeBytes = (Get-Item -LiteralPath $playerExe).Length
-        remoteFile = "VideoKioskSync Remote.exe"
+        remoteFile = "VideoKioskSyncRemote.exe"
         remoteSha256 = $remoteSha
         remoteSignature = $remoteSig
         remoteSizeBytes = (Get-Item -LiteralPath $remoteExe).Length
@@ -145,29 +145,67 @@ if ($ArchiveRelease -or $SignRoot) {
     Write-Host "[OK] manifest.json assinado na raiz (SHA256: $($playerSha.Substring(0, 12))...)" -ForegroundColor Green
 
     if ($ArchiveRelease) {
+        $verMatchFinal = [regex]::Match($currentFull, '^(\d+\.\d+\.\d+)\.')
+        $shortSemVer = if ($verMatchFinal.Success) { $verMatchFinal.Groups[1].Value } else { $currentFull }
+        $releaseTag = "v" + $shortSemVer
+        $playerReleaseName = "VKSPlayer_$releaseTag.exe"
+        $remoteReleaseName = "VKSRemote_$releaseTag.exe"
+
         $releasesDir = Join-Path $rootDir "releases"
-        $versionDir = Join-Path $releasesDir ("v" + $currentFull)
+        $versionDir = Join-Path $releasesDir $releaseTag
         New-Item -ItemType Directory -Force -Path $versionDir | Out-Null
 
-        Copy-Item -LiteralPath $playerExe -Destination (Join-Path $versionDir "VideoKioskSync Player.exe") -Force
-        Copy-Item -LiteralPath $remoteExe -Destination (Join-Path $versionDir "VideoKioskSync Remote.exe") -Force
-        [System.IO.File]::WriteAllText((Join-Path $versionDir "manifest.json"), $manifestJson, $utf8NoBom)
+        Copy-Item -LiteralPath $playerExe -Destination (Join-Path $versionDir $playerReleaseName) -Force
+        Copy-Item -LiteralPath $remoteExe -Destination (Join-Path $versionDir $remoteReleaseName) -Force
 
-        $changelogPath = Join-Path $versionDir "CHANGELOG.md"
-        if (-not (Test-Path $changelogPath)) {
-            $noteLine = if ([string]::IsNullOrWhiteSpace($Notes)) { "- Build da versao v$currentFull ($currentDisplay)." } else { $Notes }
-            $changelogText = @(
-                "# VideoKioskSync v$currentFull ($currentDisplay)",
-                "",
-                "- Data UTC: $releasedAt",
-                "- Player SHA-256: ``$playerSha``",
-                "- Remote SHA-256: ``$remoteSha``",
-                "",
-                "## Alteracoes",
-                $noteLine
-            ) -join "`r`n"
-            [System.IO.File]::WriteAllText($changelogPath, $changelogText, $utf8NoBom)
+        $releaseManifestObj = [ordered]@{
+            version = $currentFull
+            displayVersion = $currentDisplay
+            tag = $releaseTag
+            releasedAtUtc = $releasedAt
+            playerFile = $playerReleaseName
+            playerSha256 = $playerSha
+            playerSignature = $playerSig
+            playerSizeBytes = (Get-Item -LiteralPath $playerExe).Length
+            remoteFile = $remoteReleaseName
+            remoteSha256 = $remoteSha
+            remoteSignature = $remoteSig
+            remoteSizeBytes = (Get-Item -LiteralPath $remoteExe).Length
+            notes = $Notes
         }
+        $releaseManifestJson = $releaseManifestObj | ConvertTo-Json -Depth 4
+        [System.IO.File]::WriteAllText((Join-Path $versionDir "manifest.json"), $releaseManifestJson, $utf8NoBom)
+
+        $releaseNotesPath = Join-Path $versionDir "RELEASE_NOTES.md"
+        $extractedNotes = ""
+        $rootChangelog = Join-Path $rootDir "CHANGELOG.md"
+        if (Test-Path $rootChangelog) {
+            $clText = [System.IO.File]::ReadAllText($rootChangelog, [System.Text.Encoding]::UTF8)
+            $pattern = "(?ms)^##\s+\[" + [regex]::Escape($currentFull) + "\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)"
+            $m = [regex]::Match($clText, $pattern)
+            if (-not $m.Success) {
+                $patternShort = "(?ms)^##\s+\[v?" + [regex]::Escape($shortSemVer) + "[^\]]*\][^\r\n]*\r?\n(.*?)(?=^##\s+\[|\z)"
+                $m = [regex]::Match($clText, $patternShort)
+            }
+            if ($m.Success) {
+                $extractedNotes = $m.Groups[1].Value.Trim()
+            }
+        }
+        if ([string]::IsNullOrWhiteSpace($extractedNotes)) {
+            $noteLine = if ([string]::IsNullOrWhiteSpace($Notes)) { "- Atualizacao VideoKioskSync $releaseTag ($currentDisplay)." } else { $Notes }
+            $extractedNotes = "## Novidades`r`n$noteLine"
+        }
+        $releaseNotesContent = @(
+            "# VideoKioskSync $releaseTag",
+            "",
+            $extractedNotes,
+            "",
+            "---",
+            "- **Versao completa:** ``$currentFull``",
+            "- **Player:** ``$playerReleaseName`` (SHA-256: ``$playerSha``)",
+            "- **Remote:** ``$remoteReleaseName`` (SHA-256: ``$remoteSha``)"
+        ) -join "`r`n"
+        [System.IO.File]::WriteAllText($releaseNotesPath, $releaseNotesContent, $utf8NoBom)
 
         $indexPath = Join-Path $releasesDir "index.json"
         $entries = @()
@@ -175,7 +213,7 @@ if ($ArchiveRelease -or $SignRoot) {
             try {
                 $parsed = Get-Content -LiteralPath $indexPath -Raw -Encoding UTF8 | ConvertFrom-Json
                 if ($parsed -is [System.Array]) {
-                    $entries = @($parsed | Where-Object { $_.version -ne $currentFull })
+                    $entries = @($parsed | Where-Object { $_.version -ne $currentFull -and $_.tag -ne $releaseTag })
                 } elseif ($null -ne $parsed -and $parsed.version -ne $currentFull) {
                     $entries = @($parsed)
                 }
@@ -187,15 +225,18 @@ if ($ArchiveRelease -or $SignRoot) {
         $newIndexEntry = [ordered]@{
             version = $currentFull
             displayVersion = $currentDisplay
-            path = "releases/v$currentFull"
+            tag = $releaseTag
+            path = "releases/$releaseTag"
             releasedAtUtc = $releasedAt
+            playerFile = $playerReleaseName
             playerSha256 = $playerSha
+            remoteFile = $remoteReleaseName
             remoteSha256 = $remoteSha
         }
         $allEntries = @($newIndexEntry) + $entries
         $indexJson = ConvertTo-Json -InputObject @($allEntries) -Depth 4
         [System.IO.File]::WriteAllText($indexPath, $indexJson, $utf8NoBom)
 
-        Write-Host "[OK] Release arquivada em releases\v$currentFull" -ForegroundColor Green
+        Write-Host "[OK] Pacote da Release gerado em releases\$releaseTag ($playerReleaseName, $remoteReleaseName, manifest.json, RELEASE_NOTES.md)" -ForegroundColor Green
     }
 }

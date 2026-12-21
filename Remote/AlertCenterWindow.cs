@@ -83,7 +83,7 @@ namespace VideoKioskSync
 
             // TOP NAV TABS
             var navDock = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var btnRefresh = UiStyles.CreateGhostButton("Atualizar Player", 28, UiStyles.IconRefresh);
+            var btnRefresh = UiStyles.CreateGhostButton("Recarregar", 28, UiStyles.IconRefresh);
             btnRefresh.FontSize = 11;
             btnRefresh.Visibility = isBatch ? Visibility.Collapsed : Visibility.Visible;
             DockPanel.SetDock(btnRefresh, Dock.Right);

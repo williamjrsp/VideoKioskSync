@@ -262,6 +262,7 @@ namespace VideoKioskSyncTests {
                 TestClientConfigPairingFilters();
                 TestClientConfigDpapiProtection();
                 TestClientConfigGroups();
+                TestSoftwareUpdateCore();
                 TestKioskPlayerAndCrossThread();
             } finally {
                 CleanupIsolatedConfig();
@@ -2330,6 +2331,17 @@ namespace VideoKioskSyncTests {
                 Assert(api.DownloadRemotePackage(dlRemoteDest, out dlVer, out dlSha, out dlSig, out dlErr) && File.Exists(dlRemoteDest) && dlVer == "9.9.9.101226" && dlSha == remoteShaHex,
                     "SyncApiClient.DownloadRemotePackage baixou e validou SHA-256 + RSA-SHA256 (" + (dlErr ?? "ok") + ")");
 
+                // Configuracao remota de atualizacao (/api/config/updates)
+                string updCfgErr;
+                Assert(!api.SetUpdateConfig(true, true, "99:99", out updCfgErr),
+                    "POST /api/config/updates rejeitou horario invalido (99:99)");
+                Assert(api.SetUpdateConfig(false, true, "04:15", out updCfgErr),
+                    "POST /api/config/updates salvou configuracao valida");
+                UpdateConfigResponse updCfgResp;
+                Assert(api.GetUpdateConfig(out updCfgResp, out updCfgErr) && updCfgResp != null &&
+                       !updCfgResp.AutoCheckUpdates && updCfgResp.AutoInstallOffHours && updCfgResp.AutoInstallTime == "04:15",
+                    "GET /api/config/updates retornou AutoCheck=false, OffHours=true, Time=04:15");
+
                 api.ReleaseSession();
             } finally {
                 AppInfo.OtaPublicKeyXmlOverride = prevOtaOverride;
@@ -2382,6 +2394,118 @@ namespace VideoKioskSyncTests {
             var legacyEntry = legacyLoaded != null ? legacyLoaded.FindSavedTotem("leg-1") : null;
             Assert(legacyEntry != null && legacyEntry.GroupName == "Geral",
                 "ClientConfig.Load() normalizou GroupName ausente em JSON legado para 'Geral'");
+        }
+
+        static void TestSoftwareUpdateCore() {
+            Console.WriteLine("\n[5e] Testando Software Update (Markdown, Agendamento fora do horario e UpdateManager)...");
+
+            // 1) Parser Markdown das notas da versao
+            string sampleMd = "# VideoKioskSync v1.1.1\n\n## Novidades\n- Novo **rodape** com `O que ha de novo`\n1. Correcao de stability\n\nTexto normal.";
+            var blocks = ReleaseNotesWindow.ParseMarkdownBlocks(sampleMd);
+            Assert(blocks.Count == 5 &&
+                   blocks[0].Kind == MarkdownBlockKind.Heading && blocks[0].Level == 1 &&
+                   blocks[1].Kind == MarkdownBlockKind.Heading && blocks[1].Level == 2 &&
+                   blocks[2].Kind == MarkdownBlockKind.Bullet && blocks[2].Marker == "•" &&
+                   blocks[3].Kind == MarkdownBlockKind.Numbered && blocks[3].Marker == "1." &&
+                   blocks[4].Kind == MarkdownBlockKind.Paragraph,
+                "ReleaseNotesWindow.ParseMarkdownBlocks interpretou titulos, lista com marcador, numerada e paragrafo");
+
+            var spans = ReleaseNotesWindow.ParseInlineSpans("Novo **rodape** com `codigo`!");
+            Assert(spans.Count == 5 &&
+                   spans[0].Kind == MarkdownSpanKind.Plain &&
+                   spans[1].Kind == MarkdownSpanKind.Bold && spans[1].Text == "rodape" &&
+                   spans[3].Kind == MarkdownSpanKind.Code && spans[3].Text == "codigo",
+                "ReleaseNotesWindow.ParseInlineSpans interpretou negrito e codigo inline");
+
+            Assert(ReleaseNotesWindow.ParseMarkdownBlocks("   ").Count == 0,
+                "ReleaseNotesWindow.ParseMarkdownBlocks retornou lista vazia para texto em branco");
+
+            // 2) Validacao e janela de instalacao automatica fora do horario
+            int hh, mm;
+            Assert(SharedGitHubUpdateService.IsValidInstallTime("03:30", out hh, out mm) && hh == 3 && mm == 30,
+                "IsValidInstallTime aceitou 03:30");
+            Assert(!SharedGitHubUpdateService.IsValidInstallTime("25:00", out hh, out mm),
+                "IsValidInstallTime rejeitou 25:00");
+            Assert(SharedGitHubUpdateService.NormalizeInstallTime("invalido") == "03:00",
+                "NormalizeInstallTime aplicou fallback 03:00");
+
+            DateTime tInside = new DateTime(2026, 12, 21, 3, 2, 0);
+            DateTime tBefore = new DateTime(2026, 12, 21, 2, 59, 0);
+            DateTime tAfter = new DateTime(2026, 12, 21, 3, 6, 0);
+            Assert(!SharedGitHubUpdateService.ShouldAutoInstallNow(false, "03:00", tInside, null),
+                "ShouldAutoInstallNow respeitou desativado");
+            Assert(!SharedGitHubUpdateService.ShouldAutoInstallNow(true, "03:00", tBefore, null),
+                "ShouldAutoInstallNow nao disparou antes do horario");
+            Assert(SharedGitHubUpdateService.ShouldAutoInstallNow(true, "03:00", tInside, null),
+                "ShouldAutoInstallNow disparou dentro da janela de 5 minutos");
+            Assert(!SharedGitHubUpdateService.ShouldAutoInstallNow(true, "03:00", tInside, tInside.Date),
+                "ShouldAutoInstallNow nao repetiu no mesmo dia");
+            Assert(!SharedGitHubUpdateService.ShouldAutoInstallNow(true, "03:00", tAfter, null),
+                "ShouldAutoInstallNow nao disparou apos a janela de 5 minutos");
+
+            // 3) Maquina de estados do UpdateManager (deterministica, sem rede)
+            string tempUpdDir = Path.Combine(Path.GetTempPath(), "VksUpdMgrTest_" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            Directory.CreateDirectory(tempUpdDir);
+            try {
+                string fakeExe = Path.Combine(tempUpdDir, "fake_player.exe");
+                File.WriteAllBytes(fakeExe, new byte[] { 0x4D, 0x5A, 0x01, 0x02 });
+
+                using (var mgr = new UpdateManager(false, tempUpdDir, () => false, null)) {
+                    mgr.CurrentVersionOverride = "1.1.0.211226";
+
+                    // UpToDate
+                    mgr.CheckReleaseOverride = (out GitHubReleaseInfo info, out string err) => {
+                        err = null;
+                        info = new GitHubReleaseInfo { Version = "1.1.0.211226", ReleaseNotes = "## Notas\n- Atual" };
+                        return true;
+                    };
+                    mgr.CheckAndDownloadAsync(false).GetAwaiter().GetResult();
+                    Assert(mgr.State == UpdateState.UpToDate && !mgr.IsUpdateReady && mgr.LastCheckedLocal.HasValue,
+                        "UpdateManager entrou em UpToDate quando a versao remota e igual");
+
+                    // Erro de rede
+                    mgr.CheckReleaseOverride = (out GitHubReleaseInfo info, out string err) => {
+                        info = null;
+                        err = "Sem internet";
+                        return false;
+                    };
+                    mgr.CheckAndDownloadAsync(false).GetAwaiter().GetResult();
+                    Assert(mgr.State == UpdateState.Error && mgr.ErrorMessage == "Sem internet",
+                        "UpdateManager entrou em Error ao falhar verificacao");
+
+                    // Versao mais nova -> download do Remote + companion Player -> Ready
+                    int downloadCalls = 0;
+                    mgr.CheckReleaseOverride = (out GitHubReleaseInfo info, out string err) => {
+                        err = null;
+                        info = new GitHubReleaseInfo {
+                            Version = "1.1.1.221226",
+                            RemoteExeApiUrl = "https://example.invalid/remote.exe",
+                            PlayerExeApiUrl = "https://example.invalid/player.exe",
+                            ReleaseNotes = "## v1.1.1\n- Novidade"
+                        };
+                        return true;
+                    };
+                    mgr.DownloadAssetOverride = (string url, string sha, string sig, string name, out string staged, out string err) => {
+                        downloadCalls++;
+                        staged = fakeExe;
+                        err = null;
+                        return true;
+                    };
+                    mgr.CheckAndDownloadAsync(false).GetAwaiter().GetResult();
+                    Assert(mgr.State == UpdateState.Ready && mgr.IsUpdateReady && downloadCalls == 2 &&
+                           mgr.StagedCompanionVersion == "1.1.1.221226",
+                        "UpdateManager baixou Remote + companion Player e entrou em Ready");
+
+                    // ForceDownload com mesma versao
+                    mgr.CurrentVersionOverride = "1.1.1.221226";
+                    downloadCalls = 0;
+                    mgr.CheckAndDownloadAsync(true).GetAwaiter().GetResult();
+                    Assert(mgr.State == UpdateState.Ready && downloadCalls == 2,
+                        "UpdateManager baixou novamente quando forceDownload=true");
+                }
+            } finally {
+                try { if (Directory.Exists(tempUpdDir)) Directory.Delete(tempUpdDir, true); } catch { }
+            }
         }
 
         static void WriteInt32BE(byte[] buf, int offset, int val) {

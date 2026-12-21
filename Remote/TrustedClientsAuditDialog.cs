@@ -41,7 +41,7 @@ namespace VideoKioskSync.Client
             root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
 
             var tabRow = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var btnRefresh = UiStyles.CreateGhostButton("Atualizar", 26, UiStyles.IconRefresh);
+            var btnRefresh = UiStyles.CreateGhostButton("Recarregar", 26, UiStyles.IconRefresh);
             DockPanel.SetDock(btnRefresh, Dock.Right);
             tabRow.Children.Add(btnRefresh);
 

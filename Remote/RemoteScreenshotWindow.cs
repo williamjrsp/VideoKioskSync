@@ -44,7 +44,7 @@ namespace VideoKioskSync {
                 Margin = new Thickness(0, 0, 10, 0),
                 Style = UiStyles.CreateNotionCheckBoxStyle()
             };
-            var btnRefresh = UiStyles.CreatePrimaryButton("Atualizar Agora", 28, UiStyles.IconRefresh);
+            var btnRefresh = UiStyles.CreatePrimaryButton("Recarregar Agora", 28, UiStyles.IconRefresh);
             rightControls.Children.Add(chkAuto);
             rightControls.Children.Add(btnRefresh);
             DockPanel.SetDock(rightControls, Dock.Right);

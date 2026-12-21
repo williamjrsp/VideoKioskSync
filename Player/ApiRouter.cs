@@ -189,6 +189,11 @@ namespace VideoKioskSync {
                     return;
                 }
 
+                if (string.Equals(path, "/api/config/updates", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "GET") {
+                    HandleGetUpdateConfig(res);
+                    return;
+                }
+
                 if (string.Equals(path, "/api/folder", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "GET") {
                     HandleGetFolder(res);
                     return;
@@ -258,6 +263,8 @@ namespace VideoKioskSync {
                     HandleSetImageDuration(req, res);
                 } else if (string.Equals(path, "/api/config/display", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleSetDisplay(req, res);
+                } else if (string.Equals(path, "/api/config/updates", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
+                    HandleSetUpdateConfig(req, res);
                 } else if (string.Equals(path, "/api/folder", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleSetFolder(req, res);
                 } else if (string.Equals(path, "/api/media/upload", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
@@ -676,9 +683,61 @@ namespace VideoKioskSync {
                 Muted = _config.Muted,
                 FolderPath = _config.FolderPath,
                 LastVideoPath = _config.LastVideoPath,
-                TargetDisplayIndex = _config.TargetDisplayIndex
+                TargetDisplayIndex = _config.TargetDisplayIndex,
+                AutoCheckUpdates = _config.AutoCheckUpdates != false,
+                AutoInstallOffHours = _config.AutoInstallOffHours,
+                AutoInstallTime = SharedGitHubUpdateService.NormalizeInstallTime(_config.AutoInstallTime)
             };
             SendJson(res, 200, cfg);
+        }
+
+        private void HandleGetUpdateConfig(SimpleHttpResponse res) {
+            SendJson(res, 200, new UpdateConfigResponse {
+                Success = true,
+                AutoCheckUpdates = _config.AutoCheckUpdates != false,
+                AutoInstallOffHours = _config.AutoInstallOffHours,
+                AutoInstallTime = SharedGitHubUpdateService.NormalizeInstallTime(_config.AutoInstallTime)
+            });
+        }
+
+        private void HandleSetUpdateConfig(SimpleHttpRequest req, SimpleHttpResponse res) {
+            string body = ReadBody(req);
+            UpdateConfigRequest updReq;
+            if (!TryDeserialize<UpdateConfigRequest>(body, out updReq) || updReq == null) {
+                SendJson(res, 400, new ApiResponse { Success = false, Error = "Configuração de atualização inválida." });
+                return;
+            }
+
+            int h, m;
+            if (!string.IsNullOrWhiteSpace(updReq.AutoInstallTime) &&
+                !SharedGitHubUpdateService.IsValidInstallTime(updReq.AutoInstallTime, out h, out m)) {
+                SendJson(res, 400, new ApiResponse { Success = false, Error = "Horário inválido. Use o formato HH:mm (ex.: 03:00)." });
+                return;
+            }
+
+            _config.AutoCheckUpdates = updReq.AutoCheckUpdates;
+            _config.AutoInstallOffHours = updReq.AutoInstallOffHours;
+            _config.AutoInstallTime = SharedGitHubUpdateService.NormalizeInstallTime(updReq.AutoInstallTime);
+            _config.Save();
+
+            AuditLogger.Log(
+                "CONFIG_UPDATES",
+                _sessionManager.ActiveClientName,
+                req.RemoteIpAddress,
+                string.Format("AutoCheck={0}, OffHours={1}, Time={2}",
+                    _config.AutoCheckUpdates != false,
+                    _config.AutoInstallOffHours,
+                    _config.AutoInstallTime));
+
+            var cfgHandler = RemoteConfigChanged;
+            if (cfgHandler != null) {
+                try { cfgHandler(); } catch { }
+            }
+
+            SendJson(res, 200, new ApiResponse {
+                Success = true,
+                Message = "Configurações de atualização salvas."
+            });
         }
 
         private void HandleSetDisplay(SimpleHttpRequest req, SimpleHttpResponse res) {
@@ -1318,7 +1377,8 @@ namespace VideoKioskSync {
             try {
                 // 1) Cache persistido em updates/remote_cache
                 string cacheDir = GetRemoteCacheDir();
-                string cachedExe = Path.Combine(cacheDir, "VideoKioskSync Remote.exe");
+                string cachedExe = Path.Combine(cacheDir, "VideoKioskSyncRemote.exe");
+                if (!File.Exists(cachedExe)) cachedExe = Path.Combine(cacheDir, "VideoKioskSync Remote.exe");
                 string cachedMeta = Path.Combine(cacheDir, "remote_meta.json");
                 if (File.Exists(cachedExe) && File.Exists(cachedMeta)) {
                     try {
@@ -1342,7 +1402,8 @@ namespace VideoKioskSync {
                 // 2) Pasta local do Player (se VideoKioskSync Remote.exe + manifest.json estiverem ao lado)
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
                 if (!string.IsNullOrEmpty(baseDir)) {
-                    string localExe = Path.Combine(baseDir, "VideoKioskSync Remote.exe");
+                    string localExe = Path.Combine(baseDir, "VideoKioskSyncRemote.exe");
+                    if (!File.Exists(localExe)) localExe = Path.Combine(baseDir, "VideoKioskSync Remote.exe");
                     string localManifest = Path.Combine(baseDir, "manifest.json");
                     if (File.Exists(localExe) && File.Exists(localManifest)) {
                         try {
@@ -1472,7 +1533,7 @@ namespace VideoKioskSync {
                     }
                 }
 
-                string finalExe = Path.Combine(cacheDir, "VideoKioskSync Remote.exe");
+                string finalExe = Path.Combine(cacheDir, "VideoKioskSyncRemote.exe");
                 if (File.Exists(finalExe)) {
                     try { File.Delete(finalExe); } catch { }
                 }

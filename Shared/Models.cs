@@ -236,10 +236,29 @@ namespace VideoKioskSync {
         public string FolderPath { get; set; }
         public string LastVideoPath { get; set; }
         public int TargetDisplayIndex { get; set; }
+        public bool AutoCheckUpdates { get; set; }
+        public bool AutoInstallOffHours { get; set; }
+        public string AutoInstallTime { get; set; }
 
         public TotemConfigResponse() {
             TargetDisplayIndex = -1;
+            AutoCheckUpdates = true;
+            AutoInstallTime = "03:00";
         }
+    }
+
+    public class UpdateConfigRequest {
+        public bool AutoCheckUpdates { get; set; }
+        public bool AutoInstallOffHours { get; set; }
+        public string AutoInstallTime { get; set; }
+    }
+
+    public class UpdateConfigResponse {
+        public bool Success { get; set; }
+        public bool AutoCheckUpdates { get; set; }
+        public bool AutoInstallOffHours { get; set; }
+        public string AutoInstallTime { get; set; }
+        public string Error { get; set; }
     }
 
     public class DisplayInfoItem {

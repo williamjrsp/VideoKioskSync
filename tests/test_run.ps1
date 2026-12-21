@@ -51,15 +51,15 @@ try {
     if ($file -ne "") {
         Test-Exe $file
     } elseif ($target -eq "client") {
-        Test-Exe "VideoKioskSync Remote.exe"
+        Test-Exe "VideoKioskSyncRemote.exe"
     } elseif ($target -eq "player") {
-        Test-Exe "VideoKioskSync Player.exe"
+        Test-Exe "VideoKioskSyncPlayer.exe"
     } elseif ($target -eq "unit") {
         Test-UnitSuite
     } else {
         Test-UnitSuite
-        Test-Exe "VideoKioskSync Remote.exe"
-        Test-Exe "VideoKioskSync Player.exe"
+        Test-Exe "VideoKioskSyncRemote.exe"
+        Test-Exe "VideoKioskSyncPlayer.exe"
     }
 } catch {
     Write-Error $_

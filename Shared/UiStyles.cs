@@ -1739,4 +1739,94 @@ namespace VideoKioskSync {
         [DllImport("user32.dll", CharSet = CharSet.Auto)]
         private static extern bool GetMonitorInfo(IntPtr hMonitor, ref CHROME_MONITORINFO lpmi);
     }
+
+    /// <summary>
+    /// Componente compacto de rodapé exibido ao lado da versão:
+    /// "• Atualização v1.1.1 pronta [Reiniciar e atualizar] [O que há de novo]"
+    /// </summary>
+    public sealed class UpdateFooterBadge {
+        public StackPanel Root { get; private set; }
+        private readonly TextBlock _lblStatus;
+        private readonly Button _btnRestart;
+        private readonly Button _btnNotes;
+
+        public UpdateFooterBadge(Action onRestartClick, Action onNotesClick) {
+            Root = new StackPanel {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(8, 0, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+
+            Root.Children.Add(new TextBlock {
+                Text = "•",
+                FontSize = 11,
+                Foreground = Theme.TextMutedBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            });
+
+            _lblStatus = new TextBlock {
+                FontSize = 10.5,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.AccentLabelBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 8, 0)
+            };
+            Root.Children.Add(_lblStatus);
+
+            _btnRestart = UiStyles.CreatePrimaryButton("Reiniciar e atualizar", 20, UiStyles.IconRefresh);
+            _btnRestart.FontSize = 10;
+            _btnRestart.Padding = new Thickness(7, 0, 7, 0);
+            _btnRestart.Margin = new Thickness(0, 0, 6, 0);
+            _btnRestart.VerticalAlignment = VerticalAlignment.Center;
+            _btnRestart.ToolTip = "Aplicar a atualização já baixada e reiniciar automaticamente";
+            _btnRestart.Click += (s, e) => { if (onRestartClick != null) onRestartClick(); };
+            Root.Children.Add(_btnRestart);
+
+            _btnNotes = new Button {
+                Content = "O que há de novo",
+                FontSize = 10.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = Theme.AccentLabelBrush,
+                Background = Brushes.Transparent,
+                BorderThickness = new Thickness(0),
+                Padding = new Thickness(2, 1, 2, 1),
+                Cursor = Cursors.Hand,
+                VerticalAlignment = VerticalAlignment.Center,
+                ToolTip = "Ver as novidades desta nova versão"
+            };
+            _btnNotes.Click += (s, e) => { if (onNotesClick != null) onNotesClick(); };
+            Root.Children.Add(_btnNotes);
+        }
+
+        public void Apply(UpdateManager manager) {
+            if (manager == null) {
+                Root.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            if (manager.State == UpdateState.Checking) {
+                _lblStatus.Text = "Verificando atualizações...";
+                _lblStatus.Foreground = Theme.TextMutedBrush;
+                _btnRestart.Visibility = Visibility.Collapsed;
+                _btnNotes.Visibility = Visibility.Collapsed;
+                Root.Visibility = Visibility.Visible;
+            } else if (manager.State == UpdateState.Downloading && manager.LatestRelease != null) {
+                _lblStatus.Text = "Baixando v" + manager.LatestRelease.Version + "...";
+                _lblStatus.Foreground = Theme.TextSecondaryBrush;
+                _btnRestart.Visibility = Visibility.Collapsed;
+                _btnNotes.Visibility = Visibility.Visible;
+                Root.Visibility = Visibility.Visible;
+            } else if (manager.IsUpdateReady) {
+                _lblStatus.Text = "Atualização v" + manager.LatestRelease.Version + " pronta";
+                _lblStatus.Foreground = Theme.SuccessBrush;
+                _btnRestart.Visibility = Visibility.Visible;
+                _btnNotes.Visibility = Visibility.Visible;
+                Root.Visibility = Visibility.Visible;
+            } else {
+                Root.Visibility = Visibility.Collapsed;
+            }
+        }
+    }
 }

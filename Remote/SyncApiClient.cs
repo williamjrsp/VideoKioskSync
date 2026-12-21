@@ -1186,6 +1186,43 @@ namespace VideoKioskSync {
             }
         }
 
+        public bool GetUpdateConfig(out UpdateConfigResponse resp, out string error) {
+            resp = null;
+            error = null;
+            try {
+                var serializer = CreateSerializer();
+                string json = SendHttp("GET", "/api/config/updates", null, true, false, 3000);
+                resp = serializer.Deserialize<UpdateConfigResponse>(json);
+                if (resp != null && resp.Success) return true;
+                var errResp = serializer.Deserialize<ApiResponse>(json);
+                error = errResp != null && !string.IsNullOrEmpty(errResp.Error) ? errResp.Error : "Player não suporta configuração remota de atualização.";
+                return false;
+            } catch (Exception ex) {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public bool SetUpdateConfig(bool autoCheckUpdates, bool autoInstallOffHours, string autoInstallTime, out string error) {
+            error = null;
+            try {
+                var serializer = CreateSerializer();
+                string body = serializer.Serialize(new UpdateConfigRequest {
+                    AutoCheckUpdates = autoCheckUpdates,
+                    AutoInstallOffHours = autoInstallOffHours,
+                    AutoInstallTime = string.IsNullOrWhiteSpace(autoInstallTime) ? "03:00" : autoInstallTime.Trim()
+                });
+                string json = SendHttp("POST", "/api/config/updates", body, true, true, 4000);
+                var resp = serializer.Deserialize<ApiResponse>(json);
+                if (resp != null && resp.Success) return true;
+                error = resp != null && !string.IsNullOrEmpty(resp.Error) ? resp.Error : "Falha ao salvar configuração de atualização no Player.";
+                return false;
+            } catch (Exception ex) {
+                error = ex.Message;
+                return false;
+            }
+        }
+
         public bool SetMediaOrder(List<string> order, out string error) {
             error = null;
             try {

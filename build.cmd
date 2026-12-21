@@ -1,7 +1,7 @@
 @echo off
 cd /d "%~dp0"
 echo ========================================================
-echo Compilando VideoKioskSync Player.exe e VideoKioskSync Remote.exe...
+echo Compilando VideoKioskSyncPlayer.exe e VideoKioskSyncRemote.exe...
 echo ========================================================
 
 if "%1" neq "--nopause" (
@@ -15,24 +15,24 @@ if "%1" neq "--nopause" (
 
 powershell -NoLogo -NoProfile -Command "Get-Process 'VideoKioskSync*' -ErrorAction SilentlyContinue | Stop-Process -Force" >nul 2>&1
 
-echo [1/2] Compilando VideoKioskSync Player.exe...
+echo [1/2] Compilando VideoKioskSyncPlayer.exe...
 "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @"%~dp0build-player.rsp"
 if %ERRORLEVEL% NEQ 0 (
-    echo [ERRO] Falha ao compilar VideoKioskSync Player.exe
+    echo [ERRO] Falha ao compilar VideoKioskSyncPlayer.exe
     if "%1" neq "--nopause" pause
     exit /b %ERRORLEVEL%
 )
-echo [OK] VideoKioskSync Player.exe compilado com sucesso!
+echo [OK] VideoKioskSyncPlayer.exe compilado com sucesso!
 
 echo.
-echo [2/2] Compilando VideoKioskSync Remote.exe...
+echo [2/2] Compilando VideoKioskSyncRemote.exe...
 "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @"%~dp0build-client.rsp"
 if %ERRORLEVEL% NEQ 0 (
-    echo [ERRO] Falha ao compilar VideoKioskSync Remote.exe
+    echo [ERRO] Falha ao compilar VideoKioskSyncRemote.exe
     if "%1" neq "--nopause" pause
     exit /b %ERRORLEVEL%
 )
-echo [OK] VideoKioskSync Remote.exe compilado com sucesso!
+echo [OK] VideoKioskSyncRemote.exe compilado com sucesso!
 
 echo.
 echo ========================================================
