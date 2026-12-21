@@ -4,6 +4,12 @@ Todas as mudanças notáveis do **VideoKioskSync** (Player Windows, Remote Windo
 
 O projeto utiliza o formato de versão `MAJOR.MINOR.PATCH.DDMMYY` (exibição: `vMAJOR.MINOR.PATCH.MMYY`).
 
+## [1.1.3.211226] - 2026-12-21
+
+### Alterado
+- **Texto de atualização simplificado no rodapé** no **VKS Player** e no **VKS Remote**: exibe apenas a nova versão curta sem data (`Atualização v1.1.3 pronta`, `Baixando v1.1.3...`, `Atualizar Player: v1.1.3`, `Atualizar Remote: v1.1.3`), mantendo a versão completa com data à esquerda.
+- **Assets padronizados nas releases** como `VideoKioskSyncPlayer.exe` e `VideoKioskSyncRemote.exe` (compatível com a execução configurada no app, mantendo fallback para nomes antigos).
+
 ## [1.1.2.211226] - 2026-12-21
 
 ### Alterado

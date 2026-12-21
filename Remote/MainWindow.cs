@@ -853,9 +853,8 @@ namespace VideoKioskSync.Client
                 _outdatedPlayerVersion = null;
                 _availableRemoteUpdateVersion = info.RemotePackageVersion;
                 _peerUpdateMessage = string.Format(
-                    "Nova versão do VKS Remote disponível neste Player (v{0} → v{1})",
-                    AppInfo.Version,
-                    info.RemotePackageVersion);
+                    "Atualizar Remote: v{0}",
+                    AppInfo.FormatShortVersion(info.RemotePackageVersion));
                 _peerUpdateActionLabel = "Atualizar Remote";
                 _peerUpdateActionEnabled = true;
                 _peerUpdateBannerActive = true;
@@ -873,10 +872,8 @@ namespace VideoKioskSync.Client
                     _availableRemoteUpdateVersion = null;
                     string playerName = GetConnectedPlayerShortName();
                     _peerUpdateMessage = string.Format(
-                        "Atualização para {0}: v{1} → v{2}",
-                        string.IsNullOrEmpty(playerName) ? "VKS Player" : playerName,
-                        info.Version,
-                        AppInfo.Version);
+                        "Atualizar Player: v{0}",
+                        AppInfo.FormatShortVersion(AppInfo.Version));
                     _peerUpdateActionLabel = "Atualizar Player";
                     _peerUpdateActionEnabled = !_isObserverMode && !_isUpdatingPlayers && !_isUploading;
                     _peerUpdateBannerActive = true;

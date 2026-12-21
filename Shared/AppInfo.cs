@@ -12,8 +12,8 @@ namespace VideoKioskSync {
         public const string AppTitle = "VideoKioskSync";
         public const string PlayerTitle = "VideoKioskSync Player";
         public const string ClientTitle = "VideoKioskSync Remote";
-        public const string Version = "1.1.2.211226";
-        public const string DisplayVersion = "v1.1.2.1226";
+        public const string Version = "1.1.3.211226";
+        public const string DisplayVersion = "v1.1.3.1226";
 
         public const int DefaultHttpPort = 48899;
         public const int DefaultDiscoveryPort = 48898;
@@ -81,6 +81,16 @@ namespace VideoKioskSync {
                 if (a[i] != b[i]) return a[i] > b[i] ? 1 : -1;
             }
             return 0;
+        }
+
+        public static string FormatShortVersion(string version) {
+            if (string.IsNullOrWhiteSpace(version)) return string.Empty;
+            string clean = version.Trim().TrimStart('v', 'V');
+            string[] segs = clean.Split('.');
+            if (segs.Length >= 3) {
+                return segs[0].Trim() + "." + segs[1].Trim() + "." + segs[2].Trim();
+            }
+            return clean;
         }
 
         private static int[] ParseVersionParts(string version) {

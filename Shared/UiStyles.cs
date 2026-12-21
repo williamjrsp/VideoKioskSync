@@ -1813,13 +1813,13 @@ namespace VideoKioskSync {
                 _btnNotes.Visibility = Visibility.Collapsed;
                 Root.Visibility = Visibility.Visible;
             } else if (manager.State == UpdateState.Downloading && manager.LatestRelease != null) {
-                _lblStatus.Text = "Baixando v" + manager.LatestRelease.Version + "...";
+                _lblStatus.Text = "Baixando v" + AppInfo.FormatShortVersion(manager.LatestRelease.Version) + "...";
                 _lblStatus.Foreground = Theme.TextSecondaryBrush;
                 _btnRestart.Visibility = Visibility.Collapsed;
                 _btnNotes.Visibility = Visibility.Visible;
                 Root.Visibility = Visibility.Visible;
             } else if (manager.IsUpdateReady) {
-                _lblStatus.Text = "Atualização v" + manager.LatestRelease.Version + " pronta";
+                _lblStatus.Text = "Atualização v" + AppInfo.FormatShortVersion(manager.LatestRelease.Version) + " pronta";
                 _lblStatus.Foreground = Theme.SuccessBrush;
                 _btnRestart.Visibility = Visibility.Visible;
                 _btnNotes.Visibility = Visibility.Visible;

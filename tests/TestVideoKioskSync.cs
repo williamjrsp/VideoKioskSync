@@ -2300,6 +2300,8 @@ namespace VideoKioskSyncTests {
                 Assert(AppInfo.CompareVersions("1.0.1.091226", "1.0.0.091226") > 0, "CompareVersions detectou versao maior (minor/patch)");
                 Assert(AppInfo.CompareVersions("1.0.0.101226", "1.0.0.091226") > 0, "CompareVersions detectou data mais recente (DDMMYY)");
                 Assert(AppInfo.CompareVersions("1.0.0.091226", "1.0.0.091226") == 0, "CompareVersions detectou igualdade");
+                Assert(AppInfo.FormatShortVersion("1.1.2.211226") == "1.1.2", "FormatShortVersion removeu data (1.1.2.211226 -> 1.1.2)");
+                Assert(AppInfo.FormatShortVersion("v1.1.3.1226") == "1.1.3", "FormatShortVersion removeu prefixo v e data");
 
                 string fakeRemoteSrc = Path.Combine(testRoot, "fake_remote_pkg.exe");
                 byte[] fakeRemoteBytes = new byte[512];
