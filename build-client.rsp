@@ -31,9 +31,9 @@ Shared\SelfUpdater.cs
 Shared\GitHubUpdateService.cs
 Shared\UpdateManager.cs
 Shared\ReleaseNotesWindow.cs
+Shared\AlertLibraryStore.cs
 Remote\App.cs
 Remote\ClientConfig.cs
-Remote\AlertLibraryStore.cs
 Remote\DiscoveryClient.cs
 Remote\SyncApiClient.cs
 Remote\ChimePlayer.cs

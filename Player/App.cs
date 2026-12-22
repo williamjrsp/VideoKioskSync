@@ -84,6 +84,7 @@ namespace VideoKioskSync {
             if (SelfUpdater.TryHandleApplyUpdateArgs(args)) {
                 return;
             }
+            AlertLibraryStore.ConfigDirectoryProvider = SyncConfig.GetConfigDirectory;
             if (TryHandleElevatedHelperArgs(args)) {
                 return;
             }

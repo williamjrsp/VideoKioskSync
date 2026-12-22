@@ -21,6 +21,7 @@ namespace VideoKioskSync.Client
             {
                 return;
             }
+            AlertLibraryStore.ConfigDirectoryProvider = ClientConfig.GetConfigDirectory;
             Theme.EnterpriseRemoteMode = true;
             Theme.Apply(ThemeKind.Dark);
 

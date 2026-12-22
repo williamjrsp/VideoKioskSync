@@ -277,9 +277,16 @@ namespace VideoKioskSync
                     }
                 }
 
-                // 2. Backup + substituição com retries
+                // 2. Backup + substituição com retries (normalizando para o nome oficial do executável)
                 string workDir = Path.GetDirectoryName(target) ?? Environment.CurrentDirectory;
-                string bak = target + ".bak";
+                string canonicalName = ResolveCanonicalExeName(staged);
+                string finalTarget = !string.IsNullOrEmpty(canonicalName)
+                    ? Path.Combine(workDir, canonicalName)
+                    : target;
+                bool renamedTarget = !string.Equals(Path.GetFullPath(finalTarget), Path.GetFullPath(target), StringComparison.OrdinalIgnoreCase);
+
+                string bak = finalTarget + ".bak";
+                bool hadExistingFinal = File.Exists(finalTarget);
                 bool swapped = false;
                 string swapErr = string.Empty;
 
@@ -287,11 +294,15 @@ namespace VideoKioskSync
                 {
                     try
                     {
-                        if (File.Exists(target))
+                        if (hadExistingFinal)
+                        {
+                            File.Copy(finalTarget, bak, true);
+                        }
+                        else if (File.Exists(target))
                         {
                             File.Copy(target, bak, true);
                         }
-                        File.Copy(staged, target, true);
+                        File.Copy(staged, finalTarget, true);
                         try { File.Delete(staged); } catch { }
                         swapped = true;
                         break;
@@ -312,10 +323,10 @@ namespace VideoKioskSync
                     return 1;
                 }
 
-                WriteLog(logFile, "Swap concluído; iniciando versão nova --post-update");
+                WriteLog(logFile, string.Format("Swap concluído (target={0}, renamed={1}); iniciando versão nova --post-update", finalTarget, renamedTarget));
                 Thread.Sleep(350);
 
-                Process newProc = TryStartProcess(target, workDir, "--post-update");
+                Process newProc = TryStartProcess(finalTarget, workDir, "--post-update");
                 Thread.Sleep(2500);
 
                 if (newProc == null || newProc.HasExited)
@@ -323,7 +334,18 @@ namespace VideoKioskSync
                     WriteLog(logFile, "Novo executável encerrou prematuramente; aplicando rollback");
                     try
                     {
-                        if (File.Exists(bak))
+                        if (renamedTarget)
+                        {
+                            if (hadExistingFinal && File.Exists(bak))
+                            {
+                                File.Copy(bak, finalTarget, true);
+                            }
+                            else if (File.Exists(finalTarget))
+                            {
+                                File.Delete(finalTarget);
+                            }
+                        }
+                        else if (File.Exists(bak))
                         {
                             File.Copy(bak, target, true);
                         }
@@ -333,6 +355,20 @@ namespace VideoKioskSync
                     SignalEvent(readyEvent);
                     TryStartProcess(target, workDir, "--update-failed");
                     return 1;
+                }
+
+                // Se houve renomeação (ex.: VKSPlayer_v1.1.1.exe -> VideoKioskSyncPlayer.exe), remove o executável antigo
+                if (renamedTarget && File.Exists(target))
+                {
+                    try
+                    {
+                        File.Delete(target);
+                        WriteLog(logFile, "Executável antigo renomeado/removido: " + target);
+                    }
+                    catch (Exception ex)
+                    {
+                        WriteLog(logFile, "Aviso: não foi possível remover executável antigo: " + ex.Message);
+                    }
                 }
 
                 WriteLog(logFile, "Novo executável ativo PID=" + newProc.Id);
@@ -531,6 +567,22 @@ namespace VideoKioskSync
                 File.AppendAllText(path, line, Encoding.UTF8);
             }
             catch { }
+        }
+
+        private static string ResolveCanonicalExeName(string stagedExePath)
+        {
+            if (string.IsNullOrEmpty(stagedExePath) || !File.Exists(stagedExePath)) return null;
+            try
+            {
+                var fvi = FileVersionInfo.GetVersionInfo(stagedExePath);
+                string orig = fvi != null ? (fvi.OriginalFilename ?? string.Empty).Trim() : string.Empty;
+                if (string.Equals(orig, "VideoKioskSyncPlayer.exe", StringComparison.OrdinalIgnoreCase))
+                    return "VideoKioskSyncPlayer.exe";
+                if (string.Equals(orig, "VideoKioskSyncRemote.exe", StringComparison.OrdinalIgnoreCase))
+                    return "VideoKioskSyncRemote.exe";
+            }
+            catch { }
+            return null;
         }
 
         private static void CleanupOldUpdaters(string updatesDir)

@@ -31,6 +31,7 @@ Shared\SelfUpdater.cs
 Shared\GitHubUpdateService.cs
 Shared\UpdateManager.cs
 Shared\ReleaseNotesWindow.cs
+Shared\AlertLibraryStore.cs
 Player\App.cs
 Player\SyncConfig.cs
 Player\AuditLogger.cs

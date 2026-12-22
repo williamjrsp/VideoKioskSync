@@ -4,6 +4,17 @@ Todas as mudanças notáveis do **VideoKioskSync** (Player Windows, Remote Windo
 
 O projeto utiliza o formato de versão `MAJOR.MINOR.PATCH.DDMMYY` (exibição: `vMAJOR.MINOR.PATCH.MMYY`).
 
+## [1.1.4.211226] - 2026-12-21
+
+### Adicionado
+- **Central de Avisos completa no Player (`LocalAlertCenterWindow.cs`):** paridade com o Remote em 6 abas (`Enviar Agora`, `Ativos & Fila`, `Agendados`, `Modelos`, `Tags` e `Padrão`).
+- **Biblioteca compartilhada (`Shared/AlertLibraryStore.cs`):** modelos salvos com carregamento em 1 clique, gerenciamento de tags (adicionar/renomear/excluir), valores padrão de preenchimento automático e histórico `ENVIADOS RECENTEMENTE` (usar, excluir individual e limpar tudo).
+- **Agendamentos aprimorados no Player:** filtro por tags (`Todas` / `#tag`), suporte a QR Code e tags no editor, e modal de antecipação (`Enviar Agora`) com opção de remover ou manter o agendamento original.
+- **Suporte a pré-release (`-PreRelease`) no `version_bump.ps1`** para gerar pacotes `vMAJOR.MINOR.PATCH-rc.1` publicados como *Pre-release* no GitHub sem afetar a versão estável (`Latest`).
+
+### Corrigido
+- **Nome do executável no self-update (`SelfUpdater.cs`):** ao atualizar um executável com nome antigo (ex.: `VKSPlayer_v1.1.1.exe`), o atualizador agora grava e inicia com o nome oficial (`VideoKioskSyncPlayer.exe` / `VideoKioskSyncRemote.exe`) e remove o arquivo antigo após confirmar inicialização estável (com rollback seguro).
+
 ## [1.1.3.211226] - 2026-12-21
 
 ### Alterado

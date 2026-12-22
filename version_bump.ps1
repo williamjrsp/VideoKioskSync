@@ -3,6 +3,7 @@ param(
     [switch]$Bump,
     [switch]$ArchiveRelease,
     [switch]$SignRoot,
+    [string]$PreRelease = "",
     [string]$Notes = ""
 )
 
@@ -147,7 +148,9 @@ if ($ArchiveRelease -or $SignRoot) {
     if ($ArchiveRelease) {
         $verMatchFinal = [regex]::Match($currentFull, '^(\d+\.\d+\.\d+)\.')
         $shortSemVer = if ($verMatchFinal.Success) { $verMatchFinal.Groups[1].Value } else { $currentFull }
-        $releaseTag = "v" + $shortSemVer
+        $cleanPre = if ([string]::IsNullOrWhiteSpace($PreRelease)) { "" } else { $PreRelease.Trim().TrimStart('-') }
+        $releaseTag = if ($cleanPre -ne "") { "v$shortSemVer-$cleanPre" } else { "v$shortSemVer" }
+        $isPreRelease = ($cleanPre -ne "")
         $playerReleaseName = "VideoKioskSyncPlayer.exe"
         $remoteReleaseName = "VideoKioskSyncRemote.exe"
 
@@ -162,6 +165,7 @@ if ($ArchiveRelease -or $SignRoot) {
             version = $currentFull
             displayVersion = $currentDisplay
             tag = $releaseTag
+            prerelease = $isPreRelease
             releasedAtUtc = $releasedAt
             playerFile = $playerReleaseName
             playerSha256 = $playerSha
@@ -226,6 +230,7 @@ if ($ArchiveRelease -or $SignRoot) {
             version = $currentFull
             displayVersion = $currentDisplay
             tag = $releaseTag
+            prerelease = $isPreRelease
             path = "releases/$releaseTag"
             releasedAtUtc = $releasedAt
             playerFile = $playerReleaseName

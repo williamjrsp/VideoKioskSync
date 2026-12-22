@@ -81,6 +81,21 @@ namespace VideoKioskSync
         private static AlertLibraryData _cache;
         private static string _cachePath;
 
+        public static Func<string> ConfigDirectoryProvider { get; set; }
+
+        private static string GetDefaultConfigDirectory()
+        {
+            Func<string> provider = ConfigDirectoryProvider;
+            if (provider != null)
+            {
+                string provided = provider();
+                if (!string.IsNullOrEmpty(provided)) return provided;
+            }
+            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "VideoKioskSync");
+            if (!Directory.Exists(dir)) Directory.CreateDirectory(dir);
+            return dir;
+        }
+
         public static string StoreFilePathOverride
         {
             get
@@ -119,7 +134,7 @@ namespace VideoKioskSync
                     return _storeFilePathOverride;
                 }
             }
-            return Path.Combine(ClientConfig.GetConfigDirectory(), "alert_library.json");
+            return Path.Combine(GetDefaultConfigDirectory(), "alert_library.json");
         }
 
         public static DefaultAlertSettings GetDefaults()
@@ -580,7 +595,7 @@ namespace VideoKioskSync
         {
             string path = !string.IsNullOrEmpty(_storeFilePathOverride)
                 ? _storeFilePathOverride
-                : Path.Combine(ClientConfig.GetConfigDirectory(), "alert_library.json");
+                : Path.Combine(GetDefaultConfigDirectory(), "alert_library.json");
 
             if (_cache != null && string.Equals(_cachePath, path, StringComparison.OrdinalIgnoreCase))
             {
@@ -648,7 +663,7 @@ namespace VideoKioskSync
         {
             string path = !string.IsNullOrEmpty(_storeFilePathOverride)
                 ? _storeFilePathOverride
-                : Path.Combine(ClientConfig.GetConfigDirectory(), "alert_library.json");
+                : Path.Combine(GetDefaultConfigDirectory(), "alert_library.json");
 
             _cache = data ?? new AlertLibraryData();
             _cachePath = path;

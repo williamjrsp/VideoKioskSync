@@ -25,6 +25,7 @@ Shared\SelfUpdater.cs
 Shared\GitHubUpdateService.cs
 Shared\UpdateManager.cs
 Shared\ReleaseNotesWindow.cs
+Shared\AlertLibraryStore.cs
 Player\SyncConfig.cs
 Player\AuditLogger.cs
 Player\FirewallHelper.cs
@@ -43,7 +44,6 @@ Player\DisplayHelper.cs
 Player\MediaOrientationHelper.cs
 Player\KioskPlayerWindow.cs
 Remote\ClientConfig.cs
-Remote\AlertLibraryStore.cs
 Remote\DiscoveryClient.cs
 Remote\SyncApiClient.cs
 Remote\PairingDialog.cs

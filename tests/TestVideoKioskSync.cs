@@ -223,6 +223,8 @@ namespace VideoKioskSyncTests {
             Directory.CreateDirectory(_isolatedConfigDir);
             SyncConfig.ConfigDirectoryOverride = _isolatedConfigDir;
             ClientConfig.ConfigDirectoryOverride = _isolatedConfigDir;
+            AlertLibraryStore.ConfigDirectoryProvider = () => _isolatedConfigDir;
+            AlertLibraryStore.ClearCache();
         }
 
         static void CleanupIsolatedConfig() {
