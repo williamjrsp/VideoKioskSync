@@ -190,23 +190,44 @@ namespace VideoKioskSync {
                 }
 
                 // Inicia servidor HTTPS e descoberta antes de exibir as janelas para evitar bloqueio da UI thread antes do app.Run()
+                bool needsNetworkRetry = false;
+                bool needsDiscoveryRetry = false;
+                int preferredPort = _config.HttpPort > 0 ? _config.HttpPort : AppInfo.DefaultHttpPort;
                 lock (_httpServerLock) {
                     if (_tlsCertificate == null) {
                         _tlsCertificate = TlsCertificateManager.LoadOrCreate(_config.TotemId);
                         _config.RuntimeCertFingerprint = TlsCertificateManager.GetSha256Fingerprint(_tlsCertificate);
                     }
-                    int preferredPort = _config.HttpPort > 0 ? _config.HttpPort : AppInfo.DefaultHttpPort;
                     _httpServer = new HttpServer(preferredPort, _router, _tlsCertificate);
                     int actualPort;
                     string httpErr;
-                    int primaryRetries = (isPostUpdate || isUpdateFailed) ? 12 : 4;
+                    int primaryRetries = (isPostUpdate || isUpdateFailed) ? 20 : 4;
                     if (_httpServer.StartWithFallback(preferredPort, 10, out actualPort, out httpErr, primaryRetries)) {
                         _config.RuntimeHttpPort = actualPort;
+                        if (isPostUpdate || isUpdateFailed || actualPort != preferredPort) {
+                            AppendNetworkStartupLog(string.Format(
+                                "HttpServer ativo em :{0} (preferida :{1}, postUpdate={2}, fallback={3})",
+                                actualPort, preferredPort, isPostUpdate, actualPort != preferredPort));
+                        }
                         _discoveryService = new DiscoveryService(_config);
-                        _discoveryService.Start();
+                        int discRetries = (isPostUpdate || isUpdateFailed) ? 10 : 3;
+                        if (!_discoveryService.StartWithRetry(discRetries, 300)) {
+                            AppendNetworkStartupLog(string.Format(
+                                "Falha ao iniciar DiscoveryService na porta UDP {0}: {1}",
+                                _config.DiscoveryPort, _discoveryService.LastError ?? "erro desconhecido"));
+                            needsDiscoveryRetry = true;
+                        }
                     } else {
                         _config.RuntimeHttpPort = 0;
+                        needsNetworkRetry = true;
+                        AppendNetworkStartupLog(string.Format(
+                            "Falha ao iniciar HttpServer (preferida :{0}): {1}",
+                            preferredPort, httpErr ?? "erro desconhecido"));
                     }
+                }
+
+                if (needsNetworkRetry || needsDiscoveryRetry) {
+                    StartNetworkRecoveryWorker(preferredPort, needsNetworkRetry, needsDiscoveryRetry);
                 }
 
                 bool shouldOpenKiosk = isAutoStart || isTaskMode || isWindowed || (resumeState != null && resumeState.WasKioskOpen);
@@ -536,6 +557,65 @@ namespace VideoKioskSync {
                     }
                 } catch { }
             }
+        }
+
+        private static void AppendNetworkStartupLog(string message) {
+            try {
+                string updatesDir = Path.Combine(SyncConfig.GetConfigDirectory(), "updates");
+                if (!Directory.Exists(updatesDir)) Directory.CreateDirectory(updatesDir);
+                string logPath = Path.Combine(updatesDir, "last_self_update.log");
+                string line = DateTime.Now.ToString("HH:mm:ss.fff") + " [Net] " + message + Environment.NewLine;
+                File.AppendAllText(logPath, line, Encoding.UTF8);
+            } catch { }
+        }
+
+        private static void StartNetworkRecoveryWorker(int preferredPort, bool retryHttp, bool retryDiscovery) {
+            ThreadPool.QueueUserWorkItem(_ => {
+                bool pendingHttp = retryHttp;
+                bool pendingDisc = retryDiscovery;
+                for (int attempt = 1; attempt <= 10 && (pendingHttp || pendingDisc); attempt++) {
+                    Thread.Sleep(3000);
+                    lock (_httpServerLock) {
+                        var curApp = Application.Current;
+                        if (curApp == null || curApp.Dispatcher.HasShutdownStarted || curApp.Dispatcher.HasShutdownFinished) return;
+
+                        if (pendingHttp) {
+                            if (_httpServer != null && _httpServer.IsRunning) {
+                                pendingHttp = false;
+                            } else {
+                                if (_tlsCertificate == null) {
+                                    _tlsCertificate = TlsCertificateManager.LoadOrCreate(_config.TotemId);
+                                    _config.RuntimeCertFingerprint = TlsCertificateManager.GetSha256Fingerprint(_tlsCertificate);
+                                }
+                                int actualPort;
+                                string err;
+                                var candidate = new HttpServer(preferredPort, _router, _tlsCertificate);
+                                if (candidate.StartWithFallback(preferredPort, 10, out actualPort, out err, 2)) {
+                                    if (_httpServer != null) { try { _httpServer.Dispose(); } catch { } }
+                                    _httpServer = candidate;
+                                    _config.RuntimeHttpPort = actualPort;
+                                    pendingHttp = false;
+                                    pendingDisc = true;
+                                    AppendNetworkStartupLog(string.Format("Recuperação automática: HttpServer ativo em :{0} (tentativa {1})", actualPort, attempt));
+                                } else {
+                                    try { candidate.Dispose(); } catch { }
+                                }
+                            }
+                        }
+
+                        if (!pendingHttp && pendingDisc) {
+                            if (_discoveryService == null) {
+                                _discoveryService = new DiscoveryService(_config);
+                            }
+                            if (_discoveryService.IsRunning || _discoveryService.StartWithRetry(2, 200)) {
+                                pendingDisc = false;
+                                AppendNetworkStartupLog(string.Format("Recuperação automática: DiscoveryService ativo na porta UDP {0} (tentativa {1})", _discoveryService.BoundPort, attempt));
+                                try { _discoveryService.SendBeaconNow(); } catch { }
+                            }
+                        }
+                    }
+                }
+            });
         }
 
         private static bool HasArg(string[] args, string flag) {

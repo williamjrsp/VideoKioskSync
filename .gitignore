@@ -18,3 +18,5 @@ Android/build/
 keys/
 *.private.xml
 *.docx
+releases/
+Teste_v1.1.0/

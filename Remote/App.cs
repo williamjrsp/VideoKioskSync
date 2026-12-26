@@ -21,6 +21,23 @@ namespace VideoKioskSync.Client
             {
                 return;
             }
+            if (args != null && args.Length > 0)
+            {
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (string.Equals(args[i], "--configure-remote-firewall", StringComparison.OrdinalIgnoreCase))
+                    {
+                        int udpPort = AppInfo.DefaultDiscoveryPort;
+                        string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                        if (i + 1 < args.Length) int.TryParse(args[i + 1], out udpPort);
+                        if (i + 2 < args.Length) exePath = args[i + 2];
+                        string fwErr;
+                        bool ok = RemoteFirewallHelper.ConfigureFirewallElevated(udpPort, exePath, out fwErr);
+                        Environment.Exit(ok ? 0 : 1);
+                        return;
+                    }
+                }
+            }
             AlertLibraryStore.ConfigDirectoryProvider = ClientConfig.GetConfigDirectory;
             Theme.EnterpriseRemoteMode = true;
             Theme.Apply(ThemeKind.Dark);

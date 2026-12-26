@@ -1,0 +1,41 @@
+name: CI - Player
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'Player/**'
+      - 'Shared/**'
+      - 'build-player.rsp'
+      - 'app.manifest'
+      - 'vks.ico'
+      - '.github/workflows/ci-player.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'Player/**'
+      - 'Shared/**'
+      - 'build-player.rsp'
+      - 'app.manifest'
+      - 'vks.ico'
+      - '.github/workflows/ci-player.yml'
+  workflow_dispatch:
+
+jobs:
+  build-player:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build VideoKioskSyncPlayer.exe
+        shell: cmd
+        run: |
+          "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @build-player.rsp
+
+      - name: Upload Player artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VideoKioskSyncPlayer
+          path: VideoKioskSyncPlayer.exe
+          retention-days: 7

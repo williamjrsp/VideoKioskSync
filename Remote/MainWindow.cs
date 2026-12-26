@@ -6123,6 +6123,71 @@ namespace VideoKioskSync.Client
 
                 updCard.Child = updStack;
                 _settingsContentHost.Children.Add(updCard);
+
+                // Card: Firewall do Windows (Remote)
+                var fwCard = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
+                fwCard.Margin = new Thickness(0, 12, 0, 0);
+                var fwStack = new StackPanel();
+                var fwHeaderDock = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+                var badgeFw = UiStyles.CreateStatusBadge("Verificando...", Theme.Neutral, Theme.TextSecondary, Theme.TextMuted, 10.5, new Thickness(8, 2, 8, 2));
+                DockPanel.SetDock(badgeFw, Dock.Right);
+                fwHeaderDock.Children.Add(badgeFw);
+                fwHeaderDock.Children.Add(UiStyles.CreateSectionHeader("FIREWALL DO WINDOWS", UiStyles.IconShield, Theme.AccentLabelBrush));
+                fwStack.Children.Add(fwHeaderDock);
+
+                var lblFwDesc = new TextBlock
+                {
+                    Text = string.Format("Libera o executável do Remote e a porta UDP {0} (descoberta na rede local/VPN) no Firewall do Windows.", AppInfo.DefaultDiscoveryPort),
+                    FontSize = 11.5,
+                    Foreground = Theme.TextSecondaryBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                fwStack.Children.Add(lblFwDesc);
+
+                var btnConfigureFw = UiStyles.CreateGhostButton("Liberar Firewall", 28, UiStyles.IconShield);
+                btnConfigureFw.HorizontalAlignment = HorizontalAlignment.Left;
+                fwStack.Children.Add(btnConfigureFw);
+
+                Action refreshFwBadge = () =>
+                {
+                    Task.Run(() =>
+                    {
+                        bool configured = RemoteFirewallHelper.IsFirewallConfigured(AppInfo.DefaultDiscoveryPort);
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (_isClosing) return;
+                            if (configured)
+                            {
+                                UiStyles.UpdateStatusBadge(badgeFw, Theme.SuccessTint, Theme.Success, Theme.Success, "Liberado");
+                            }
+                            else
+                            {
+                                UiStyles.UpdateStatusBadge(badgeFw, Theme.Neutral, Theme.TextSecondary, Theme.TextMuted, "Pendente");
+                            }
+                        }));
+                    });
+                };
+                refreshFwBadge();
+
+                btnConfigureFw.Click += (s, e) =>
+                {
+                    string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                    string fwErr;
+                    if (RemoteFirewallHelper.ConfigureFirewall(AppInfo.DefaultDiscoveryPort, exePath, out fwErr))
+                    {
+                        refreshFwBadge();
+                        UiStyles.ShowThemedMessage(this, "Regras do Firewall do Windows configuradas com sucesso para o VKS Remote!", "Firewall Configurado", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        refreshFwBadge();
+                        UiStyles.ShowThemedMessage(this, "Não foi possível configurar o Firewall:\n\n" + fwErr, "Firewall", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                };
+
+                fwCard.Child = fwStack;
+                _settingsContentHost.Children.Add(fwCard);
             }
             else if (tab == "Player")
             {
@@ -7603,16 +7668,61 @@ namespace VideoKioskSync.Client
                         {
                             try
                             {
+                                int triedPort = entry.HttpPort > 0 ? entry.HttpPort : AppInfo.DefaultHttpPort;
                                 var probeCfg = new ClientConfig
                                 {
                                     LastKnownIp = entry.LastKnownIp,
-                                    HttpPort = entry.HttpPort > 0 ? entry.HttpPort : AppInfo.DefaultHttpPort,
+                                    HttpPort = triedPort,
                                     AuthToken = entry.AuthToken,
                                     CertFingerprint = entry.CertFingerprint
                                 };
                                 var probeClient = new SyncApiClient(probeCfg);
                                 string err;
                                 online = probeClient.TestConnection(out info, out err, 2000);
+
+                                // Fallback automático de porta (ex.: Player reiniciou na 48899 após ter caído para 48900 durante um update)
+                                if (!online && !_isClosing)
+                                {
+                                    var fallbackPorts = new System.Collections.Generic.List<int>();
+                                    if (triedPort != AppInfo.DefaultHttpPort) fallbackPorts.Add(AppInfo.DefaultHttpPort);
+                                    for (int delta = 1; delta <= 3; delta++)
+                                    {
+                                        int p = AppInfo.DefaultHttpPort + delta;
+                                        if (p != triedPort && p <= 65535 && !fallbackPorts.Contains(p)) fallbackPorts.Add(p);
+                                    }
+                                    for (int pi = 0; pi < fallbackPorts.Count; pi++)
+                                    {
+                                        int candidatePort = fallbackPorts[pi];
+                                        var fbCfg = new ClientConfig
+                                        {
+                                            LastKnownIp = entry.LastKnownIp,
+                                            HttpPort = candidatePort,
+                                            AuthToken = entry.AuthToken,
+                                            CertFingerprint = entry.CertFingerprint
+                                        };
+                                        var fbClient = new SyncApiClient(fbCfg);
+                                        InfoResponse fbInfo;
+                                        string fbErr;
+                                        if (fbClient.TestConnection(out fbInfo, out fbErr, 1200) && fbInfo != null)
+                                        {
+                                            bool sameId = !string.IsNullOrEmpty(entry.TotemId) &&
+                                                          string.Equals(fbInfo.TotemId, entry.TotemId, StringComparison.OrdinalIgnoreCase);
+                                            bool sameCert = string.IsNullOrEmpty(entry.TotemId) &&
+                                                            !string.IsNullOrEmpty(entry.CertFingerprint) &&
+                                                            string.Equals(fbInfo.CertFingerprint, entry.CertFingerprint, StringComparison.OrdinalIgnoreCase);
+                                            if (sameId || sameCert)
+                                            {
+                                                entry.HttpPort = candidatePort;
+                                                if (isActive && _config != null) _config.HttpPort = candidatePort;
+                                                if (_config != null) _config.Save();
+                                                info = fbInfo;
+                                                online = true;
+                                                anyChanged = true;
+                                                break;
+                                            }
+                                        }
+                                    }
+                                }
                             }
                             catch
                             {

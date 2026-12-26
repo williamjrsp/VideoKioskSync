@@ -1,0 +1,41 @@
+name: CI - Remote
+
+on:
+  push:
+    branches: [ main ]
+    paths:
+      - 'Remote/**'
+      - 'Shared/**'
+      - 'build-client.rsp'
+      - 'app.manifest'
+      - 'vks.ico'
+      - '.github/workflows/ci-remote.yml'
+  pull_request:
+    branches: [ main ]
+    paths:
+      - 'Remote/**'
+      - 'Shared/**'
+      - 'build-client.rsp'
+      - 'app.manifest'
+      - 'vks.ico'
+      - '.github/workflows/ci-remote.yml'
+  workflow_dispatch:
+
+jobs:
+  build-remote:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build VideoKioskSyncRemote.exe
+        shell: cmd
+        run: |
+          "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @build-client.rsp
+
+      - name: Upload Remote artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VideoKioskSyncRemote
+          path: VideoKioskSyncRemote.exe
+          retention-days: 7

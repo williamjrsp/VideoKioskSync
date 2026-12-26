@@ -35,6 +35,7 @@ Shared\AlertLibraryStore.cs
 Remote\App.cs
 Remote\ClientConfig.cs
 Remote\DiscoveryClient.cs
+Remote\RemoteFirewallHelper.cs
 Remote\SyncApiClient.cs
 Remote\ChimePlayer.cs
 Remote\MediaPreviewWindow.cs

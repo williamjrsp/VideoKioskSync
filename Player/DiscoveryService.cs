@@ -73,43 +73,59 @@ namespace VideoKioskSync {
         }
 
         public void Start() {
-            lock (_lock) {
-                if (_running) return;
-                LastError = null;
+            StartWithRetry(1, 0);
+        }
 
-                try {
-                    _udpListener = CreateAndBindListener();
+        public bool StartWithRetry(int maxAttempts, int delayMs) {
+            int attempts = maxAttempts > 0 ? maxAttempts : 1;
+            int waitMs = delayMs > 0 ? delayMs : 0;
 
-                    var ep = _udpListener.Client.LocalEndPoint as IPEndPoint;
-                    _boundPort = ep != null ? ep.Port : _config.DiscoveryPort;
-                    _running = true;
+            for (int attempt = 1; attempt <= attempts; attempt++) {
+                lock (_lock) {
+                    if (_running) return true;
+                    LastError = null;
 
-                    if (!_networkChangedHooked) {
-                        NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
-                        _networkChangedHooked = true;
-                    }
+                    try {
+                        _udpListener = CreateAndBindListener();
 
-                    _listenThread = new Thread(ListenLoop) {
-                        IsBackground = true,
-                        Name = "DiscoveryService_ListenThread"
-                    };
-                    _listenThread.Start();
+                        var ep = _udpListener.Client.LocalEndPoint as IPEndPoint;
+                        _boundPort = ep != null ? ep.Port : _config.DiscoveryPort;
+                        _running = true;
 
-                    _beaconTimer = new Timer(SendBeacon, null, 1000, BeaconIntervalMs);
-                } catch (Exception ex) {
-                    LastError = ex.Message;
-                    _running = false;
-                    _boundPort = 0;
-                    if (_networkChangedHooked) {
-                        try { NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged; } catch { }
-                        _networkChangedHooked = false;
-                    }
-                    if (_udpListener != null) {
-                        try { _udpListener.Close(); } catch { }
-                        _udpListener = null;
+                        if (!_networkChangedHooked) {
+                            NetworkChange.NetworkAddressChanged += OnNetworkAddressChanged;
+                            _networkChangedHooked = true;
+                        }
+
+                        _listenThread = new Thread(ListenLoop) {
+                            IsBackground = true,
+                            Name = "DiscoveryService_ListenThread"
+                        };
+                        _listenThread.Start();
+
+                        _beaconTimer = new Timer(SendBeacon, null, 1000, BeaconIntervalMs);
+                        return true;
+                    } catch (Exception ex) {
+                        LastError = ex.Message;
+                        _running = false;
+                        _boundPort = 0;
+                        if (_networkChangedHooked) {
+                            try { NetworkChange.NetworkAddressChanged -= OnNetworkAddressChanged; } catch { }
+                            _networkChangedHooked = false;
+                        }
+                        if (_udpListener != null) {
+                            try { _udpListener.Close(); } catch { }
+                            _udpListener = null;
+                        }
                     }
                 }
+
+                if (attempt < attempts && waitMs > 0) {
+                    Thread.Sleep(waitMs);
+                }
             }
+
+            return false;
         }
 
         public void SendBeaconNow() {
