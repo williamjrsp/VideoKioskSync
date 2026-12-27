@@ -1127,28 +1127,10 @@ namespace VideoKioskSync {
             bd.SetValue(Border.PaddingProperty, new TemplateBindingExtension(Control.PaddingProperty));
             bd.SetValue(Border.SnapsToDevicePixelsProperty, true);
 
-            if (Theme.EnterpriseRemoteMode) {
-                var dock = new FrameworkElementFactory(typeof(DockPanel));
-                var selBar = new FrameworkElementFactory(typeof(Border), "PART_SelBar");
-                selBar.SetValue(FrameworkElement.WidthProperty, 3.0);
-                selBar.SetValue(Border.CornerRadiusProperty, new CornerRadius(1.5));
-                selBar.SetValue(Border.BackgroundProperty, Brushes.Transparent);
-                selBar.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 1, 6, 1));
-                selBar.SetValue(DockPanel.DockProperty, Dock.Left);
-                dock.AppendChild(selBar);
-
-                var cp = new FrameworkElementFactory(typeof(ContentPresenter));
-                cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
-                cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
-                dock.AppendChild(cp);
-
-                bd.AppendChild(dock);
-            } else {
-                var cp = new FrameworkElementFactory(typeof(ContentPresenter));
-                cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
-                cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
-                bd.AppendChild(cp);
-            }
+            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
+            cp.SetValue(ContentPresenter.HorizontalAlignmentProperty, new TemplateBindingExtension(Control.HorizontalContentAlignmentProperty));
+            cp.SetValue(ContentPresenter.VerticalAlignmentProperty, VerticalAlignment.Center);
+            bd.AppendChild(cp);
 
             template.VisualTree = bd;
 
@@ -1168,7 +1150,6 @@ namespace VideoKioskSync {
             if (Theme.EnterpriseRemoteMode) {
                 selTrigger.Setters.Add(new Setter(Border.BackgroundProperty, Theme.Brush(Theme.RowSelected), "bd"));
                 selTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, Theme.Brush(Theme.IsDark ? Color.FromRgb(74, 78, 84) : Color.FromRgb(186, 192, 200)), "bd"));
-                selTrigger.Setters.Add(new Setter(Border.BackgroundProperty, Theme.Brush(Theme.IsDark ? Color.FromRgb(118, 124, 134) : Color.FromRgb(128, 136, 146)), "PART_SelBar"));
             } else if (Theme.IsDark) {
                 selTrigger.Setters.Add(new Setter(Border.BackgroundProperty, Theme.Brush(Color.FromArgb(14, 230, 235, 240)), "bd"));
                 selTrigger.Setters.Add(new Setter(Border.BorderBrushProperty, Theme.Brush(Color.FromArgb(56, 215, 224, 232)), "bd"));
