@@ -1897,15 +1897,14 @@ class MainActivity : ComponentActivity(), PlayerController {
         Button(
             onClick = onClick,
             colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = Color.White),
-            border = if (isFocused) BorderStroke(2.dp, Color(0xFF38BDF8)) else null,
+            border = if (isFocused) BorderStroke(3.dp, Color.White) else null,
             shape = RoundedCornerShape(8.dp),
             contentPadding = PaddingValues(0.dp),
             modifier = modifier
                 .height(42.dp)
                 .width(50.dp)
-                .scale(if (isFocused) 1.07f else 1f)
-                .onFocusChanged { isFocused = it.isFocused }
-                .focusable()
+                .scale(if (isFocused) 1.09f else 1f)
+                .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
         ) {
             Icon(
                 imageVector = icon,
@@ -1936,13 +1935,12 @@ class MainActivity : ComponentActivity(), PlayerController {
         Button(
             onClick = onClick,
             colors = ButtonDefaults.buttonColors(containerColor = bg, contentColor = Color.White),
-            border = if (isFocused) BorderStroke(2.dp, Color(0xFF38BDF8)) else null,
+            border = if (isFocused) BorderStroke(3.dp, Color.White) else null,
             shape = RoundedCornerShape(6.dp),
             modifier = modifier
                 .height(38.dp)
-                .scale(if (isFocused) 1.05f else 1f)
-                .onFocusChanged { isFocused = it.isFocused }
-                .focusable()
+                .scale(if (isFocused) 1.07f else 1f)
+                .onFocusChanged { isFocused = it.isFocused || it.hasFocus }
         ) {
             Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
@@ -2120,6 +2118,12 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     @Composable
     private fun PermissionsModal() {
+        val closeFocus = remember { FocusRequester() }
+        val scrollState = rememberScrollState()
+        LaunchedEffect(Unit) {
+            try { closeFocus.requestFocus() } catch (_: Exception) {}
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2135,7 +2139,9 @@ class MainActivity : ComponentActivity(), PlayerController {
                     .fillMaxWidth(0.88f)
             ) {
                 Column(
-                    modifier = Modifier.padding(24.dp),
+                    modifier = Modifier
+                        .padding(24.dp)
+                        .verticalScroll(scrollState),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
@@ -2143,11 +2149,14 @@ class MainActivity : ComponentActivity(), PlayerController {
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text("Central de Permissões", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                            Text("Conceda as permissões necessárias com 1 clique.", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                            Text("Use as setas do controle para navegar e OK para abrir.", color = Color(0xFF94A3B8), fontSize = 12.sp)
                         }
-                        TvActionButton("Fechar") { showPermissionsModal = false }
+                        Spacer(Modifier.width(12.dp))
+                        TvActionButton("Fechar", modifier = Modifier.focusRequester(closeFocus)) {
+                            showPermissionsModal = false
+                        }
                     }
                     Spacer(Modifier.height(4.dp))
                     permissionStatusesState.forEach { item ->
@@ -2174,7 +2183,9 @@ class MainActivity : ComponentActivity(), PlayerController {
                                     PermissionHelper.openPermissionSettings(this@MainActivity, item.id)
                                 }
                             } else {
-                                Text("OK", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                TvActionButton("Abrir") {
+                                    PermissionHelper.openPermissionSettings(this@MainActivity, item.id)
+                                }
                             }
                         }
                     }
@@ -2185,6 +2196,11 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     @Composable
     private fun KioskExitModal() {
+        val firstFocus = remember { FocusRequester() }
+        LaunchedEffect(Unit) {
+            try { firstFocus.requestFocus() } catch (_: Exception) {}
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -2210,7 +2226,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                         fontSize = 13.sp
                     )
                     Spacer(Modifier.height(4.dp))
-                    TvActionButton("Abrir outra Launcher", isPrimary = true) {
+                    TvActionButton("Abrir outra Launcher", isPrimary = true, modifier = Modifier.focusRequester(firstFocus)) {
                         showKioskExitModal = false
                         KioskLauncherHelper.launchAlternativeHome(this@MainActivity)
                     }

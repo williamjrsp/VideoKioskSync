@@ -17,6 +17,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import javax.net.ssl.SSLServerSocket
 import javax.net.ssl.SSLServerSocketFactory
+import javax.net.ssl.SSLSocket
 
 data class HttpRequestContext(
     val method: String,
@@ -142,6 +143,9 @@ class EmbeddedHttpServer(
     private fun handleClient(socket: Socket) {
         try {
             socket.soTimeout = 15_000
+            if (socket is SSLSocket) {
+                socket.startHandshake()
+            }
             val input = BufferedInputStream(socket.getInputStream(), 65536)
             val output = socket.getOutputStream()
 
@@ -207,7 +211,10 @@ class EmbeddedHttpServer(
                     writeBytesResponse(output, statusCode, bytes, contentType, extraHeaders)
                 }
             )
-        } catch (_: Exception) {
+        } catch (ex: Exception) {
+            try {
+                android.util.Log.w("VksHttp", "Client error (${socket.inetAddress?.hostAddress}): ${ex.javaClass.simpleName}: ${ex.message}")
+            } catch (_: Exception) {}
         } finally {
             try { socket.close() } catch (_: Exception) {}
         }

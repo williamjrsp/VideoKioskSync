@@ -32,5 +32,18 @@ class PermissionAndKioskHelperTest {
         )
         assertEquals(2, PermissionHelper.pendingCount(kiosk, isKioskMode = true))
         assertTrue(kiosk.first { it.id == PermissionItemId.DEFAULT_LAUNCHER }.requiredForKiosk)
+
+        val tv = PermissionHelper.evaluatePermissions(
+            hasStorage = true,
+            ignoringBattery = false,
+            canInstallPackages = true,
+            canDrawOverlays = true,
+            isDefaultLauncher = false,
+            isKioskMode = false,
+            isTv = true
+        )
+        assertEquals(4, tv.size)
+        assertFalse(tv.any { it.id == PermissionItemId.BATTERY_OPTIMIZATION })
+        assertEquals(0, PermissionHelper.pendingCount(tv, isKioskMode = false))
     }
 }

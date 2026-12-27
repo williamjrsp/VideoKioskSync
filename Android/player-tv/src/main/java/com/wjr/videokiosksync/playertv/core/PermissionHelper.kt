@@ -1,9 +1,11 @@
 package com.wjr.videokiosksync.playertv.core
 
 import android.Manifest
+import android.app.UiModeManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -34,44 +36,57 @@ object PermissionHelper {
         canInstallPackages: Boolean,
         canDrawOverlays: Boolean,
         isDefaultLauncher: Boolean,
-        isKioskMode: Boolean
-    ): List<PermissionStatus> = listOf(
-        PermissionStatus(
-            id = PermissionItemId.STORAGE,
-            title = "Acesso a arquivos",
-            description = "Permite usar Downloads/VKS Player e pendrive USB.",
-            granted = hasStorage
-        ),
-        PermissionStatus(
-            id = PermissionItemId.BATTERY_OPTIMIZATION,
-            title = "Ignorar otimização de bateria",
-            description = "Mantém o servidor HTTPS/UDP ativo em segundo plano.",
-            granted = ignoringBattery
-        ),
-        PermissionStatus(
-            id = PermissionItemId.UNKNOWN_SOURCES,
-            title = "Instalar apps desconhecidos",
-            description = "Necessário para aplicar atualizações OTA do APK.",
-            granted = canInstallPackages
-        ),
-        PermissionStatus(
-            id = PermissionItemId.OVERLAY,
-            title = "Exibir sobre outros apps",
-            description = "Ajuda a reabrir o player no boot em TV Boxes restritivas.",
-            granted = canDrawOverlays
-        ),
-        PermissionStatus(
-            id = PermissionItemId.DEFAULT_LAUNCHER,
-            title = "Launcher padrão (Modo Kiosk)",
-            description = if (isKioskMode) {
-                "Recomendado para o modo Kiosk iniciar direto no VKS Player."
-            } else {
-                "Opcional — ative o modo Kiosk para usar como tela inicial."
-            },
-            granted = isDefaultLauncher,
-            requiredForKiosk = isKioskMode
+        isKioskMode: Boolean,
+        isTv: Boolean = false
+    ): List<PermissionStatus> = buildList {
+        add(
+            PermissionStatus(
+                id = PermissionItemId.STORAGE,
+                title = "Acesso a arquivos",
+                description = "Permite usar Downloads/VKS Player e pendrive USB.",
+                granted = hasStorage
+            )
         )
-    )
+        if (!isTv) {
+            add(
+                PermissionStatus(
+                    id = PermissionItemId.BATTERY_OPTIMIZATION,
+                    title = "Ignorar otimização de bateria",
+                    description = "Mantém o servidor HTTPS/UDP ativo em segundo plano.",
+                    granted = ignoringBattery
+                )
+            )
+        }
+        add(
+            PermissionStatus(
+                id = PermissionItemId.UNKNOWN_SOURCES,
+                title = "Instalar apps desconhecidos",
+                description = "Necessário para aplicar atualizações OTA do APK.",
+                granted = canInstallPackages
+            )
+        )
+        add(
+            PermissionStatus(
+                id = PermissionItemId.OVERLAY,
+                title = "Exibir sobre outros apps",
+                description = "Ajuda a reabrir o player no boot em TV Boxes restritivas.",
+                granted = canDrawOverlays
+            )
+        )
+        add(
+            PermissionStatus(
+                id = PermissionItemId.DEFAULT_LAUNCHER,
+                title = "Launcher padrão (Modo Kiosk)",
+                description = if (isKioskMode) {
+                    "Recomendado para o modo Kiosk iniciar direto no VKS Player."
+                } else {
+                    "Opcional — ative o modo Kiosk para usar como tela inicial."
+                },
+                granted = isDefaultLauncher,
+                requiredForKiosk = isKioskMode
+            )
+        )
+    }
 
     fun pendingCount(items: List<PermissionStatus>, isKioskMode: Boolean): Int {
         return items.count { item ->
@@ -100,6 +115,8 @@ object PermissionHelper {
 
         val canOverlay = Settings.canDrawOverlays(context)
         val isLauncher = KioskLauncherHelper.isDefaultLauncher(context)
+        val uiMode = context.getSystemService(Context.UI_MODE_SERVICE) as? UiModeManager
+        val isTv = uiMode?.currentModeType == Configuration.UI_MODE_TYPE_TELEVISION
 
         return evaluatePermissions(
             hasStorage = hasStorage,
@@ -107,7 +124,8 @@ object PermissionHelper {
             canInstallPackages = canInstall,
             canDrawOverlays = canOverlay,
             isDefaultLauncher = isLauncher,
-            isKioskMode = isKioskMode
+            isKioskMode = isKioskMode,
+            isTv = isTv
         )
     }
 

@@ -20,7 +20,7 @@ class TlsCertificateManager private constructor(
 ) {
     companion object {
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val CERT_ALIAS = "vks_player_tls_cert"
+        private const val CERT_ALIAS = "vks_player_tls_cert_v2"
         private val lock = Any()
 
         fun loadOrCreate(totemId: String): TlsCertificateManager = synchronized(lock) {
@@ -57,15 +57,11 @@ class TlsCertificateManager private constructor(
             )
                 .setKeySize(2048)
                 .setDigests(
-                    KeyProperties.DIGEST_NONE,
                     KeyProperties.DIGEST_SHA256,
                     KeyProperties.DIGEST_SHA384,
                     KeyProperties.DIGEST_SHA512
                 )
-                .setSignaturePaddings(
-                    KeyProperties.SIGNATURE_PADDING_RSA_PKCS1,
-                    KeyProperties.SIGNATURE_PADDING_RSA_PSS
-                )
+                .setSignaturePaddings(KeyProperties.SIGNATURE_PADDING_RSA_PKCS1)
                 .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_RSA_PKCS1)
                 .setCertificateSubject(X500Principal("CN=VKS-Totem-$safeId"))
                 .setCertificateSerialNumber(BigInteger.valueOf(System.currentTimeMillis().coerceAtLeast(1L)))
