@@ -2511,7 +2511,7 @@ namespace VideoKioskSync.Client
             SetConnectionState(false, "Buscando na rede...");
             ShowOfflineBanner(true, "Buscando VKS Players na rede local...");
 
-            var foundList = await Task.Run(() => DiscoveryClient.DiscoverTotems(2500));
+            var foundList = await Task.Run(() => DiscoveryClient.DiscoverTotems(2500, AppInfo.DefaultDiscoveryPort, _config.NetworkInterfaceId));
             if (_isClosing) return;
             if (generation >= 0 && generation != _connectionGeneration) return;
 
@@ -6134,6 +6134,112 @@ namespace VideoKioskSync.Client
             }
             else if (tab == "Rede & Firewall")
             {
+                // Card: Interface de Rede e Descoberta
+                var netCard = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
+                netCard.Margin = new Thickness(0, 0, 0, 12);
+                var netStack = new StackPanel();
+                netStack.Children.Add(UiStyles.CreateSectionHeader("INTERFACE DE REDE E DESCOBERTA", UiStyles.IconMonitor, Theme.AccentLabelBrush));
+
+                var lblNetDesc = new TextBlock
+                {
+                    Text = "Escolha em qual placa de rede o VKS Remote envia a descoberta UDP. Se a placa salva for desconectada, a busca volta automaticamente para as redes físicas.",
+                    FontSize = 11.5,
+                    Foreground = Theme.TextSecondaryBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 6, 0, 10)
+                };
+                netStack.Children.Add(lblNetDesc);
+
+                var ifaceRow = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+                ifaceRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                ifaceRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                ifaceRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var cmbIface = new ComboBox
+                {
+                    Height = 28,
+                    Style = UiStyles.CreateModernComboBoxStyle()
+                };
+                var btnRefreshIfaces = UiStyles.CreateGhostButton("Atualizar", 28, UiStyles.IconRefresh);
+                bool suppressIfaceChange = false;
+                Action populateIfaces = () =>
+                {
+                    suppressIfaceChange = true;
+                    cmbIface.Items.Clear();
+                    cmbIface.Items.Add(new ComboBoxItem { Content = "Automático (todas as redes físicas)", Tag = string.Empty });
+                    cmbIface.Items.Add(new ComboBoxItem { Content = "Todas as redes (inclui VPN / virtuais)", Tag = "all" });
+                    var list = AppInfo.GetAvailableIpv4Interfaces();
+                    for (int i = 0; i < list.Count; i++)
+                    {
+                        cmbIface.Items.Add(new ComboBoxItem { Content = list[i].DisplayText, Tag = list[i].Id });
+                    }
+                    string saved = _config.NetworkInterfaceId ?? string.Empty;
+                    int idx = 0;
+                    for (int i = 0; i < cmbIface.Items.Count; i++)
+                    {
+                        var ci = cmbIface.Items[i] as ComboBoxItem;
+                        if (ci != null && string.Equals(ci.Tag as string ?? string.Empty, saved, StringComparison.OrdinalIgnoreCase))
+                        {
+                            idx = i;
+                            break;
+                        }
+                    }
+                    cmbIface.SelectedIndex = idx;
+                    suppressIfaceChange = false;
+                };
+                populateIfaces();
+
+                cmbIface.SelectionChanged += (s, ev) =>
+                {
+                    if (suppressIfaceChange) return;
+                    var ci = cmbIface.SelectedItem as ComboBoxItem;
+                    _config.NetworkInterfaceId = ci != null ? (ci.Tag as string ?? string.Empty) : string.Empty;
+                    _config.Save();
+                    ShowInlineAlert("Interface de rede de descoberta atualizada.", false, true);
+                };
+                btnRefreshIfaces.Click += (s, ev) => populateIfaces();
+
+                Grid.SetColumn(cmbIface, 0);
+                ifaceRow.Children.Add(cmbIface);
+                Grid.SetColumn(btnRefreshIfaces, 2);
+                ifaceRow.Children.Add(btnRefreshIfaces);
+                netStack.Children.Add(ifaceRow);
+
+                netStack.Children.Add(new TextBlock
+                {
+                    Text = "Sub-redes extras (opcional — CIDR, faixa ou IP:porta separados por vírgula):",
+                    FontSize = 11.5,
+                    Foreground = Theme.TextSecondaryBrush,
+                    Margin = new Thickness(0, 0, 0, 4)
+                });
+                var extraRow = new Grid();
+                extraRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                extraRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                extraRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var txtExtra = new TextBox
+                {
+                    Text = _config.ExtraScanSubnets ?? string.Empty,
+                    Height = 28,
+                    Style = UiStyles.CreateModernTextBoxStyle(),
+                    ToolTip = "Ex.: 192.168.1.0/24, 10.10.20.1-50, 192.168.2.0/24:48902"
+                };
+                var btnSaveExtra = UiStyles.CreatePrimaryButton("Salvar", 28, UiStyles.IconCheck);
+                btnSaveExtra.Click += (s, ev) =>
+                {
+                    _config.ExtraScanSubnets = (txtExtra.Text ?? string.Empty).Trim();
+                    _config.Save();
+                    ShowInlineAlert("Sub-redes extras salvas.", false, true);
+                };
+                Grid.SetColumn(txtExtra, 0);
+                extraRow.Children.Add(txtExtra);
+                Grid.SetColumn(btnSaveExtra, 2);
+                extraRow.Children.Add(btnSaveExtra);
+                netStack.Children.Add(extraRow);
+
+                netCard.Child = netStack;
+                _settingsContentHost.Children.Add(netCard);
+
                 // Card: Firewall do Windows (Remote)
                 var fwCard = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
                 var fwStack = new StackPanel();
@@ -7934,7 +8040,7 @@ namespace VideoKioskSync.Client
                 if (hasOfflineWithId && !_isClosing && (DateTime.UtcNow - _lastOfflineDiscoveryUtc).TotalSeconds >= 20)
                 {
                     _lastOfflineDiscoveryUtc = DateTime.UtcNow;
-                    var discovered = await Task.Run(() => DiscoveryClient.DiscoverTotems(1500));
+                    var discovered = await Task.Run(() => DiscoveryClient.DiscoverTotems(1500, AppInfo.DefaultDiscoveryPort, _config.NetworkInterfaceId));
                     if (!_isClosing && discovered != null && discovered.Count > 0)
                     {
                         _lastDiscoveredTotems = discovered;
@@ -8662,7 +8768,7 @@ namespace VideoKioskSync.Client
 
             try
             {
-                var found = await Task.Run(() => DiscoveryClient.DiscoverTotems(2200));
+                var found = await Task.Run(() => DiscoveryClient.DiscoverTotems(2200, AppInfo.DefaultDiscoveryPort, _config.NetworkInterfaceId));
                 if (_isClosing) return;
                 _lastDiscoveredTotems = found ?? new System.Collections.Generic.List<DiscoveredTotem>();
                 _lastOfflineDiscoveryUtc = DateTime.UtcNow;

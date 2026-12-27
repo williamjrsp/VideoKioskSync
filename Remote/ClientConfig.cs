@@ -44,6 +44,7 @@ namespace VideoKioskSync {
         public bool NotifySessionExpiring { get; set; }
         public bool NotifySound { get; set; }
         public string ExtraScanSubnets { get; set; }
+        public string NetworkInterfaceId { get; set; }
         public bool? AutoCheckUpdates { get; set; }
         public string GitHubRepo { get; set; }
         public string GitHubUpdateToken { get; set; }
@@ -64,6 +65,7 @@ namespace VideoKioskSync {
             NotifySessionExpiring = true;
             NotifySound = true;
             ExtraScanSubnets = string.Empty;
+            NetworkInterfaceId = string.Empty;
             AutoCheckUpdates = true;
             GitHubRepo = "williamjrsp/VideoKioskSync";
             GitHubUpdateToken = string.Empty;
@@ -158,6 +160,7 @@ namespace VideoKioskSync {
                 NotifySessionExpiring = NotifySessionExpiring,
                 NotifySound = NotifySound,
                 ExtraScanSubnets = ExtraScanSubnets ?? string.Empty,
+                NetworkInterfaceId = NetworkInterfaceId ?? string.Empty,
                 AutoCheckUpdates = AutoCheckUpdates != false,
                 GitHubRepo = string.IsNullOrWhiteSpace(GitHubRepo) ? "williamjrsp/VideoKioskSync" : GitHubRepo.Trim(),
                 GitHubUpdateToken = ProtectToken(GitHubUpdateToken),

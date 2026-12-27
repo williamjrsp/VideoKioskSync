@@ -261,48 +261,128 @@ namespace VideoKioskSync {
             return false;
         }
 
-        public static List<IPAddress> GetLanBroadcastAddresses(bool includeLoopback = false) {
-            var targets = new List<IPAddress>();
-            var seen = new HashSet<string>();
+        public class NetworkInterfaceOption {
+            public string Id { get; set; }
+            public string Name { get; set; }
+            public string IpAddress { get; set; }
+            public string BroadcastAddress { get; set; }
+            public bool IsVirtual { get; set; }
+            public string DisplayText {
+                get {
+                    if (string.IsNullOrEmpty(IpAddress)) return Name ?? string.Empty;
+                    return string.Format("{0} — {1}{2}", Name, IpAddress, IsVirtual ? " (VPN/Virtual)" : string.Empty);
+                }
+            }
+            public override string ToString() { return DisplayText; }
+        }
 
+        public static List<NetworkInterfaceOption> GetAvailableIpv4Interfaces() {
+            var result = new List<NetworkInterfaceOption>();
             try {
                 var allNics = NetworkInterface.GetAllNetworkInterfaces();
-                for (int pass = 0; pass < 2; pass++) {
-                    bool skipVirtual = (pass == 0);
-                    foreach (var ni in allNics) {
-                        if (ni.OperationalStatus != OperationalStatus.Up) continue;
-                        if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
-                        if (ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
-                        if (!ni.Supports(NetworkInterfaceComponent.IPv4)) continue;
-                        if (skipVirtual && IsVirtualOrTunnelInterface(ni)) continue;
+                foreach (var ni in allNics) {
+                    if (ni.OperationalStatus != OperationalStatus.Up) continue;
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
+                    if (ni.NetworkInterfaceType == NetworkInterfaceType.Tunnel) continue;
+                    if (!ni.Supports(NetworkInterfaceComponent.IPv4)) continue;
 
-                        var ipProps = ni.GetIPProperties();
-                        if (ipProps == null) continue;
+                    var ipProps = ni.GetIPProperties();
+                    if (ipProps == null) continue;
+                    bool isVirtual = IsVirtualOrTunnelInterface(ni);
 
-                        foreach (var ua in ipProps.UnicastAddresses) {
-                            if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
-                            if (IPAddress.IsLoopback(ua.Address)) continue;
+                    foreach (var ua in ipProps.UnicastAddresses) {
+                        if (ua.Address.AddressFamily != AddressFamily.InterNetwork) continue;
+                        if (IPAddress.IsLoopback(ua.Address)) continue;
 
-                            byte[] ipBytes = ua.Address.GetAddressBytes();
-                            if (IsApipaAddress(ipBytes)) continue;
+                        byte[] ipBytes = ua.Address.GetAddressBytes();
+                        if (IsApipaAddress(ipBytes)) continue;
 
-                            byte[] maskBytes = ua.IPv4Mask != null ? ua.IPv4Mask.GetAddressBytes() : new byte[] { 255, 255, 255, 0 };
-                            if (ipBytes.Length == 4 && maskBytes.Length == 4) {
-                                bool allZeroMask = maskBytes[0] == 0 && maskBytes[1] == 0 && maskBytes[2] == 0 && maskBytes[3] == 0;
-                                bool allOneMask = maskBytes[0] == 255 && maskBytes[1] == 255 && maskBytes[2] == 255 && maskBytes[3] == 255;
-                                if (allZeroMask || allOneMask) continue;
-
+                        byte[] maskBytes = ua.IPv4Mask != null ? ua.IPv4Mask.GetAddressBytes() : new byte[] { 255, 255, 255, 0 };
+                        string bcastStr = IPAddress.Broadcast.ToString();
+                        if (ipBytes.Length == 4 && maskBytes.Length == 4) {
+                            bool allZeroMask = maskBytes[0] == 0 && maskBytes[1] == 0 && maskBytes[2] == 0 && maskBytes[3] == 0;
+                            bool allOneMask = maskBytes[0] == 255 && maskBytes[1] == 255 && maskBytes[2] == 255 && maskBytes[3] == 255;
+                            if (!allZeroMask && !allOneMask) {
                                 byte[] bcast = new byte[4];
                                 for (int i = 0; i < 4; i++) {
                                     bcast[i] = (byte)(ipBytes[i] | ~maskBytes[i]);
                                 }
-                                var bcastIp = new IPAddress(bcast);
-                                string key = bcastIp.ToString();
-                                if (seen.Add(key)) targets.Add(bcastIp);
+                                bcastStr = new IPAddress(bcast).ToString();
+                            }
+                        }
+
+                        result.Add(new NetworkInterfaceOption {
+                            Id = ni.Id ?? ua.Address.ToString(),
+                            Name = string.IsNullOrWhiteSpace(ni.Name) ? (ni.Description ?? "Interface") : ni.Name,
+                            IpAddress = ua.Address.ToString(),
+                            BroadcastAddress = bcastStr,
+                            IsVirtual = isVirtual
+                        });
+                    }
+                }
+            } catch { }
+            return result;
+        }
+
+        public static IPAddress GetBindAddressForInterface(string networkInterfaceId) {
+            if (string.IsNullOrWhiteSpace(networkInterfaceId) ||
+                string.Equals(networkInterfaceId, "auto", StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(networkInterfaceId, "all", StringComparison.OrdinalIgnoreCase)) {
+                return IPAddress.Any;
+            }
+            var ifaces = GetAvailableIpv4Interfaces();
+            for (int i = 0; i < ifaces.Count; i++) {
+                if (string.Equals(ifaces[i].Id, networkInterfaceId, StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ifaces[i].IpAddress, networkInterfaceId, StringComparison.OrdinalIgnoreCase)) {
+                    IPAddress parsed;
+                    if (IPAddress.TryParse(ifaces[i].IpAddress, out parsed)) return parsed;
+                }
+            }
+            return IPAddress.Any;
+        }
+
+        public static List<IPAddress> GetLanBroadcastAddresses(bool includeLoopback = false) {
+            return GetLanBroadcastAddresses(includeLoopback, null);
+        }
+
+        public static List<IPAddress> GetLanBroadcastAddresses(bool includeLoopback, string networkInterfaceId) {
+            var targets = new List<IPAddress>();
+            var seen = new HashSet<string>();
+
+            try {
+                var allIfaces = GetAvailableIpv4Interfaces();
+                bool wantAll = string.Equals(networkInterfaceId, "all", StringComparison.OrdinalIgnoreCase);
+                bool wantSpecific = !string.IsNullOrWhiteSpace(networkInterfaceId) &&
+                    !string.Equals(networkInterfaceId, "auto", StringComparison.OrdinalIgnoreCase) &&
+                    !wantAll;
+
+                if (wantSpecific) {
+                    for (int i = 0; i < allIfaces.Count; i++) {
+                        var iface = allIfaces[i];
+                        if (string.Equals(iface.Id, networkInterfaceId, StringComparison.OrdinalIgnoreCase) ||
+                            string.Equals(iface.IpAddress, networkInterfaceId, StringComparison.OrdinalIgnoreCase)) {
+                            IPAddress bcastIp;
+                            if (IPAddress.TryParse(iface.BroadcastAddress, out bcastIp) && seen.Add(bcastIp.ToString())) {
+                                targets.Add(bcastIp);
                             }
                         }
                     }
-                    if (targets.Count > 0) break;
+                    // Se a placa salva sumiu/desconectou, faz fallback automático para físicas abaixo
+                }
+
+                if (targets.Count == 0) {
+                    for (int pass = 0; pass < 2; pass++) {
+                        bool skipVirtual = !wantAll && (pass == 0);
+                        for (int i = 0; i < allIfaces.Count; i++) {
+                            var iface = allIfaces[i];
+                            if (skipVirtual && iface.IsVirtual) continue;
+                            IPAddress bcastIp;
+                            if (IPAddress.TryParse(iface.BroadcastAddress, out bcastIp) && seen.Add(bcastIp.ToString())) {
+                                targets.Add(bcastIp);
+                            }
+                        }
+                        if (wantAll || targets.Count > 0) break;
+                    }
                 }
             } catch { }
 

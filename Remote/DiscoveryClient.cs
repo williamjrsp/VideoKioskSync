@@ -25,7 +25,7 @@ namespace VideoKioskSync {
     public static class DiscoveryClient {
         private const int SIO_UDP_CONNRESET = -1744830452;
 
-        public static List<DiscoveredTotem> DiscoverTotems(int timeoutMs = 2500, int discoveryPort = AppInfo.DefaultDiscoveryPort) {
+        public static List<DiscoveredTotem> DiscoverTotems(int timeoutMs = 2500, int discoveryPort = AppInfo.DefaultDiscoveryPort, string networkInterfaceId = null) {
             var list = new List<DiscoveredTotem>();
             var byId = new Dictionary<string, DiscoveredTotem>(StringComparer.OrdinalIgnoreCase);
             int targetPort = (discoveryPort > 0 && discoveryPort <= 65535) ? discoveryPort : AppInfo.DefaultDiscoveryPort;
@@ -37,11 +37,16 @@ namespace VideoKioskSync {
                     try {
                         udp.Client.IOControl((IOControlCode)SIO_UDP_CONNRESET, new byte[] { 0 }, null);
                     } catch { }
-                    udp.Client.Bind(new IPEndPoint(IPAddress.Any, 0));
+                    IPAddress bindIp = AppInfo.GetBindAddressForInterface(networkInterfaceId);
+                    try {
+                        udp.Client.Bind(new IPEndPoint(bindIp, 0));
+                    } catch {
+                        udp.Client.Bind(new IPEndPoint(IPAddress.Any, 0));
+                    }
                     udp.Client.ReceiveTimeout = 350;
 
                     byte[] req = Encoding.UTF8.GetBytes("DISCOVER_VIDEOKIOSK");
-                    var targets = AppInfo.GetLanBroadcastAddresses(true);
+                    var targets = AppInfo.GetLanBroadcastAddresses(true, networkInterfaceId);
                     Action sendProbes = () => {
                         foreach (var targetIp in targets) {
                             try {
@@ -310,14 +315,14 @@ namespace VideoKioskSync {
             return results;
         }
 
-        public static bool TryFindTotemByUuid(string targetTotemId, int timeoutMs, out string discoveredIp, out int port, out string totemName, int discoveryPort = AppInfo.DefaultDiscoveryPort) {
+        public static bool TryFindTotemByUuid(string targetTotemId, int timeoutMs, out string discoveredIp, out int port, out string totemName, int discoveryPort = AppInfo.DefaultDiscoveryPort, string networkInterfaceId = null) {
             discoveredIp = null;
             port = AppInfo.DefaultHttpPort;
             totemName = null;
 
             if (string.IsNullOrEmpty(targetTotemId)) return false;
 
-            var found = DiscoverTotems(timeoutMs, discoveryPort);
+            var found = DiscoverTotems(timeoutMs, discoveryPort, networkInterfaceId);
             foreach (var t in found) {
                 if (string.Equals(t.TotemId, targetTotemId, StringComparison.OrdinalIgnoreCase)) {
                     discoveredIp = t.IpAddress;

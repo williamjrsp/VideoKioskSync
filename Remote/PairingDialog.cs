@@ -28,6 +28,7 @@ namespace VideoKioskSync.Client
         private Button _btnScan;
         private Button _btnUnpairCurrent;
         private ProgressBar _progBar;
+        private ComboBox _cmbNetworkIface;
         private StackPanel _historyPanel;
         private StackPanel _totemsListPanel;
         private ClientConfig _clientConfig;
@@ -249,6 +250,41 @@ namespace VideoKioskSync.Client
 
             discoverHdr.Children.Add(UiStyles.CreateSectionHeader("DISPONÍVEIS NA REDE", UiStyles.IconMonitor, Theme.AccentLabelBrush));
             discoverStack.Children.Add(discoverHdr);
+
+            // Seletor rápido de Interface de Rede (UDP broadcast)
+            var ifaceRow = new Grid { Margin = new Thickness(0, 0, 0, 5) };
+            ifaceRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            ifaceRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            var lblIface = new TextBlock
+            {
+                Text = "Rede:",
+                FontSize = 10.5,
+                Foreground = Theme.TextSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 0)
+            };
+            ifaceRow.Children.Add(lblIface);
+            _cmbNetworkIface = new ComboBox
+            {
+                Height = 24,
+                FontSize = 10.5,
+                Style = UiStyles.CreateModernComboBoxStyle(),
+                ToolTip = "Escolha em qual placa de rede enviar a descoberta UDP"
+            };
+            PopulatePairingNetworkCombo(_cmbNetworkIface, _clientConfig != null ? _clientConfig.NetworkInterfaceId : string.Empty);
+            _cmbNetworkIface.SelectionChanged += (s, ev) =>
+            {
+                var item = _cmbNetworkIface.SelectedItem as ComboBoxItem;
+                string selectedId = item != null ? (item.Tag as string ?? string.Empty) : string.Empty;
+                if (_clientConfig != null && !string.Equals(_clientConfig.NetworkInterfaceId ?? string.Empty, selectedId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _clientConfig.NetworkInterfaceId = selectedId;
+                    try { _clientConfig.Save(); } catch { }
+                }
+            };
+            Grid.SetColumn(_cmbNetworkIface, 1);
+            ifaceRow.Children.Add(_cmbNetworkIface);
+            discoverStack.Children.Add(ifaceRow);
 
             // Sub-redes extras opcionais (varredura TCP /api/info para VLANs/VPNs/outra subnet)
             var extraScanRow = new Grid { Margin = new Thickness(0, 0, 0, 6) };
@@ -1079,6 +1115,33 @@ namespace VideoKioskSync.Client
             }
         }
 
+        private static void PopulatePairingNetworkCombo(ComboBox combo, string savedId)
+        {
+            if (combo == null) return;
+            combo.Items.Clear();
+            combo.Items.Add(new ComboBoxItem { Content = "Automático (todas as redes físicas)", Tag = string.Empty });
+            combo.Items.Add(new ComboBoxItem { Content = "Todas as redes (inclui VPN / virtuais)", Tag = "all" });
+
+            var ifaces = AppInfo.GetAvailableIpv4Interfaces();
+            for (int i = 0; i < ifaces.Count; i++)
+            {
+                combo.Items.Add(new ComboBoxItem { Content = ifaces[i].DisplayText, Tag = ifaces[i].Id });
+            }
+
+            string target = savedId ?? string.Empty;
+            int selectIdx = 0;
+            for (int i = 0; i < combo.Items.Count; i++)
+            {
+                var ci = combo.Items[i] as ComboBoxItem;
+                if (ci != null && string.Equals(ci.Tag as string ?? string.Empty, target, StringComparison.OrdinalIgnoreCase))
+                {
+                    selectIdx = i;
+                    break;
+                }
+            }
+            combo.SelectedIndex = selectIdx;
+        }
+
         private async void OnScanClick(object sender, RoutedEventArgs e)
         {
             if (_isBusy || IsCancelledOrClosed()) return;
@@ -1089,6 +1152,7 @@ namespace VideoKioskSync.Client
                 _clientConfig.ExtraScanSubnets = extraSubnets;
                 try { _clientConfig.Save(); } catch { }
             }
+            string selectedNetId = _clientConfig != null ? _clientConfig.NetworkInterfaceId : string.Empty;
 
             _lblStatus.Foreground = Theme.TextSecondaryBrush;
             _lblStatus.Text = string.IsNullOrEmpty(extraSubnets)
@@ -1100,7 +1164,7 @@ namespace VideoKioskSync.Client
             {
                 var found = await Task.Run(() =>
                 {
-                    var udpFound = DiscoveryClient.DiscoverTotems(2200) ?? new List<DiscoveredTotem>();
+                    var udpFound = DiscoveryClient.DiscoverTotems(2200, AppInfo.DefaultDiscoveryPort, selectedNetId) ?? new List<DiscoveredTotem>();
                     if (string.IsNullOrEmpty(extraSubnets)) return udpFound;
 
                     var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
