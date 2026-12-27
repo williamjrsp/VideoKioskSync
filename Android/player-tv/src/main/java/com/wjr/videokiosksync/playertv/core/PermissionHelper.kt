@@ -95,13 +95,25 @@ object PermissionHelper {
     }
 
     fun checkAll(context: Context, isKioskMode: Boolean): List<PermissionStatus> {
+        val publicWritable = com.wjr.videokiosksync.playertv.data.PlayerConfig.isDirWritable(
+            com.wjr.videokiosksync.playertv.data.PlayerConfig.publicDownloadsMediaDir()
+        )
+        val hasAllFilesScreen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(
+                Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                Uri.parse("package:${context.packageName}")
+            ).resolveActivity(context.packageManager) != null ||
+                Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).resolveActivity(context.packageManager) != null
+        } else {
+            true
+        }
         val hasStorage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
+            Environment.isExternalStorageManager() || publicWritable || !hasAllFilesScreen
         } else {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED
+            ) == PackageManager.PERMISSION_GRANTED || publicWritable
         }
 
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -136,7 +148,8 @@ object PermissionHelper {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     listOf(
                         Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION, pkgUri),
-                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
+                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION),
+                        Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
                     )
                 } else {
                     listOf(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri))
@@ -157,19 +170,29 @@ object PermissionHelper {
                 Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkgUri),
                 Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
             )
-            PermissionItemId.DEFAULT_LAUNCHER -> listOf(
-                Intent(Settings.ACTION_HOME_SETTINGS),
-                Intent(Settings.ACTION_SETTINGS)
-            )
+            PermissionItemId.DEFAULT_LAUNCHER -> {
+                KioskLauncherHelper.setKioskHomeEnabled(context, true)
+                listOf(
+                    Intent(Settings.ACTION_HOME_SETTINGS),
+                    Intent(Settings.ACTION_SETTINGS)
+                )
+            }
         }
 
         for (intent in candidates) {
             try {
+                if (intent.resolveActivity(context.packageManager) == null) continue
                 intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
                 context.startActivity(intent)
                 return
             } catch (_: Exception) {
             }
+        }
+        try {
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, pkgUri)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            context.startActivity(fallback)
+        } catch (_: Exception) {
         }
     }
 }

@@ -156,6 +156,10 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var wifiLock: WifiManager.WifiLock? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val clockFmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+    private val dateFmt = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault())
+    private var lastLanIpCheckMs = 0L
+    @Volatile private var cachedLanIp = "127.0.0.1"
     private var imageSlideRunnable: Runnable? = null
     private var statusPollRunnable: Runnable? = null
     private var pinAutoHideRunnable: Runnable? = null
@@ -455,18 +459,34 @@ class MainActivity : ComponentActivity(), PlayerController {
     private fun startStatusPollLoop() {
         val r = object : Runnable {
             override fun run() {
-                ipPortState = "${AppInfo.getLocalLanIpAddress()}:${config.effectiveHttpPort}"
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastLanIpCheckMs >= 10_000L || cachedLanIp == "127.0.0.1") {
+                    lastLanIpCheckMs = nowMs
+                    Thread {
+                        val ip = AppInfo.getLocalLanIpAddress()
+                        cachedLanIp = ip
+                        val formatted = "$ip:${config.effectiveHttpPort}"
+                        mainHandler.post {
+                            if (ipPortState != formatted) ipPortState = formatted
+                        }
+                    }.apply { isDaemon = true; start() }
+                } else {
+                    val formatted = "$cachedLanIp:${config.effectiveHttpPort}"
+                    if (ipPortState != formatted) ipPortState = formatted
+                }
+
                 refreshSessionStatusUi()
-                val now = Date()
-                clockTextState = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
-                dateTextState = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(now)
+                val now = Date(nowMs)
+                val newClock = clockFmt.format(now)
+                val newDate = dateFmt.format(now)
+                if (clockTextState != newClock) clockTextState = newClock
+                if (dateTextState != newDate) dateTextState = newDate
 
                 val prevAlert = activeAlertState
-                val ticked = alertQueue.tick()
+                val ticked = alertQueue.tick(nowMs)
                 if (ticked != prevAlert) {
                     handleActiveAlertTransition(prevAlert, ticked)
                 }
-                val nowMs = System.currentTimeMillis()
                 if (nowMs - lastScheduledAlertCheckMs >= 5_000L) {
                     lastScheduledAlertCheckMs = nowMs
                     val due = scheduledAlertStore.popDueAlerts()
@@ -483,13 +503,16 @@ class MainActivity : ComponentActivity(), PlayerController {
                 if (!currentIsImage && p != null && currentMediaPath.isNotBlank()) {
                     val posSec = (p.currentPosition.coerceAtLeast(0L)) / 1000L
                     val durSec = if (p.duration > 0L) p.duration / 1000L else 0L
-                    playbackProgressText = "${formatSeconds(posSec)} / ${formatSeconds(durSec)}"
-                    playbackProgressRatio = if (durSec > 0L) (posSec.toFloat() / durSec.toFloat()).coerceIn(0f, 1f) else 0f
+                    val newText = "${formatSeconds(posSec)} / ${formatSeconds(durSec)}"
+                    val newRatio = if (durSec > 0L) (posSec.toFloat() / durSec.toFloat()).coerceIn(0f, 1f) else 0f
+                    if (playbackProgressText != newText) playbackProgressText = newText
+                    if (kotlin.math.abs(playbackProgressRatio - newRatio) >= 0.005f) playbackProgressRatio = newRatio
                 } else {
-                    playbackProgressText = if (currentIsImage && currentMediaPath.isNotBlank()) "Imagem" else "00:00 / 00:00"
-                    playbackProgressRatio = 0f
+                    val newText = if (currentIsImage && currentMediaPath.isNotBlank()) "Imagem" else "00:00 / 00:00"
+                    if (playbackProgressText != newText) playbackProgressText = newText
+                    if (playbackProgressRatio != 0f) playbackProgressRatio = 0f
                 }
-                mainHandler.postDelayed(this, 1000L)
+                mainHandler.postDelayed(this, 1_500L)
             }
         }
         statusPollRunnable = r
@@ -964,18 +987,17 @@ class MainActivity : ComponentActivity(), PlayerController {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             if (!Environment.isExternalStorageManager() && !requestedAllFilesAccess) {
                 requestedAllFilesAccess = true
+                val appIntent = Intent(
+                    Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                    Uri.parse("package:$packageName")
+                )
+                val allIntent = Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
                 try {
-                    startActivity(
-                        Intent(
-                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
-                            Uri.parse("package:$packageName")
-                        )
-                    )
-                } catch (_: Exception) {
-                    try {
-                        startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
-                    } catch (_: Exception) {
+                    when {
+                        appIntent.resolveActivity(packageManager) != null -> startActivity(appIntent)
+                        allIntent.resolveActivity(packageManager) != null -> startActivity(allIntent)
                     }
+                } catch (_: Exception) {
                 }
             }
         } else {
@@ -2190,10 +2212,19 @@ class MainActivity : ComponentActivity(), PlayerController {
                             Spacer(Modifier.width(12.dp))
                             if (!item.granted) {
                                 TvActionButton("Conceder", isPrimary = true) {
+                                    if (item.id == com.wjr.videokiosksync.playertv.core.PermissionItemId.DEFAULT_LAUNCHER) {
+                                        config.startupMode = "Kiosk"
+                                        config.save()
+                                        startupModeState = "Kiosk"
+                                        KioskLauncherHelper.setKioskHomeEnabled(this@MainActivity, true)
+                                    }
                                     PermissionHelper.openPermissionSettings(this@MainActivity, item.id)
                                 }
                             } else {
                                 TvActionButton("Abrir") {
+                                    if (item.id == com.wjr.videokiosksync.playertv.core.PermissionItemId.DEFAULT_LAUNCHER) {
+                                        KioskLauncherHelper.setKioskHomeEnabled(this@MainActivity, true)
+                                    }
                                     PermissionHelper.openPermissionSettings(this@MainActivity, item.id)
                                 }
                             }
