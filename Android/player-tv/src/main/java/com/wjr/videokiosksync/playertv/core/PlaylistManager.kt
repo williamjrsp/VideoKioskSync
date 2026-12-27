@@ -4,10 +4,14 @@ import com.wjr.videokiosksync.playertv.AppInfo
 import com.wjr.videokiosksync.playertv.model.MediaItem
 import java.io.File
 import java.text.SimpleDateFormat
+import java.time.LocalDateTime
 import java.util.Date
 import java.util.Locale
 
-class PlaylistManager(initialFolderPath: String) {
+class PlaylistManager(
+    initialFolderPath: String,
+    private val rulesStore: PlaylistRulesStore? = null
+) {
     private val lock = Any()
     private var folderDir = File(initialFolderPath)
     private val files = mutableListOf<File>()
@@ -27,16 +31,21 @@ class PlaylistManager(initialFolderPath: String) {
         }
     }
 
+    fun reloadRules() {
+        refresh()
+    }
+
     fun refresh(preferredFilePath: String? = null) {
         synchronized(lock) {
             val prevCurrent = preferredFilePath ?: currentFile?.absolutePath
             files.clear()
             if (!folderDir.exists()) folderDir.mkdirs()
-            val list = folderDir.listFiles()
+            val rawList = folderDir.listFiles()
                 ?.filter { it.isFile && AppInfo.isMediaFile(it.name) }
-                ?.sortedBy { it.name.lowercase(Locale.getDefault()) }
                 ?: emptyList()
-            files.addAll(list)
+            val ordered = rulesStore?.applyOrder(folderDir.absolutePath, rawList)
+                ?: rawList.sortedBy { it.name.lowercase(Locale.getDefault()) }
+            files.addAll(ordered)
             currentIndex = if (files.isEmpty()) {
                 0
             } else {
@@ -69,6 +78,36 @@ class PlaylistManager(initialFolderPath: String) {
         files[currentIndex]
     }
 
+    fun nextPlayable(localNow: LocalDateTime = LocalDateTime.now()): File? = synchronized(lock) {
+        if (files.isEmpty()) return@synchronized null
+        val store = rulesStore ?: return@synchronized next()
+        val folder = folderDir.absolutePath
+        for (step in 1..files.size) {
+            val candidateIdx = (currentIndex + step) % files.size
+            val candidate = files[candidateIdx]
+            if (store.isMediaActiveAt(folder, candidate.name, localNow)) {
+                currentIndex = candidateIdx
+                return@synchronized candidate
+            }
+        }
+        null
+    }
+
+    fun previousPlayable(localNow: LocalDateTime = LocalDateTime.now()): File? = synchronized(lock) {
+        if (files.isEmpty()) return@synchronized null
+        val store = rulesStore ?: return@synchronized previous()
+        val folder = folderDir.absolutePath
+        for (step in 1..files.size) {
+            val candidateIdx = (currentIndex - step + files.size) % files.size
+            val candidate = files[candidateIdx]
+            if (store.isMediaActiveAt(folder, candidate.name, localNow)) {
+                currentIndex = candidateIdx
+                return@synchronized candidate
+            }
+        }
+        null
+    }
+
     fun selectByName(fileName: String): File? = synchronized(lock) {
         val idx = files.indexOfFirst { it.name.equals(fileName, true) || it.absolutePath.equals(fileName, true) }
         if (idx >= 0) {
@@ -77,16 +116,24 @@ class PlaylistManager(initialFolderPath: String) {
         } else null
     }
 
-    fun getMediaItems(): List<MediaItem> = synchronized(lock) {
+    fun getMediaItems(localNow: LocalDateTime = LocalDateTime.now()): List<MediaItem> = synchronized(lock) {
         val fmt = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
-        files.map { f ->
+        val folder = folderDir.absolutePath
+        files.mapIndexed { idx, f ->
+            val disabled = rulesStore?.isDisabled(folder, f.name) ?: false
+            val sched = rulesStore?.getSchedule(folder, f.name)
+            val scheduledNow = rulesStore?.isScheduleActiveAt(sched, localNow) ?: true
             MediaItem(
                 fileName = f.name,
                 filePath = f.absolutePath,
                 sizeBytes = f.length(),
                 sizeFormatted = formatBytes(f.length()),
                 lastModified = fmt.format(Date(f.lastModified())),
-                isImage = AppInfo.isImageFile(f.name)
+                isImage = AppInfo.isImageFile(f.name),
+                isDisabled = disabled,
+                orderIndex = idx,
+                schedule = sched,
+                isCurrentlyScheduled = scheduledNow
             )
         }
     }

@@ -193,7 +193,15 @@ class EmbeddedHttpServer(
                     writeJsonResponse(output, statusCode, jsonBody)
                 },
                 respondFile = { file, mimeType ->
-                    writeFileResponse(output, file, mimeType)
+                    val rangeHeader = req.header("range")
+                    if (!rangeHeader.isNullOrBlank()) {
+                        writeRangeFileResponse(output, file, mimeType, rangeHeader)
+                    } else {
+                        writeFileResponse(output, file, mimeType, acceptRanges = true)
+                    }
+                },
+                respondWithHeaders = { statusCode, jsonBody, extraHeaders ->
+                    writeJsonResponse(output, statusCode, jsonBody, extraHeaders)
                 }
             )
         } catch (_: Exception) {
@@ -239,23 +247,34 @@ class EmbeddedHttpServer(
         s
     }
 
-    private fun writeJsonResponse(output: OutputStream, statusCode: Int, jsonBody: String) {
+    private fun writeJsonResponse(
+        output: OutputStream,
+        statusCode: Int,
+        jsonBody: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
         val bytes = jsonBody.toByteArray(Charsets.UTF_8)
         val reason = when (statusCode) {
             200 -> "OK"
+            206 -> "Partial Content"
             400 -> "Bad Request"
             401 -> "Unauthorized"
             403 -> "Forbidden"
             404 -> "Not Found"
             409 -> "Conflict"
+            416 -> "Range Not Satisfiable"
             423 -> "Locked"
             429 -> "Too Many Requests"
+            507 -> "Insufficient Storage"
             else -> "Internal Server Error"
         }
         val header = buildString {
             append("HTTP/1.1 ").append(statusCode).append(' ').append(reason).append("\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")
             append("Content-Length: ").append(bytes.size).append("\r\n")
+            for ((k, v) in extraHeaders) {
+                append(k).append(": ").append(v).append("\r\n")
+            }
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.US_ASCII)
         output.write(header)
@@ -263,12 +282,18 @@ class EmbeddedHttpServer(
         output.flush()
     }
 
-    private fun writeFileResponse(output: OutputStream, file: File, mimeType: String) {
+    private fun writeFileResponse(
+        output: OutputStream,
+        file: File,
+        mimeType: String,
+        acceptRanges: Boolean = false
+    ) {
         val len = file.length()
         val header = buildString {
             append("HTTP/1.1 200 OK\r\n")
             append("Content-Type: ").append(mimeType).append("\r\n")
             append("Content-Length: ").append(len).append("\r\n")
+            if (acceptRanges) append("Accept-Ranges: bytes\r\n")
             append("Connection: close\r\n\r\n")
         }.toByteArray(Charsets.US_ASCII)
         output.write(header)
@@ -280,6 +305,86 @@ class EmbeddedHttpServer(
                 output.write(buf, 0, read)
             }
         }
+        output.flush()
+    }
+
+    private fun writeRangeFileResponse(
+        output: OutputStream,
+        file: File,
+        mimeType: String,
+        rangeHeader: String
+    ) {
+        val totalLen = file.length()
+        if (totalLen <= 0L) {
+            writeFileResponse(output, file, mimeType, acceptRanges = true)
+            return
+        }
+        val trimmed = rangeHeader.trim()
+        if (!trimmed.startsWith("bytes=", ignoreCase = true)) {
+            writeFileResponse(output, file, mimeType, acceptRanges = true)
+            return
+        }
+        val spec = trimmed.substring(6).substringBefore(',').trim()
+        val dash = spec.indexOf('-')
+        if (dash < 0) {
+            writeFileResponse(output, file, mimeType, acceptRanges = true)
+            return
+        }
+        val startStr = spec.substring(0, dash).trim()
+        val endStr = spec.substring(dash + 1).trim()
+        val start: Long
+        val end: Long
+        if (startStr.isEmpty() && endStr.isNotEmpty()) {
+            val suffix = endStr.toLongOrNull() ?: return writeRangeNotSatisfiable(output, totalLen)
+            start = (totalLen - suffix).coerceAtLeast(0L)
+            end = totalLen - 1L
+        } else {
+            start = startStr.toLongOrNull() ?: return writeRangeNotSatisfiable(output, totalLen)
+            end = if (endStr.isEmpty()) totalLen - 1L else (endStr.toLongOrNull() ?: return writeRangeNotSatisfiable(output, totalLen))
+        }
+        if (start < 0L || start >= totalLen || end < start) {
+            writeRangeNotSatisfiable(output, totalLen)
+            return
+        }
+        val effectiveEnd = minOf(end, totalLen - 1L)
+        val contentLen = effectiveEnd - start + 1L
+        val header = buildString {
+            append("HTTP/1.1 206 Partial Content\r\n")
+            append("Content-Type: ").append(mimeType).append("\r\n")
+            append("Accept-Ranges: bytes\r\n")
+            append("Content-Range: bytes ").append(start).append('-').append(effectiveEnd).append('/').append(totalLen).append("\r\n")
+            append("Content-Length: ").append(contentLen).append("\r\n")
+            append("Connection: close\r\n\r\n")
+        }.toByteArray(Charsets.US_ASCII)
+        output.write(header)
+        FileInputStream(file).use { fis ->
+            var skipped = 0L
+            while (skipped < start) {
+                val n = fis.skip(start - skipped)
+                if (n <= 0L) break
+                skipped += n
+            }
+            var remaining = contentLen
+            val buf = ByteArray(65536)
+            while (remaining > 0L) {
+                val toRead = minOf(buf.size.toLong(), remaining).toInt()
+                val read = fis.read(buf, 0, toRead)
+                if (read <= 0) break
+                output.write(buf, 0, read)
+                remaining -= read
+            }
+        }
+        output.flush()
+    }
+
+    private fun writeRangeNotSatisfiable(output: OutputStream, totalLen: Long) {
+        val header = buildString {
+            append("HTTP/1.1 416 Range Not Satisfiable\r\n")
+            append("Content-Range: bytes */").append(totalLen).append("\r\n")
+            append("Content-Length: 0\r\n")
+            append("Connection: close\r\n\r\n")
+        }.toByteArray(Charsets.US_ASCII)
+        output.write(header)
         output.flush()
     }
 

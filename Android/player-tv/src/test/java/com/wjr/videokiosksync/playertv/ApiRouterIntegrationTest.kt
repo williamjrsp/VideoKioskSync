@@ -251,6 +251,145 @@ class ApiRouterIntegrationTest {
         }
     }
 
+    @Test
+    fun stage1ParityEndpointsRangeLockoutAndStorageCheck() {
+        val tempDir = Files.createTempDirectory("vks_tv_stage1_http").toFile()
+        val mediaDir = tempDir.resolve("media").apply { mkdirs() }
+        val cfg = PlayerConfig(tempDir, mediaDir)
+        val pairing = PairingService(cfg)
+        val sm = SessionManager()
+        val rules = com.wjr.videokiosksync.playertv.core.PlaylistRulesStore(File(tempDir, "playlist_rules.json"))
+        val schedAlerts = com.wjr.videokiosksync.playertv.core.ScheduledAlertStore(File(tempDir, "scheduled_alerts.json"))
+        val alertQueue = com.wjr.videokiosksync.playertv.core.AlertQueueManager()
+        val audit = com.wjr.videokiosksync.playertv.core.AuditLogger(File(tempDir, "logs"))
+        val pl = PlaylistManager(mediaDir.absolutePath, rules)
+        var restarted = false
+        val ctrl = object : PlayerController {
+            override fun getPlaybackSnapshot() = PlaybackSnapshot(false, "", "", 0.0, 0.0, false)
+            override fun play() {}
+            override fun pause() {}
+            override fun stop() {}
+            override fun playNext() {}
+            override fun playPrevious() {}
+            override fun playFile(filePath: String) {}
+            override fun setMuted(muted: Boolean) {}
+            override fun closeKiosk() {}
+            override fun applyLoopMode(playlistMode: Boolean) {}
+            override fun applyStartupMode(startupMode: String) {}
+            override fun onFolderChanged(newFolderPath: String) {}
+            override fun onTotemRenamed(newName: String) {}
+            override fun onUploadProgress(fileName: String, percent: Int, completed: Boolean, error: String?) {}
+            override fun restartApp() { restarted = true }
+            override fun getDisplayResolution() = "1920x1080"
+        }
+
+        var simulatedFreeBytes = 1024L * 1024L * 1024L
+        val router = ApiRouter(cfg, pairing, sm, pl, ctrl, rules, schedAlerts, alertQueue, audit) { simulatedFreeBytes }
+        val server = EmbeddedHttpServer(router)
+
+        try {
+            val (port, err) = server.startWithFallback(0, 0)
+            assertTrue("Server failed: $err", port > 0)
+            cfg.runtimeHttpPort = port
+            val base = "http://127.0.0.1:$port"
+
+            // /api/info with nonce -> ProofHmac
+            val infoResp = httpRequest("GET", "$base/api/info?nonce=testnonce", null, null, null)
+            assertEquals(200, infoResp.first)
+            val infoJson = JSONObject(infoResp.second)
+            assertEquals(pairing.computeProofHmac(cfg.totemId, "testnonce"), infoJson.getString("ProofHmac"))
+
+            // Pair valid first
+            val pairResp = httpRequest("POST", "$base/api/pair", JSONObject().put("Pin", pairing.getCurrentPin()).put("ClientName", "Op1").toString(), null, null)
+            assertEquals(200, pairResp.first)
+            val token = JSONObject(pairResp.second).getString("Token")
+            val sessId = JSONObject(httpRequest("POST", "$base/api/session/acquire", "{}", token, null).second).getString("SessionId")
+
+            // HTTP 507 on upload when insufficient space
+            simulatedFreeBytes = 1024L
+            val lowSpaceUpload = httpRequest("POST", "$base/api/media/upload?filename=big.mp4", "0123456789", token, sessId)
+            assertEquals(507, lowSpaceUpload.first)
+
+            // Normal upload + HTTP Range 206
+            simulatedFreeBytes = 1024L * 1024L * 1024L
+            assertEquals(200, httpRequest("POST", "$base/api/media/upload?filename=range.mp4&overwrite=true", "ABCDEFGHIJ", token, sessId).first)
+            val rangeResp = httpRequestWithHeaders("GET", "$base/api/media/file?name=range.mp4", token, sessId, mapOf("Range" to "bytes=2-5"))
+            assertEquals(206, rangeResp.first)
+            assertEquals("CDEF", rangeResp.second)
+            assertTrue(rangeResp.third["Content-Range"].orEmpty().contains("bytes 2-5/10"))
+
+            // Trusted clients + Audit
+            val clientsResp = httpRequest("GET", "$base/api/pair/clients", null, token, sessId)
+            assertEquals(200, clientsResp.first)
+            assertEquals(1, JSONObject(clientsResp.second).getJSONArray("Clients").length())
+            val auditResp = httpRequest("GET", "$base/api/audit?limit=10", null, token, sessId)
+            assertEquals(200, auditResp.first)
+            assertTrue(JSONObject(auditResp.second).getJSONArray("Entries").length() >= 1)
+
+            // Alerts immediate + scheduled + clear
+            val alertBody = JSONObject().put("Title", "Aviso").put("Message", "Teste").put("Mode", "fullscreen").put("Severity", "critical").toString()
+            assertEquals(200, httpRequest("POST", "$base/api/control/alert", alertBody, token, sessId).first)
+            val alertsList = JSONObject(httpRequest("GET", "$base/api/control/alerts", null, token, sessId).second)
+            assertEquals("Aviso", alertsList.getJSONObject("ActiveAlert").getString("Title"))
+            assertEquals(200, httpRequest("DELETE", "$base/api/control/alert", null, token, sessId).first)
+
+            // Status complete fields
+            val statusJson = JSONObject(httpRequest("GET", "$base/api/status", null, token, sessId).second)
+            assertEquals("1920x1080", statusJson.getString("DisplayResolution"))
+            assertEquals(1, statusJson.getInt("DisplayCount"))
+
+            // Media order, toggle, schedule
+            assertEquals(200, httpRequest("POST", "$base/api/media/order", JSONObject().put("Order", org.json.JSONArray().put("range.mp4")).toString(), token, sessId).first)
+            assertEquals(200, httpRequest("POST", "$base/api/media/toggle", JSONObject().put("FileName", "range.mp4").put("Disabled", true).toString(), token, sessId).first)
+            assertEquals(200, httpRequest("POST", "$base/api/media/schedule", JSONObject().put("FileName", "range.mp4").put("Schedule", JSONObject().put("Enabled", true).put("StartTime", "08:00").put("EndTime", "18:00")).toString(), token, sessId).first)
+
+            // Restart endpoint
+            assertEquals(200, httpRequest("POST", "$base/api/control/restart", "{}", token, sessId).first)
+            assertTrue(restarted)
+
+            // Lockout HTTP 429 + Retry-After
+            repeat(5) {
+                httpRequest("POST", "$base/api/pair", JSONObject().put("Pin", "0000").toString(), null, null)
+            }
+            val lockedResp = httpRequestWithHeaders("POST", "$base/api/pair", null, null, emptyMap(), JSONObject().put("Pin", "0000").toString())
+            assertEquals(429, lockedResp.first)
+            assertEquals("120", lockedResp.third["Retry-After"])
+        } finally {
+            server.stop()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    private fun httpRequestWithHeaders(
+        method: String,
+        urlStr: String,
+        token: String?,
+        sessionId: String?,
+        extraHeaders: Map<String, String>,
+        body: String? = null
+    ): Triple<Int, String, Map<String, String>> {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = method
+            connectTimeout = 4000
+            readTimeout = 4000
+            if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
+            if (!sessionId.isNullOrBlank()) setRequestProperty("X-Session-Id", sessionId)
+            extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+            if (body != null) {
+                doOutput = true
+                val bytes = body.toByteArray(Charsets.UTF_8)
+                setFixedLengthStreamingMode(bytes.size)
+                outputStream.use { it.write(bytes) }
+            }
+        }
+        val code = conn.responseCode
+        val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+        val respBody = stream?.bufferedReader()?.readText().orEmpty()
+        val respHeaders = mutableMapOf<String, String>()
+        conn.headerFields.forEach { (k, v) -> if (k != null && v.isNotEmpty()) respHeaders[k] = v.first() }
+        return Triple(code, respBody, respHeaders)
+    }
+
     private fun httpRequest(
         method: String,
         urlStr: String,

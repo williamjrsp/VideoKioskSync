@@ -51,4 +51,46 @@ class PairingServiceTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun fixedPasswordPolicyAllowsSymbolsAndRejectsWeakPatterns() {
+        assertTrue(AppInfo.isValidFixedPassword("Vks@2026").first)
+        assertTrue(AppInfo.isValidFixedPassword("48291057").first)
+        assertFalse(AppInfo.isValidFixedPassword("12345").first)
+        assertFalse(AppInfo.isValidFixedPassword("abc123").first)
+        assertFalse(AppInfo.isValidFixedPassword("12121212").first)
+        assertFalse(AppInfo.isValidFixedPassword("11223344").first)
+        assertFalse(AppInfo.isValidFixedPassword("aaaaaa").first)
+        assertFalse(AppInfo.isValidFixedPassword("Vks 2026").first)
+    }
+
+    @Test
+    fun lockoutAfterFiveInvalidPinsAndTrustedClientManagement() {
+        val tempDir = Files.createTempDirectory("vks_tv_lock_test").toFile()
+        try {
+            val cfg = PlayerConfig(tempDir, tempDir.resolve("media"))
+            val pairing = PairingService(cfg)
+            repeat(5) {
+                val (ok, _, err) = pairing.validatePinAndPair("0000", "Bad", "10.0.0.9")
+                assertFalse(ok)
+                if (it == 4) assertNotNull(err)
+            }
+            val (lockedOk, _, lockedErr) = pairing.validatePinAndPair(pairing.getCurrentPin(), "Bad", "10.0.0.9")
+            assertFalse(lockedOk)
+            assertTrue(pairing.isLockoutError(lockedErr))
+
+            val (ok1, tok1, _) = pairing.validatePinAndPair(pairing.getCurrentPin(), "Op1", "10.0.0.10")
+            assertTrue(ok1)
+            val clients = pairing.listPairedClients(tok1)
+            assertEquals(1, clients.size)
+            assertTrue(clients[0].isCurrent)
+            assertTrue(pairing.revokeClientById(clients[0].clientId).first)
+            assertTrue(pairing.listPairedClients(tok1).isEmpty())
+
+            val hmac = pairing.computeProofHmac(cfg.totemId, "abc123")
+            assertEquals(64, hmac.length)
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

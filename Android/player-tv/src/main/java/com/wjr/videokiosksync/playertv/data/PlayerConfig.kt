@@ -8,6 +8,8 @@ import com.wjr.videokiosksync.playertv.model.PairedClientInfo
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileOutputStream
+import java.security.SecureRandom
 import java.util.UUID
 
 class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File) {
@@ -26,7 +28,14 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
     @Volatile var muted: Boolean = false
     @Volatile var startupMode: String = "Kiosk" // "Normal" ou "Kiosk"
     @Volatile var fixedPasswordHash: String = ""
-    @Volatile var imageSlideSeconds: Int = 10
+    @Volatile var discoveryProofKey: String = generateProofKey()
+    @Volatile var imageDisplaySeconds: Int = 8
+    @Volatile var imageDurations: Map<String, Int> = emptyMap()
+    @Volatile var folderHistory: List<String> = emptyList()
+    @Volatile var rotationDegrees: Int = 0
+    @Volatile var autoCheckUpdates: Boolean = true
+    @Volatile var autoInstallOffHours: Boolean = false
+    @Volatile var autoInstallTime: String = "03:00"
     @Volatile var runtimeHttpPort: Int = 0
     @Volatile var runtimeCertFingerprint: String = ""
 
@@ -36,6 +45,13 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
     val hasFixedPassword: Boolean
         get() = fixedPasswordHash.isNotBlank()
 
+    var imageSlideSeconds: Int
+        get() = imageDisplaySeconds
+        set(value) {
+            imageDisplaySeconds = value.coerceIn(AppInfo.MIN_IMAGE_DURATION_SECONDS, AppInfo.MAX_IMAGE_DURATION_SECONDS)
+        }
+
+    fun getBaseDir(): File = baseDir
     fun fallbackMediaDir(): File = defaultMediaDir
 
     init {
@@ -44,6 +60,50 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
         load()
     }
 
+    fun getImageDurationSeconds(filePathOrName: String?): Int {
+        synchronized(lock) {
+            if (!filePathOrName.isNullOrBlank()) {
+                val key = File(filePathOrName).name.lowercase()
+                val custom = imageDurations.entries.firstOrNull { it.key.lowercase() == key }?.value
+                if (custom != null && custom in AppInfo.MIN_IMAGE_DURATION_SECONDS..AppInfo.MAX_IMAGE_DURATION_SECONDS) {
+                    return custom
+                }
+            }
+            return imageDisplaySeconds.coerceIn(AppInfo.MIN_IMAGE_DURATION_SECONDS, AppInfo.MAX_IMAGE_DURATION_SECONDS)
+        }
+    }
+
+    fun updateImageDurations(updates: Map<String, Int>) {
+        synchronized(lock) {
+            val next = LinkedHashMap<String, Int>(imageDurations)
+            for ((k, v) in updates) {
+                val fname = File(k).name
+                if (fname.isBlank()) continue
+                val existingKey = next.keys.firstOrNull { it.equals(fname, ignoreCase = true) }
+                if (v <= 0) {
+                    if (existingKey != null) next.remove(existingKey)
+                } else {
+                    if (existingKey != null) next.remove(existingKey)
+                    next[fname] = v.coerceIn(AppInfo.MIN_IMAGE_DURATION_SECONDS, AppInfo.MAX_IMAGE_DURATION_SECONDS)
+                }
+            }
+            imageDurations = next
+        }
+    }
+
+    fun addFolderToHistory(path: String?) {
+        val clean = path?.trim().orEmpty()
+        if (clean.isEmpty()) return
+        synchronized(lock) {
+            val next = folderHistory.filterNot { it.equals(clean, ignoreCase = true) }.toMutableList()
+            next.add(0, clean)
+            while (next.size > 8) next.removeAt(next.lastIndex)
+            folderHistory = next
+        }
+    }
+
+    fun getFolderHistorySnapshot(): List<String> = synchronized(lock) { folderHistory.toList() }
+
     fun load() {
         synchronized(lock) {
             if (!settingsFile.exists()) {
@@ -51,7 +111,7 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                 return
             }
             try {
-                val obj = JSONObject(settingsFile.readText())
+                val obj = JSONObject(settingsFile.readText(Charsets.UTF_8))
                 totemId = optNonNullString(obj, "TotemId").ifBlank { UUID.randomUUID().toString() }
                 totemName = optNonNullString(obj, "TotemName").ifBlank { defaultDeviceName() }
                 val hp = obj.optInt("HttpPort", AppInfo.DEFAULT_HTTP_PORT)
@@ -70,11 +130,50 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                 }
                 lastVideoPath = optNonNullString(obj, "LastVideoPath")
                 playlistMode = obj.optBoolean("PlaylistMode", false)
-                loopSingle = obj.optBoolean("LoopSingle", true)
+                loopSingle = obj.optBoolean("LoopSingle", !playlistMode)
                 muted = obj.optBoolean("Muted", false)
                 startupMode = optNonNullString(obj, "StartupMode", "Kiosk").ifBlank { "Kiosk" }
                 fixedPasswordHash = optNonNullString(obj, "FixedPasswordHash")
-                imageSlideSeconds = obj.optInt("ImageSlideSeconds", 10).coerceIn(3, 300)
+                discoveryProofKey = optNonNullString(obj, "DiscoveryProofKey").ifBlank { generateProofKey() }
+                val imgSec = if (obj.has("ImageDisplaySeconds")) {
+                    obj.optInt("ImageDisplaySeconds", 8)
+                } else {
+                    obj.optInt("ImageSlideSeconds", 8)
+                }
+                imageDisplaySeconds = imgSec.coerceIn(AppInfo.MIN_IMAGE_DURATION_SECONDS, AppInfo.MAX_IMAGE_DURATION_SECONDS)
+
+                val durMap = LinkedHashMap<String, Int>()
+                val durObj = obj.optJSONObject("ImageDurations")
+                if (durObj != null) {
+                    val keys = durObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val fname = File(k).name
+                        val v = durObj.optInt(k, 0)
+                        if (fname.isNotBlank() && v > 0) {
+                            durMap[fname] = v.coerceIn(AppInfo.MIN_IMAGE_DURATION_SECONDS, AppInfo.MAX_IMAGE_DURATION_SECONDS)
+                        }
+                    }
+                }
+                imageDurations = durMap
+
+                val hist = mutableListOf<String>()
+                val histArr = obj.optJSONArray("FolderHistory")
+                if (histArr != null) {
+                    for (i in 0 until histArr.length()) {
+                        val h = histArr.optString(i, "").trim()
+                        if (h.isNotEmpty() && hist.none { it.equals(h, ignoreCase = true) }) {
+                            hist.add(h)
+                        }
+                    }
+                }
+                if (hist.isEmpty() && folderPath.isNotBlank()) hist.add(folderPath)
+                folderHistory = hist.take(8)
+
+                rotationDegrees = (obj.optInt("RotationDegrees", 0) % 360 + 360) % 360
+                autoCheckUpdates = obj.optBoolean("AutoCheckUpdates", true)
+                autoInstallOffHours = obj.optBoolean("AutoInstallOffHours", false)
+                autoInstallTime = optNonNullString(obj, "AutoInstallTime", "03:00").ifBlank { "03:00" }
             } catch (_: Exception) {
                 save()
             }
@@ -97,9 +196,21 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                     put("Muted", muted)
                     put("StartupMode", startupMode)
                     put("FixedPasswordHash", fixedPasswordHash)
-                    put("ImageSlideSeconds", imageSlideSeconds)
+                    put("DiscoveryProofKey", discoveryProofKey)
+                    put("ImageDisplaySeconds", imageDisplaySeconds)
+                    put("ImageSlideSeconds", imageDisplaySeconds)
+                    put("ImageDurations", JSONObject().apply {
+                        imageDurations.forEach { (k, v) -> put(k, v) }
+                    })
+                    put("FolderHistory", JSONArray().apply {
+                        folderHistory.forEach { put(it) }
+                    })
+                    put("RotationDegrees", rotationDegrees)
+                    put("AutoCheckUpdates", autoCheckUpdates)
+                    put("AutoInstallOffHours", autoInstallOffHours)
+                    put("AutoInstallTime", autoInstallTime)
                 }
-                settingsFile.writeText(obj.toString(2))
+                writeAtomic(settingsFile, obj.toString(2))
             } catch (_: Exception) {
             }
         }
@@ -110,7 +221,7 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
             val result = mutableListOf<PairedClientInfo>()
             if (!pairedClientsFile.exists()) return result
             try {
-                val arr = JSONArray(pairedClientsFile.readText())
+                val arr = JSONArray(pairedClientsFile.readText(Charsets.UTF_8))
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
                     result.add(PairedClientInfo.fromJson(obj))
@@ -127,13 +238,45 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                 if (!baseDir.exists()) baseDir.mkdirs()
                 val arr = JSONArray()
                 for (item in list) arr.put(item.toJson())
-                pairedClientsFile.writeText(arr.toString(2))
+                writeAtomic(pairedClientsFile, arr.toString(2))
             } catch (_: Exception) {
             }
         }
     }
 
     companion object {
+        fun writeAtomic(target: File, content: String) {
+            val dir = target.parentFile
+            if (dir != null && !dir.exists()) dir.mkdirs()
+            val tmp = File(dir, "${target.name}.tmp.${UUID.randomUUID().toString().take(8)}")
+            try {
+                FileOutputStream(tmp).use { fos ->
+                    fos.write(content.toByteArray(Charsets.UTF_8))
+                    fos.flush()
+                    try { fos.fd.sync() } catch (_: Exception) {}
+                }
+                if (target.exists()) {
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                } else {
+                    if (!tmp.renameTo(target)) {
+                        tmp.copyTo(target, overwrite = true)
+                        tmp.delete()
+                    }
+                }
+            } finally {
+                try { if (tmp.exists()) tmp.delete() } catch (_: Exception) {}
+            }
+        }
+
+        private fun generateProofKey(): String {
+            val buf = ByteArray(32)
+            SecureRandom().nextBytes(buf)
+            return buf.joinToString("") { "%02x".format(it) }
+        }
+
         fun publicDownloadsMediaDir(): File {
             val downloads = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
             return File(downloads, "VKS Player")

@@ -2,18 +2,25 @@ package com.wjr.videokiosksync.playertv.network
 
 import android.os.Environment
 import com.wjr.videokiosksync.playertv.AppInfo
+import com.wjr.videokiosksync.playertv.core.AlertQueueManager
+import com.wjr.videokiosksync.playertv.core.AuditLogger
 import com.wjr.videokiosksync.playertv.core.PairingService
 import com.wjr.videokiosksync.playertv.core.PlayerController
 import com.wjr.videokiosksync.playertv.core.PlaylistManager
+import com.wjr.videokiosksync.playertv.core.PlaylistRulesStore
+import com.wjr.videokiosksync.playertv.core.ScheduledAlertStore
 import com.wjr.videokiosksync.playertv.core.SessionManager
 import com.wjr.videokiosksync.playertv.data.PlayerConfig
+import com.wjr.videokiosksync.playertv.model.EmergencyAlertRequest
 import com.wjr.videokiosksync.playertv.model.JsonResponses
+import com.wjr.videokiosksync.playertv.model.MediaScheduleRule
 import com.wjr.videokiosksync.playertv.model.StatusResponse
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.net.URLDecoder
+import java.time.Instant
 import java.util.Locale
 
 class ApiRouter(
@@ -21,28 +28,51 @@ class ApiRouter(
     private val pairingService: PairingService,
     private val sessionManager: SessionManager,
     private val playlist: PlaylistManager,
-    private val player: PlayerController
+    private val player: PlayerController,
+    private val rulesStore: PlaylistRulesStore? = null,
+    private val scheduledAlertStore: ScheduledAlertStore? = null,
+    private val alertQueue: AlertQueueManager? = null,
+    private val auditLogger: AuditLogger? = null,
+    private val freeSpaceProvider: (File) -> Long = { dir -> dir.usableSpace }
 ) {
     fun handle(
         req: HttpRequestContext,
         respond: (Int, String) -> Unit,
-        respondFile: ((File, String) -> Unit)? = null
+        respondFile: ((File, String) -> Unit)? = null,
+        respondWithHeaders: ((Int, String, Map<String, String>) -> Unit)? = null
     ) {
+        val sendWithHeaders: (Int, String, Map<String, String>) -> Unit = { code, body, headers ->
+            if (respondWithHeaders != null) {
+                respondWithHeaders(code, body, headers)
+            } else {
+                respond(code, body)
+            }
+        }
+
         try {
             val path = req.path.trimEnd('/').ifEmpty { "/" }
 
             if (path == "/api/info" && req.method == "GET") {
+                val nonce = req.queryParams["nonce"]?.trim().orEmpty()
+                val proofHmac = if (nonce.isNotEmpty() && nonce.length <= 64 && config.discoveryProofKey.isNotBlank()) {
+                    pairingService.computeProofHmac(config.totemId, nonce)
+                } else ""
                 val obj = JSONObject().apply {
                     put("TotemId", config.totemId)
                     put("TotemName", config.totemName)
                     put("Version", AppInfo.VERSION)
                     put("HttpPort", config.effectiveHttpPort)
                     put("IsSessionActive", sessionManager.isSessionActive)
+                    put("ActiveClientName", sessionManager.activeClientName ?: JSONObject.NULL)
+                    put("ActiveClientHostname", sessionManager.activeClientHostname ?: JSONObject.NULL)
+                    put("ActiveClientIp", sessionManager.activeClientIp ?: JSONObject.NULL)
                     put("HasPairedClients", pairingService.hasPairedClients())
                     put("HasFixedPassword", config.hasFixedPassword)
+                    if (proofHmac.isNotEmpty()) put("ProofHmac", proofHmac)
                     if (config.runtimeCertFingerprint.isNotBlank()) {
                         put("CertFingerprint", config.runtimeCertFingerprint)
                     }
+                    put("ProcessInstanceId", AppInfo.PROCESS_INSTANCE_ID)
                 }
                 respond(200, obj.toString())
                 return
@@ -54,6 +84,9 @@ class ApiRouter(
                 val fixedPwd = optNonNullString(body, "FixedPassword", "fixedPassword")
                 val clientName = optNonNullString(body, "ClientName", "clientName", default = "Cliente Remoto")
                     .ifBlank { "Cliente Remoto" }
+                val clientVersion = optNonNullString(body, "ClientVersion", "clientVersion")
+                val hostname = optNonNullString(body, "Hostname", "hostname")
+                val methodLabel = if (fixedPwd.isNotBlank()) "Senha Fixa" else "PIN"
 
                 val (ok, token, err) = if (fixedPwd.isNotBlank()) {
                     pairingService.validateFixedPasswordAndPair(fixedPwd, clientName, req.remoteIp)
@@ -62,17 +95,42 @@ class ApiRouter(
                 }
 
                 if (!ok || token == null) {
-                    respond(401, JSONObject().apply {
+                    auditLogger?.log(
+                        eventType = "PAREAMENTO_FALHA",
+                        actor = clientName,
+                        ip = req.remoteIp,
+                        detail = err ?: "Falha no pareamento",
+                        result = "REJECTED",
+                        target = config.totemName,
+                        clientVersion = clientVersion,
+                        authMethod = methodLabel,
+                        hostname = hostname
+                    )
+                    val statusCode = if (pairingService.isLockoutError(err)) 429 else 401
+                    val headers = if (statusCode == 429) mapOf("Retry-After" to "120") else emptyMap()
+                    sendWithHeaders(statusCode, JSONObject().apply {
                         put("Success", false)
                         put("Error", err ?: "Falha no pareamento.")
-                    }.toString())
+                    }.toString(), headers)
                     return
                 }
+                auditLogger?.log(
+                    eventType = "PAREAMENTO_OK",
+                    actor = clientName,
+                    ip = req.remoteIp,
+                    detail = "Pareado via $methodLabel",
+                    result = "OK",
+                    target = config.totemName,
+                    clientVersion = clientVersion,
+                    authMethod = methodLabel,
+                    hostname = hostname
+                )
                 respond(200, JSONObject().apply {
                     put("Success", true)
                     put("Token", token)
                     put("TotemId", config.totemId)
                     put("TotemName", config.totemName)
+                    put("ProofKey", config.discoveryProofKey)
                     if (config.runtimeCertFingerprint.isNotBlank()) {
                         put("CertFingerprint", config.runtimeCertFingerprint)
                     }
@@ -87,6 +145,7 @@ class ApiRouter(
                 respond(401, JsonResponses.apiResponse(false, error = "Token inválido ou expirado."))
                 return
             }
+            pairingService.touchClient(authToken, req.remoteIp)
 
             if (path == "/api/session/acquire" && req.method == "POST") {
                 val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
@@ -137,6 +196,7 @@ class ApiRouter(
                     return
                 }
                 sessionManager.forceUnlock()
+                auditLogger?.log("SESSION_FORCE_UNLOCK", tokenClientName, req.remoteIp, "Desbloqueio forçado pelo Remote")
                 respond(200, JsonResponses.apiResponse(true, message = "Controle liberado."))
                 return
             }
@@ -145,7 +205,39 @@ class ApiRouter(
                 val sessId = req.header("x-session-id")
                 if (!sessId.isNullOrBlank()) sessionManager.releaseSession(sessId, authToken)
                 pairingService.revokeToken(authToken)
+                auditLogger?.log("UNPAIR", tokenClientName, req.remoteIp, "Dispositivo despareado pelo Remote")
                 respond(200, JsonResponses.apiResponse(true, message = "Pareamento removido."))
+                return
+            }
+
+            if (path == "/api/pair/clients" && req.method == "GET") {
+                val arr = JSONArray()
+                pairingService.listPairedClients(authToken).forEach { arr.put(it.toJson()) }
+                respond(200, JSONObject().put("Clients", arr).toString())
+                return
+            }
+
+            if (path.startsWith("/api/pair/clients/") && req.method == "DELETE") {
+                if (!pairingService.isPinPairedToken(authToken)) {
+                    respond(403, JsonResponses.apiResponse(false, error = "Apenas dispositivos pareados via PIN podem revogar outros dispositivos."))
+                    return
+                }
+                val clientId = path.substring("/api/pair/clients/".LengthOrEmpty()).trim('/')
+                val (revoked, revokedName) = pairingService.revokeClientById(clientId)
+                if (revoked) {
+                    auditLogger?.log("CLIENT_REVOKED", tokenClientName, req.remoteIp, "Revogado dispositivo: ${revokedName ?: clientId}")
+                    respond(200, JsonResponses.apiResponse(true, message = "Dispositivo revogado com sucesso."))
+                } else {
+                    respond(404, JsonResponses.apiResponse(false, error = "Dispositivo confiado não encontrado."))
+                }
+                return
+            }
+
+            if (path == "/api/audit" && req.method == "GET") {
+                val limit = req.queryParams["limit"]?.toIntOrNull() ?: 100
+                val arr = JSONArray()
+                auditLogger?.readRecent(limit)?.forEach { arr.put(it.toJson()) }
+                respond(200, JSONObject().put("Entries", arr).toString())
                 return
             }
 
@@ -187,9 +279,15 @@ class ApiRouter(
                 val snap = player.getPlaybackSnapshot()
                 val (remDays, expAt) = pairingService.getTokenValidity(authToken)
                 val grace = sessionManager.priorityGraceRemainingSeconds
+                val mediaDir = File(playlist.getFolderPath())
+                val freeBytes = try { freeSpaceProvider(mediaDir) } catch (_: Exception) { 0L }
+                val totalBytes = try { mediaDir.totalSpace } catch (_: Exception) { 0L }
+                val activeAlert = alertQueue?.activeAlert ?: player.getActiveAlert()
+                val scheduledCount = scheduledAlertStore?.listAll()?.size ?: 0
 
                 val status = StatusResponse(
                     isPlaying = snap.isPlaying,
+                    isKioskOpen = player.isKioskOpen(),
                     currentFile = snap.currentFile,
                     currentFileName = snap.currentFileName,
                     positionSeconds = snap.positionSeconds,
@@ -201,6 +299,7 @@ class ApiRouter(
                     loopMode = if (config.playlistMode) "playlist" else "single",
                     playlistMode = config.playlistMode,
                     loopSingle = !config.playlistMode,
+                    imageDisplaySeconds = config.imageDisplaySeconds,
                     startupMode = config.startupMode,
                     folderPath = playlist.getFolderPath(),
                     totemName = config.totemName,
@@ -216,7 +315,19 @@ class ApiRouter(
                     connectedCount = connInfo.connectedCount,
                     maxConnections = AppInfo.MAX_CONCURRENT_CONNECTIONS,
                     priorityGraceRemainingSeconds = grace,
-                    isInPriorityGrace = grace > 0
+                    isInPriorityGrace = grace > 0,
+                    hasFixedPassword = config.hasFixedPassword,
+                    canSetFixedPassword = pairingService.canTokenSetFixedPassword(authToken),
+                    diskFreeBytes = freeBytes,
+                    diskTotalBytes = totalBytes,
+                    uptimeSeconds = AppInfo.uptimeSeconds,
+                    displayCount = 1,
+                    selectedDisplayIndex = 0,
+                    displayResolution = player.getDisplayResolution(),
+                    folderEmptyWarning = playlist.count == 0,
+                    activeAlertTitle = activeAlert?.title,
+                    activeAlertMode = activeAlert?.mode,
+                    scheduledAlertCount = scheduledCount
                 )
                 respond(200, status.toJson().toString())
                 return
@@ -224,24 +335,75 @@ class ApiRouter(
 
             if (path == "/api/config" && req.method == "GET") {
                 sessionManager.heartbeatIfOwner(reqSessionId, authToken, cNameHdr, cHost, req.remoteIp)
+                val durObj = JSONObject().apply { config.imageDurations.forEach { (k, v) -> put(k, v) } }
                 val obj = JSONObject().apply {
                     put("TotemId", config.totemId)
                     put("TotemName", config.totemName)
                     put("StartupMode", config.startupMode)
                     put("PlaylistMode", config.playlistMode)
                     put("LoopSingle", !config.playlistMode)
+                    put("ImageDisplaySeconds", config.imageDisplaySeconds)
+                    put("ImageDurations", durObj)
                     put("Muted", config.muted)
                     put("FolderPath", playlist.getFolderPath())
                     put("LastVideoPath", config.lastVideoPath)
+                    put("TargetDisplayIndex", 0)
+                    put("AutoCheckUpdates", config.autoCheckUpdates)
+                    put("AutoInstallOffHours", config.autoInstallOffHours)
+                    put("AutoInstallTime", config.autoInstallTime)
                 }
                 respond(200, obj.toString())
+                return
+            }
+
+            if (path == "/api/config/updates" && req.method == "GET") {
+                respond(200, JSONObject().apply {
+                    put("Success", true)
+                    put("AutoCheckUpdates", config.autoCheckUpdates)
+                    put("AutoInstallOffHours", config.autoInstallOffHours)
+                    put("AutoInstallTime", config.autoInstallTime)
+                }.toString())
+                return
+            }
+
+            if (path == "/api/displays" && req.method == "GET") {
+                val res = player.getDisplayResolution()
+                val parts = res.split('x', 'X')
+                val w = parts.getOrNull(0)?.trim()?.toIntOrNull() ?: 1920
+                val h = parts.getOrNull(1)?.trim()?.toIntOrNull() ?: 1080
+                val display = JSONObject().apply {
+                    put("Index", 0)
+                    put("DeviceName", "DISPLAY0")
+                    put("FriendlyName", config.totemName)
+                    put("IsPrimary", true)
+                    put("Width", w)
+                    put("Height", h)
+                    put("X", 0)
+                    put("Y", 0)
+                }
+                respond(200, JSONObject().apply {
+                    put("SelectedDisplayIndex", 0)
+                    put("Displays", JSONArray().put(display))
+                }.toString())
+                return
+            }
+
+            if (path == "/api/control/alerts" && req.method == "GET") {
+                val active = alertQueue?.activeAlert ?: player.getActiveAlert()
+                val scheduled = scheduledAlertStore?.listAll() ?: emptyList()
+                val queued = alertQueue?.queuedAlerts() ?: player.getQueuedAlerts()
+                respond(200, JSONObject().apply {
+                    put("ActiveAlert", active?.toJson() ?: JSONObject.NULL)
+                    put("ScheduledAlerts", JSONArray().apply { scheduled.forEach { put(it.toJson()) } })
+                    put("QueuedAlerts", JSONArray().apply { queued.forEach { put(it.toJson()) } })
+                }.toString())
                 return
             }
 
             if (path == "/api/media" && req.method == "GET") {
                 sessionManager.heartbeatIfOwner(reqSessionId, authToken, cNameHdr, cHost, req.remoteIp)
                 playlist.refresh()
-                respond(200, JsonResponses.mediaList(playlist.getMediaItems(), playlist.getFolderPath()))
+                respond(200, JsonResponses.mediaList(playlist.getMediaItems(), playlist.getFolderPath(), config.getFolderHistorySnapshot()))
                 return
             }
 
@@ -271,6 +433,7 @@ class ApiRouter(
                 respond(200, JSONObject().apply {
                     put("Success", true)
                     put("FolderPath", playlist.getFolderPath())
+                    put("FolderHistory", JSONArray().apply { config.getFolderHistorySnapshot().forEach { put(it) } })
                 }.toString())
                 return
             }
@@ -285,13 +448,14 @@ class ApiRouter(
                 path == "/api/totem/rename" && req.method == "POST" -> {
                     val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
                     val newName = optNonNullString(body, "NewName", "newName").trim()
-                    if (newName.isEmpty()) {
-                        respond(400, JsonResponses.apiResponse(false, error = "Nome inválido."))
+                    if (newName.isEmpty() || newName.length > 64) {
+                        respond(400, JsonResponses.apiResponse(false, error = "Nome inválido (máx. 64 caracteres)."))
                         return
                     }
                     config.totemName = newName
                     config.save()
                     player.onTotemRenamed(newName)
+                    auditLogger?.log("TOTEM_RENAME", tokenClientName, req.remoteIp, "Renomeado para: $newName")
                     respond(200, JsonResponses.apiResponse(true, message = "Nome atualizado."))
                 }
 
@@ -313,6 +477,41 @@ class ApiRouter(
                     config.save()
                     player.applyLoopMode(pMode)
                     respond(200, JsonResponses.apiResponse(true, message = "Modo de repetição atualizado."))
+                }
+
+                path == "/api/config/image-duration" && req.method == "POST" -> {
+                    val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
+                    if (body.has("ImageDisplaySeconds")) {
+                        config.imageDisplaySeconds = body.optInt("ImageDisplaySeconds", config.imageDisplaySeconds)
+                            .coerceIn(AppInfo.MIN_IMAGE_DURATION_SECONDS, AppInfo.MAX_IMAGE_DURATION_SECONDS)
+                    }
+                    val mapObj = body.optJSONObject("ImageDurations")
+                    if (mapObj != null) {
+                        val updates = LinkedHashMap<String, Int>()
+                        val keys = mapObj.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            updates[k] = mapObj.optInt(k, 0)
+                        }
+                        config.updateImageDurations(updates)
+                    }
+                    config.save()
+                    respond(200, JsonResponses.apiResponse(true, message = "Duração de imagem atualizada."))
+                }
+
+                path == "/api/config/updates" && req.method == "POST" -> {
+                    val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
+                    config.autoCheckUpdates = body.optBoolean("AutoCheckUpdates", config.autoCheckUpdates)
+                    config.autoInstallOffHours = body.optBoolean("AutoInstallOffHours", config.autoInstallOffHours)
+                    val time = optNonNullString(body, "AutoInstallTime", "autoInstallTime", default = config.autoInstallTime)
+                    if (time.matches(Regex("^\\d{2}:\\d{2}$"))) config.autoInstallTime = time
+                    config.save()
+                    respond(200, JSONObject().apply {
+                        put("Success", true)
+                        put("AutoCheckUpdates", config.autoCheckUpdates)
+                        put("AutoInstallOffHours", config.autoInstallOffHours)
+                        put("AutoInstallTime", config.autoInstallTime)
+                    }.toString())
                 }
 
                 path == "/api/folder/browse" && req.method == "GET" -> {
@@ -340,7 +539,7 @@ class ApiRouter(
                         put("CurrentPath", dir.absolutePath)
                         put("ParentPath", parentSafe?.absolutePath ?: JSONObject.NULL)
                         put("Directories", subdirs)
-                        put("FolderHistory", JSONArray().put(playlist.getFolderPath()))
+                        put("FolderHistory", JSONArray().apply { config.getFolderHistorySnapshot().forEach { put(it) } })
                     }.toString())
                 }
 
@@ -361,14 +560,57 @@ class ApiRouter(
                         return
                     }
                     config.folderPath = target.absolutePath
+                    config.addFolderToHistory(target.absolutePath)
                     config.save()
                     playlist.setFolder(target.absolutePath)
                     player.onFolderChanged(target.absolutePath)
                     respond(200, JsonResponses.apiResponse(true, message = "Pasta alterada."))
                 }
 
+                path == "/api/media/order" && req.method == "POST" -> {
+                    val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
+                    val arr = body.optJSONArray("Order") ?: body.optJSONArray("order") ?: JSONArray()
+                    val order = (0 until arr.length()).mapNotNull { arr.optString(it, "").takeIf { s -> s.isNotBlank() } }
+                    rulesStore?.setOrder(playlist.getFolderPath(), order)
+                    playlist.reloadRules()
+                    player.reloadPlaylistRules()
+                    respond(200, JsonResponses.apiResponse(true, message = "Ordem da playlist atualizada."))
+                }
+
+                path == "/api/media/toggle" && req.method == "POST" -> {
+                    val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
+                    val fileName = optNonNullString(body, "FileName", "fileName")
+                    val disabled = body.optBoolean("Disabled", body.optBoolean("disabled", false))
+                    if (fileName.isBlank()) {
+                        respond(400, JsonResponses.apiResponse(false, error = "Nome do arquivo obrigatório."))
+                        return
+                    }
+                    rulesStore?.setDisabled(playlist.getFolderPath(), fileName, disabled)
+                    playlist.reloadRules()
+                    player.reloadPlaylistRules()
+                    respond(200, JsonResponses.apiResponse(true, message = "Status da mídia atualizado."))
+                }
+
+                path == "/api/media/schedule" && req.method == "POST" -> {
+                    val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
+                    val fileName = optNonNullString(body, "FileName", "fileName")
+                    if (fileName.isBlank()) {
+                        respond(400, JsonResponses.apiResponse(false, error = "Nome do arquivo obrigatório."))
+                        return
+                    }
+                    val rule = if (body.isNull("Schedule") && body.isNull("schedule")) {
+                        null
+                    } else {
+                        MediaScheduleRule.fromJson(body.optJSONObject("Schedule") ?: body.optJSONObject("schedule"))
+                    }
+                    rulesStore?.setSchedule(playlist.getFolderPath(), fileName, rule)
+                    playlist.reloadRules()
+                    player.reloadPlaylistRules()
+                    respond(200, JsonResponses.apiResponse(true, message = "Agendamento salvo."))
+                }
+
                 path == "/api/media/upload" && req.method == "POST" -> {
-                    handleUpload(req, respond)
+                    handleUpload(req, respond, tokenClientName)
                 }
 
                 path.startsWith("/api/media/") && req.method == "DELETE" -> {
@@ -389,7 +631,30 @@ class ApiRouter(
                         return
                     }
                     playlist.refresh()
+                    auditLogger?.log("MEDIA_DELETE", tokenClientName, req.remoteIp, "Excluído: $safeName", target = safeName)
                     respond(200, JsonResponses.apiResponse(true, message = "Arquivo apagado."))
+                }
+
+                path == "/api/control/alert" && req.method == "POST" -> {
+                    handlePostAlert(req, respond, tokenClientName)
+                }
+
+                path == "/api/control/alert" && req.method == "DELETE" -> {
+                    alertQueue?.clearActive()
+                    player.clearEmergencyAlert()
+                    auditLogger?.log("ALERT_CLEAR", tokenClientName, req.remoteIp, "Alerta ativo encerrado")
+                    respond(200, JsonResponses.apiResponse(true, message = "Alerta encerrado."))
+                }
+
+                path.startsWith("/api/control/alerts/") && req.method == "DELETE" -> {
+                    val alertId = path.substring("/api/control/alerts/".length).trim('/')
+                    val removed = scheduledAlertStore?.remove(alertId) ?: false
+                    if (removed) {
+                        auditLogger?.log("ALERT_SCHEDULE_CANCEL", tokenClientName, req.remoteIp, "Agendamento cancelado: $alertId")
+                        respond(200, JsonResponses.apiResponse(true, message = "Agendamento cancelado."))
+                    } else {
+                        respond(404, JsonResponses.apiResponse(false, error = "Alerta agendado não encontrado."))
+                    }
                 }
 
                 path == "/api/control/play" && req.method == "POST" -> {
@@ -445,6 +710,22 @@ class ApiRouter(
                     respond(200, JsonResponses.apiResponse(true, message = "Tela cheia fechada."))
                 }
 
+                path == "/api/control/open-kiosk" && req.method == "POST" -> {
+                    player.play()
+                    respond(200, JsonResponses.apiResponse(true, message = "Tela cheia aberta."))
+                }
+
+                path == "/api/control/open-standby" && req.method == "POST" -> {
+                    player.openStandby()
+                    respond(200, JsonResponses.apiResponse(true, message = "Modo de espera aberto."))
+                }
+
+                path == "/api/control/restart" && req.method == "POST" -> {
+                    auditLogger?.log("APP_RESTART", tokenClientName, req.remoteIp, "Reinício remoto solicitado")
+                    respond(200, JsonResponses.apiResponse(true, message = "Reiniciando VKS Player TV..."))
+                    player.restartApp()
+                }
+
                 else -> respond(404, JsonResponses.apiResponse(false, error = "Rota não encontrada."))
             }
         } catch (ex: Exception) {
@@ -452,7 +733,54 @@ class ApiRouter(
         }
     }
 
-    private fun handleUpload(req: HttpRequestContext, respond: (Int, String) -> Unit) {
+    private fun handlePostAlert(
+        req: HttpRequestContext,
+        respond: (Int, String) -> Unit,
+        actor: String?
+    ) {
+        val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
+        val alert = EmergencyAlertRequest.fromJson(body)
+        if (alert.title.isBlank() && alert.message.isBlank()) {
+            respond(400, JsonResponses.apiResponse(false, error = "Informe o título ou a mensagem do aviso."))
+            return
+        }
+        if (alert.title.length > 200) {
+            respond(400, JsonResponses.apiResponse(false, error = "Título muito longo (máximo 200 caracteres)."))
+            return
+        }
+        if (alert.message.length > 2000) {
+            respond(400, JsonResponses.apiResponse(false, error = "Mensagem muito longa (máximo 2000 caracteres)."))
+            return
+        }
+        if (alert.tags.size > 20) {
+            respond(400, JsonResponses.apiResponse(false, error = "Máximo de 20 tags por aviso."))
+            return
+        }
+
+        val scheduledUtc = ScheduledAlertStore.tryParseUtc(alert.scheduledStartUtc)
+        if (scheduledUtc != null && scheduledUtc.isAfter(Instant.now().plusSeconds(2))) {
+            val store = scheduledAlertStore
+            if (store == null) {
+                respond(500, JsonResponses.apiResponse(false, error = "Armazenamento de agendamentos indisponível."))
+                return
+            }
+            val (ok, err) = store.addOrUpdate(alert)
+            if (!ok) {
+                respond(400, JsonResponses.apiResponse(false, error = err ?: "Erro ao agendar aviso."))
+                return
+            }
+            auditLogger?.log("ALERT_SCHEDULED", actor, req.remoteIp, "Aviso agendado: ${alert.title}", target = alert.mode)
+            respond(200, JsonResponses.apiResponse(true, message = "Aviso agendado com sucesso."))
+            return
+        }
+
+        val active = alertQueue?.enqueue(alert) ?: alert
+        player.showEmergencyAlert(active)
+        auditLogger?.log("ALERT_SENT", actor, req.remoteIp, "Aviso exibido: ${alert.title}", target = alert.mode)
+        respond(200, JsonResponses.apiResponse(true, message = "Alerta exibido com sucesso."))
+    }
+
+    private fun handleUpload(req: HttpRequestContext, respond: (Int, String) -> Unit, actor: String?) {
         val rawName = req.queryParams["filename"] ?: ""
         val safeName = File(rawName).name.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
         if (safeName.isBlank() || !AppInfo.isMediaFile(safeName)) {
@@ -475,6 +803,16 @@ class ApiRouter(
         }
         if (!dir.exists()) dir.mkdirs()
 
+        val total = req.contentLength
+        if (total > 0L) {
+            val available = try { freeSpaceProvider(dir) } catch (_: Exception) { Long.MAX_VALUE }
+            val required = total + AppInfo.UPLOAD_MIN_FREE_BYTES
+            if (available < required) {
+                respond(507, JsonResponses.apiResponse(false, error = "Espaço insuficiente no armazenamento para receber o arquivo (margem mínima de 256 MB)."))
+                return
+            }
+        }
+
         var dest = File(dir, safeName)
         if (!overwrite && dest.exists()) {
             val dot = safeName.lastIndexOf('.')
@@ -488,7 +826,6 @@ class ApiRouter(
         }
 
         val tempFile = File(dir, "${dest.name}.part")
-        val total = req.contentLength
         var received = 0L
         var lastPct = -1
 
@@ -518,6 +855,7 @@ class ApiRouter(
             }
             playlist.refresh(dest.absolutePath)
             player.onUploadProgress(dest.name, 100, true, null)
+            auditLogger?.log("MEDIA_UPLOAD", actor, req.remoteIp, "Arquivo recebido: ${dest.name}", target = dest.name, sizeBytes = received)
 
             if (playImmediately) {
                 config.lastVideoPath = dest.absolutePath
@@ -529,11 +867,12 @@ class ApiRouter(
         } catch (ex: Exception) {
             try { tempFile.delete() } catch (_: Exception) {}
             val detail = "${ex.javaClass.simpleName}: ${ex.message ?: "Erro ao salvar arquivo."} (${dir.absolutePath})"
-            android.util.Log.e("VksApiRouter", "Upload failed: $detail", ex)
             player.onUploadProgress(dest.name, 0, false, detail)
             respond(500, JsonResponses.apiResponse(false, error = detail))
         }
     }
+
+    private fun String.LengthOrEmpty(): Int = this.length
 
     private fun optNonNullString(obj: JSONObject, vararg keys: String, default: String = ""): String {
         for (key in keys) {

@@ -6,8 +6,8 @@ import java.net.NetworkInterface
 object AppInfo {
     const val PRODUCT_NAME = "VideoKioskSync"
     const val PLAYER_TITLE = "VideoKioskSync Player TV"
-    const val VERSION = "1.0.0"
-    const val DISPLAY_VERSION = "v1.0"
+    const val VERSION = "1.1.5.271226"
+    const val DISPLAY_VERSION = "v1.1.5.1226"
 
     const val DEFAULT_HTTP_PORT = 48899
     const val DEFAULT_DISCOVERY_PORT = 48898
@@ -16,11 +16,21 @@ object AppInfo {
     const val CONNECTION_LIVENESS_TIMEOUT_SECONDS = 30
     const val HEARTBEAT_INTERVAL_SECONDS = 1
     const val PIN_LENGTH = 4
-    const val FIXED_PASSWORD_LENGTH = 8
+    const val FIXED_PASSWORD_MIN_LENGTH = 6
+    const val FIXED_PASSWORD_MAX_LENGTH = 12
+    const val FIXED_PASSWORD_LENGTH = FIXED_PASSWORD_MAX_LENGTH
+    const val MIN_IMAGE_DURATION_SECONDS = 5
+    const val MAX_IMAGE_DURATION_SECONDS = 45
+    const val UPLOAD_MIN_FREE_BYTES = 256L * 1024L * 1024L
     const val PIN_TOKEN_VALIDITY_DAYS = 30
     const val FIXED_PASSWORD_TOKEN_VALIDITY_DAYS = 90
     const val TOKEN_VALIDITY_DAYS = FIXED_PASSWORD_TOKEN_VALIDITY_DAYS
     const val MAX_CONCURRENT_CONNECTIONS = 3
+
+    val PROCESS_INSTANCE_ID: String = java.util.UUID.randomUUID().toString().replace("-", "")
+    private val processStartMs: Long = System.currentTimeMillis()
+    val uptimeSeconds: Long
+        get() = ((System.currentTimeMillis() - processStartMs) / 1000L).coerceAtLeast(0L)
 
     val SUPPORTED_VIDEO_EXTENSIONS = setOf(".mp4", ".m4v", ".wmv", ".avi", ".mov", ".mkv", ".webm")
     val SUPPORTED_IMAGE_EXTENSIONS = setOf(".jpg", ".jpeg", ".png", ".bmp", ".gif", ".webp")
@@ -57,33 +67,63 @@ object AppInfo {
     }
 
     fun isValidFixedPassword(password: String?): Pair<Boolean, String?> {
-        if (password.isNullOrBlank()) {
-            return false to "A senha fixa deve ter exatamente $FIXED_PASSWORD_LENGTH dígitos numéricos."
+        if (password.isNullOrEmpty()) {
+            return false to "Informe uma senha fixa de $FIXED_PASSWORD_MIN_LENGTH a $FIXED_PASSWORD_MAX_LENGTH caracteres."
         }
-        val clean = password.trim()
-        if (clean.length != FIXED_PASSWORD_LENGTH || !clean.all { it.isDigit() }) {
-            return false to "A senha fixa deve conter exatamente $FIXED_PASSWORD_LENGTH dígitos numéricos (0-9)."
+        val p = password.trim()
+        if (p.length < FIXED_PASSWORD_MIN_LENGTH || p.length > FIXED_PASSWORD_MAX_LENGTH) {
+            return false to "A senha deve ter entre $FIXED_PASSWORD_MIN_LENGTH e $FIXED_PASSWORD_MAX_LENGTH caracteres."
         }
-        if (clean.all { it == clean[0] }) {
-            return false to "Senha muito fraca: não use todos os dígitos iguais."
+        val allowedSymbols = "@#\$%_-=!.*+?&"
+        for (c in p) {
+            val isAsciiLetter = (c in 'a'..'z') || (c in 'A'..'Z')
+            val isDigit = c in '0'..'9'
+            val isAllowedSymbol = allowedSymbols.indexOf(c) >= 0
+            if (!isAsciiLetter && !isDigit && !isAllowedSymbol) {
+                return false to "Use apenas letras, números e caracteres especiais permitidos (@#\$%_-=!.*+?&)."
+            }
         }
-        var asc = true
-        var desc = true
-        for (i in 1 until clean.length) {
-            if (clean[i] - clean[i - 1] != 1) asc = false
-            if (clean[i - 1] - clean[i] != 1) desc = false
+        if (p.all { it.lowercaseChar() == p[0].lowercaseChar() }) {
+            return false to "Senha muito frágil: não use todos os caracteres iguais."
         }
-        if (asc || desc) {
-            return false to "Senha muito fraca: não use sequências numéricas (ex.: 12345678)."
+        for (i in 0..p.length - 3) {
+            val c0 = p[i].lowercaseChar()
+            val c1 = p[i + 1].lowercaseChar()
+            val c2 = p[i + 2].lowercaseChar()
+            val allDigits = c0.isDigit() && c1.isDigit() && c2.isDigit()
+            val allLetters = (c0 in 'a'..'z') && (c1 in 'a'..'z') && (c2 in 'a'..'z')
+            if (allDigits || allLetters) {
+                if ((c1 == c0 + 1 && c2 == c1 + 1) || (c1 == c0 - 1 && c2 == c1 - 1)) {
+                    return false to "A senha não pode conter mais de 2 números ou letras sequenciais (ex.: 123, abc)."
+                }
+            }
         }
-        if (clean.substring(0, 2) == clean.substring(2, 4) &&
-            clean.substring(2, 4) == clean.substring(4, 6) &&
-            clean.substring(4, 6) == clean.substring(6, 8)
-        ) {
-            return false to "Senha muito fraca: não use blocos repetidos (ex.: 12121212)."
+        for (period in 1..p.length / 2) {
+            if (p.length % period != 0) continue
+            var repeating = true
+            for (i in period until p.length) {
+                if (p[i].lowercaseChar() != p[i % period].lowercaseChar()) {
+                    repeating = false
+                    break
+                }
+            }
+            if (repeating) {
+                return false to "Senha muito frágil: não use padrões ou blocos repetidos (ex.: 12121212)."
+            }
         }
-        if (clean[0] == clean[1] && clean[2] == clean[3] && clean[4] == clean[5] && clean[6] == clean[7]) {
-            return false to "Senha muito fraca: não use pares repetidos (ex.: 11223344)."
+        if (p.length % 2 == 0) {
+            var allPairs = true
+            var i = 0
+            while (i < p.length) {
+                if (p[i].lowercaseChar() != p[i + 1].lowercaseChar()) {
+                    allPairs = false
+                    break
+                }
+                i += 2
+            }
+            if (allPairs) {
+                return false to "Senha muito frágil: não use apenas pares de caracteres repetidos (ex.: 11223344)."
+            }
         }
         return true to null
     }

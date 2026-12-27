@@ -3,6 +3,7 @@ package com.wjr.videokiosksync.playertv.core
 import com.wjr.videokiosksync.playertv.AppInfo
 import com.wjr.videokiosksync.playertv.data.PlayerConfig
 import com.wjr.videokiosksync.playertv.model.PairedClientInfo
+import com.wjr.videokiosksync.playertv.model.TrustedClientSummary
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.text.SimpleDateFormat
@@ -10,8 +11,10 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.CopyOnWriteArrayList
+import javax.crypto.Mac
 import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.PBEKeySpec
+import javax.crypto.spec.SecretKeySpec
 import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
@@ -109,7 +112,7 @@ class PairingService(private val config: PlayerConfig) {
             }
 
             resetIpFailure(remoteIp)
-            val token = issueToken(clientName, pairedViaPin = true)
+            val token = issueToken(clientName, pairedViaPin = true, remoteIp = remoteIp)
             generateNewPin()
             return Triple(true, token, null)
         }
@@ -153,7 +156,7 @@ class PairingService(private val config: PlayerConfig) {
             }
 
             resetIpFailure(remoteIp)
-            val token = issueToken(clientName, pairedViaPin = false)
+            val token = issueToken(clientName, pairedViaPin = false, remoteIp = remoteIp)
             return Triple(true, token, null)
         }
     }
@@ -290,6 +293,65 @@ class PairingService(private val config: PlayerConfig) {
         }
     }
 
+    fun isLockoutError(error: String?): Boolean {
+        return !error.isNullOrBlank() && error.contains("Muitas tentativas", ignoreCase = true)
+    }
+
+    fun computeProofHmac(totemId: String, nonce: String): String {
+        val keyBytes = config.discoveryProofKey.toByteArray(Charsets.UTF_8)
+        val mac = Mac.getInstance("HmacSHA256")
+        mac.init(SecretKeySpec(keyBytes, "HmacSHA256"))
+        return mac.doFinal("$totemId:$nonce".toByteArray(Charsets.UTF_8)).toHex()
+    }
+
+    fun listPairedClients(currentToken: String?): List<TrustedClientSummary> {
+        synchronized(lock) {
+            val list = loadActiveClients(saveIfModified = true)
+            return list.map { item ->
+                val isCurrent = !currentToken.isNullOrBlank() && matchesStoredToken(currentToken, item.token)
+                TrustedClientSummary(
+                    clientId = item.clientId,
+                    clientName = item.clientName,
+                    pairedAt = item.pairedAt,
+                    expiresAt = item.expiresAt,
+                    lastSeenAt = item.lastSeenAt,
+                    lastIp = item.lastIp,
+                    pairedViaPin = item.pairedViaPin,
+                    isCurrent = isCurrent
+                )
+            }
+        }
+    }
+
+    fun revokeClientById(clientId: String): Pair<Boolean, String?> {
+        if (clientId.isBlank()) return false to null
+        synchronized(lock) {
+            val list = loadActiveClients(saveIfModified = false)
+            val idx = list.indexOfFirst { it.clientId.equals(clientId.trim(), ignoreCase = true) }
+            if (idx < 0) return false to null
+            val removed = list.removeAt(idx)
+            config.savePairedClients(list)
+            return true to removed.clientName
+        }
+    }
+
+    fun touchClient(token: String?, remoteIp: String?) {
+        if (token.isNullOrBlank()) return
+        val ip = remoteIp?.trim().orEmpty()
+        synchronized(lock) {
+            val list = loadActiveClients(saveIfModified = true)
+            val idx = list.indexOfFirst { matchesStoredToken(token, it.token) }
+            if (idx < 0) return
+            val existing = list[idx]
+            val nowUtc = utcFormat().format(Date())
+            list[idx] = existing.copy(
+                lastSeenAt = nowUtc,
+                lastIp = ip.ifBlank { existing.lastIp }
+            )
+            config.savePairedClients(list)
+        }
+    }
+
     fun revokeAllTokens() {
         synchronized(lock) {
             config.savePairedClients(emptyList())
@@ -297,7 +359,7 @@ class PairingService(private val config: PlayerConfig) {
         }
     }
 
-    private fun issueToken(clientName: String?, pairedViaPin: Boolean): String {
+    private fun issueToken(clientName: String?, pairedViaPin: Boolean, remoteIp: String = ""): String {
         val rawBytes = ByteArray(32)
         random.nextBytes(rawBytes)
         val rawToken = rawBytes.toHex()
@@ -307,14 +369,17 @@ class PairingService(private val config: PlayerConfig) {
         val validityDays = validityDaysFor(pairedViaPin)
         val expMs = nowMs + validityDays * DAY_MS
         val fmt = utcFormat()
+        val nowStr = fmt.format(Date(nowMs))
 
         val list = loadActiveClients(saveIfModified = false)
         list.add(
             PairedClientInfo(
                 token = storedToken,
                 clientName = name,
-                pairedAt = fmt.format(Date(nowMs)),
+                pairedAt = nowStr,
                 expiresAt = fmt.format(Date(expMs)),
+                lastSeenAt = nowStr,
+                lastIp = remoteIp.trim(),
                 pairedViaPin = pairedViaPin
             )
         )

@@ -10,6 +10,7 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.FileObserver
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -22,6 +23,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -81,6 +83,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -100,18 +103,26 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
+import com.wjr.videokiosksync.playertv.core.AlertQueueManager
+import com.wjr.videokiosksync.playertv.core.AuditLogger
 import com.wjr.videokiosksync.playertv.core.PairingService
 import com.wjr.videokiosksync.playertv.core.PlaybackSnapshot
 import com.wjr.videokiosksync.playertv.core.PlayerController
 import com.wjr.videokiosksync.playertv.core.PlaylistManager
+import com.wjr.videokiosksync.playertv.core.PlaylistRulesStore
+import com.wjr.videokiosksync.playertv.core.QrCodeGenerator
+import com.wjr.videokiosksync.playertv.core.ScheduledAlertStore
 import com.wjr.videokiosksync.playertv.core.SessionManager
 import com.wjr.videokiosksync.playertv.data.PlayerConfig
+import com.wjr.videokiosksync.playertv.model.EmergencyAlertRequest
 import com.wjr.videokiosksync.playertv.network.ApiRouter
 import com.wjr.videokiosksync.playertv.network.DiscoveryService
 import com.wjr.videokiosksync.playertv.network.EmbeddedHttpServer
 import com.wjr.videokiosksync.playertv.network.TlsCertificateManager
 import com.wjr.videokiosksync.playertv.service.PlayerForegroundService
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 
 class MainActivity : ComponentActivity(), PlayerController {
@@ -120,6 +131,13 @@ class MainActivity : ComponentActivity(), PlayerController {
     private lateinit var playlist: PlaylistManager
     private lateinit var pairingService: PairingService
     private lateinit var sessionManager: SessionManager
+    private lateinit var rulesStore: PlaylistRulesStore
+    private lateinit var scheduledAlertStore: ScheduledAlertStore
+    private lateinit var alertQueue: AlertQueueManager
+    private lateinit var auditLogger: AuditLogger
+    private var mediaFileObserver: FileObserver? = null
+    private var lastScheduledAlertCheckMs = 0L
+    private var wasPlayingBeforeFullscreenAlert = false
     private var httpServer: EmbeddedHttpServer? = null
     private var discoveryService: DiscoveryService? = null
     private var exoPlayer: ExoPlayer? = null
@@ -159,6 +177,9 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var uploadStatusText by mutableStateOf<String?>(null)
     private var uploadPercent by mutableIntStateOf(0)
     private var requestedAllFilesAccess = false
+    private var activeAlertState by mutableStateOf<EmergencyAlertRequest?>(null)
+    private var clockTextState by mutableStateOf("")
+    private var dateTextState by mutableStateOf("")
 
     private val storagePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -173,7 +194,11 @@ class MainActivity : ComponentActivity(), PlayerController {
         acquirePowerAndWifiLocks()
 
         config = PlayerConfig.fromContext(this)
-        playlist = PlaylistManager(config.folderPath)
+        rulesStore = PlaylistRulesStore(File(config.getBaseDir(), "playlist_rules.json"))
+        scheduledAlertStore = ScheduledAlertStore(File(config.getBaseDir(), "scheduled_alerts.json"))
+        alertQueue = AlertQueueManager()
+        auditLogger = AuditLogger(File(config.getBaseDir(), "logs"))
+        playlist = PlaylistManager(config.folderPath, rulesStore)
         pairingService = PairingService(config)
         sessionManager = SessionManager()
 
@@ -182,7 +207,9 @@ class MainActivity : ComponentActivity(), PlayerController {
         isMutedState = config.muted
         playlistModeState = config.playlistMode
         startupModeState = config.startupMode
+        rotationDegrees = config.rotationDegrees.toFloat()
         mediaItemsState = playlist.getMediaItems()
+        startMediaFileObserver(playlist.getFolderPath())
 
         pairingService.addPinChangedListener { newPin ->
             mainHandler.post {
@@ -212,6 +239,14 @@ class MainActivity : ComponentActivity(), PlayerController {
                 }
 
                 override fun onPlayerError(error: PlaybackException) {
+                    auditLogger.log(
+                        eventType = "MEDIA_PLAY_ERROR",
+                        actor = "PlayerTV",
+                        ip = "-",
+                        detail = "${error.errorCodeName}: ${error.message ?: "Erro ao reproduzir"}",
+                        result = "ERROR",
+                        target = if (currentMediaPath.isNotBlank()) File(currentMediaPath).name else "-"
+                    )
                     mainHandler.postDelayed({
                         if (!isDestroyed && !isFinishing) {
                             playNext()
@@ -225,7 +260,17 @@ class MainActivity : ComponentActivity(), PlayerController {
         val tlsManager = TlsCertificateManager.loadOrCreate(config.totemId)
         config.runtimeCertFingerprint = tlsManager.certFingerprintSha256
 
-        val router = ApiRouter(config, pairingService, sessionManager, playlist, this)
+        val router = ApiRouter(
+            config = config,
+            pairingService = pairingService,
+            sessionManager = sessionManager,
+            playlist = playlist,
+            player = this,
+            rulesStore = rulesStore,
+            scheduledAlertStore = scheduledAlertStore,
+            alertQueue = alertQueue,
+            auditLogger = auditLogger
+        )
         val server = EmbeddedHttpServer(router, tlsManager.sslServerSocketFactory)
         val (boundPort, _) = server.startWithFallback(config.httpPort, 10)
         config.runtimeHttpPort = boundPort
@@ -366,6 +411,28 @@ class MainActivity : ComponentActivity(), PlayerController {
             override fun run() {
                 ipPortState = "${AppInfo.getLocalLanIpAddress()}:${config.effectiveHttpPort}"
                 refreshSessionStatusUi()
+                val now = Date()
+                clockTextState = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
+                dateTextState = SimpleDateFormat("dd/MM/yyyy", Locale.getDefault()).format(now)
+
+                val prevAlert = activeAlertState
+                val ticked = alertQueue.tick()
+                if (ticked != prevAlert) {
+                    handleActiveAlertTransition(prevAlert, ticked)
+                }
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastScheduledAlertCheckMs >= 5_000L) {
+                    lastScheduledAlertCheckMs = nowMs
+                    val due = scheduledAlertStore.popDueAlerts()
+                    if (due.isNotEmpty()) {
+                        due.forEach { alertQueue.enqueue(it) }
+                        val nextActive = alertQueue.activeAlert
+                        if (nextActive != activeAlertState) {
+                            handleActiveAlertTransition(activeAlertState, nextActive)
+                        }
+                    }
+                }
+
                 val p = exoPlayer
                 if (!currentIsImage && p != null && currentMediaPath.isNotBlank()) {
                     val posSec = (p.currentPosition.coerceAtLeast(0L)) / 1000L
@@ -480,14 +547,14 @@ class MainActivity : ComponentActivity(), PlayerController {
     }
 
     override fun playNext() {
-        val next = playlist.next() ?: return
+        val next = playlist.nextPlayable() ?: return
         config.lastVideoPath = next.absolutePath
         config.save()
         playFile(next.absolutePath)
     }
 
     override fun playPrevious() {
-        val prev = playlist.previous() ?: return
+        val prev = playlist.previousPlayable() ?: return
         config.lastVideoPath = prev.absolutePath
         config.save()
         playFile(prev.absolutePath)
@@ -534,6 +601,114 @@ class MainActivity : ComponentActivity(), PlayerController {
         }
     }
 
+    override fun openStandby() {
+        stop()
+        mainHandler.post {
+            showAdminPanel = false
+            hideFullscreenMediaControls()
+        }
+    }
+
+    override fun isKioskOpen(): Boolean = currentMediaPath.isNotBlank()
+
+    override fun showEmergencyAlert(alert: EmergencyAlertRequest) {
+        mainHandler.post {
+            val prev = activeAlertState
+            handleActiveAlertTransition(prev, alertQueue.activeAlert ?: alert)
+        }
+    }
+
+    override fun clearEmergencyAlert() {
+        mainHandler.post {
+            val prev = activeAlertState
+            handleActiveAlertTransition(prev, alertQueue.activeAlert)
+        }
+    }
+
+    override fun getActiveAlert(): EmergencyAlertRequest? = alertQueue.activeAlert
+
+    override fun getQueuedAlerts(): List<EmergencyAlertRequest> = alertQueue.queuedAlerts()
+
+    override fun reloadPlaylistRules() {
+        mainHandler.post {
+            mediaItemsState = playlist.getMediaItems()
+        }
+    }
+
+    override fun getDisplayResolution(): String {
+        val dm = resources.displayMetrics
+        return "${dm.widthPixels}x${dm.heightPixels}"
+    }
+
+    override fun restartApp() {
+        mainHandler.postDelayed({
+            try {
+                stopMediaFileObserver()
+                discoveryService?.stop()
+                httpServer?.stop()
+                exoPlayer?.release()
+                exoPlayer = null
+                releasePowerAndWifiLocks()
+            } catch (_: Exception) {
+            }
+            val launch = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            }
+            startActivity(launch)
+            finish()
+        }, 400L)
+    }
+
+    private fun handleActiveAlertTransition(prev: EmergencyAlertRequest?, next: EmergencyAlertRequest?) {
+        val prevFull = prev?.mode.equals("fullscreen", ignoreCase = true)
+        val nextFull = next?.mode.equals("fullscreen", ignoreCase = true)
+        activeAlertState = next
+
+        if (nextFull && !prevFull) {
+            wasPlayingBeforeFullscreenAlert = isPlayingState
+            if (currentIsImage) {
+                cancelImageSlide()
+            } else {
+                exoPlayer?.pause()
+            }
+        } else if (!nextFull && prevFull && wasPlayingBeforeFullscreenAlert) {
+            wasPlayingBeforeFullscreenAlert = false
+            if (currentIsImage) {
+                isPlayingState = true
+                scheduleImageSlideIfNeeded()
+            } else if (currentMediaPath.isNotBlank()) {
+                exoPlayer?.play()
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startMediaFileObserver(folderPath: String) {
+        stopMediaFileObserver()
+        val dir = File(folderPath)
+        if (!dir.exists()) return
+        val events = FileObserver.CREATE or FileObserver.DELETE or FileObserver.MOVED_FROM or FileObserver.MOVED_TO
+        val observer = object : FileObserver(dir.absolutePath, events) {
+            override fun onEvent(event: Int, path: String?) {
+                if (path.isNullOrBlank() || path.endsWith(".part", ignoreCase = true)) return
+                mainHandler.post {
+                    playlist.refresh()
+                    mediaItemsState = playlist.getMediaItems()
+                }
+            }
+        }
+        try {
+            observer.startWatching()
+            mediaFileObserver = observer
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun stopMediaFileObserver() {
+        try { mediaFileObserver?.stopWatching() } catch (_: Exception) {}
+        mediaFileObserver = null
+    }
+
     override fun applyLoopMode(playlistMode: Boolean) {
         mainHandler.post {
             playlistModeState = playlistMode
@@ -552,6 +727,7 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     override fun onFolderChanged(newFolderPath: String) {
         mainHandler.post {
+            startMediaFileObserver(newFolderPath)
             mediaItemsState = playlist.getMediaItems()
         }
     }
@@ -582,13 +758,14 @@ class MainActivity : ComponentActivity(), PlayerController {
     private fun scheduleImageSlideIfNeeded() {
         cancelImageSlide()
         if (!config.playlistMode || playlist.count <= 1) return
+        val durationSec = config.getImageDurationSeconds(currentMediaPath)
         val r = Runnable {
-            if (currentIsImage && isPlayingState && config.playlistMode) {
+            if (currentIsImage && isPlayingState && config.playlistMode && activeAlertState?.mode != "fullscreen") {
                 playNext()
             }
         }
         imageSlideRunnable = r
-        mainHandler.postDelayed(r, config.imageSlideSeconds * 1000L)
+        mainHandler.postDelayed(r, durationSec * 1000L)
     }
 
     private fun cancelImageSlide() {
@@ -707,6 +884,7 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     override fun onDestroy() {
         super.onDestroy()
+        stopMediaFileObserver()
         cancelImageSlide()
         cancelPinOsdAutoHide()
         hideFullscreenMediaControls()
@@ -810,7 +988,22 @@ class MainActivity : ComponentActivity(), PlayerController {
                     )
                 }
             } else {
-                // Tela Standby estilo KioskPlayerWindow (Totem + IP:Porta + PIN)
+                // Tela Standby estilo KioskPlayerWindow (Totem + IP:Porta + PIN + QR Code híbrido)
+                val qrUrl = remember(ipPortState, config.totemId, totemNameState, config.runtimeCertFingerprint) {
+                    val host = ipPortState.substringBefore(":")
+                    val port = ipPortState.substringAfter(":", config.effectiveHttpPort.toString()).toIntOrNull()
+                        ?: config.effectiveHttpPort
+                    QrCodeGenerator.buildStandbyQrUrl(
+                        ip = host,
+                        port = port,
+                        totemId = config.totemId,
+                        totemName = totemNameState,
+                        certFingerprint = config.runtimeCertFingerprint
+                    )
+                }
+                val qrBitmap = remember(qrUrl) {
+                    QrCodeGenerator.createBitmap(qrUrl, 220)?.asImageBitmap()
+                }
                 Surface(
                     color = Color(0xFF0F172A),
                     shape = RoundedCornerShape(16.dp),
@@ -819,40 +1012,66 @@ class MainActivity : ComponentActivity(), PlayerController {
                         .align(Alignment.Center)
                         .padding(36.dp)
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier.padding(horizontal = 36.dp, vertical = 28.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(28.dp)
                     ) {
-                        Text(
-                            text = "VKS Player TV — $totemNameState",
-                            color = Color(0xFF38BDF8),
-                            fontSize = 28.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            text = "LAN: $ipPortState  •  UDP: ${config.discoveryPort}",
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 15.sp,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        Text(
-                            text = "PIN: ${currentPinState.chunked(1).joinToString(" ")}",
-                            color = Color(0xFF38BDF8),
-                            fontSize = 36.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
-                        )
-                        Spacer(Modifier.height(14.dp))
-                        Text(
-                            text = "Toque na tela ou pressione OK / Menu para abrir o painel.",
-                            color = Color(0xFF94A3B8),
-                            fontSize = 14.sp
-                        )
-                        Spacer(Modifier.height(16.dp))
-                        TvActionButton("Abrir Painel", isPrimary = true) {
-                            showAdminPanel = true
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                text = "VKS Player TV — $totemNameState",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 26.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Text(
+                                text = "LAN: $ipPortState  •  UDP: ${config.discoveryPort}",
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 15.sp,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            Text(
+                                text = "PIN: ${currentPinState.chunked(1).joinToString(" ")}",
+                                color = Color(0xFF38BDF8),
+                                fontSize = 36.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = FontFamily.Monospace
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                text = "Toque na tela ou pressione OK / Menu para abrir o painel.",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 14.sp
+                            )
+                            Spacer(Modifier.height(16.dp))
+                            TvActionButton("Abrir Painel", isPrimary = true) {
+                                showAdminPanel = true
+                            }
+                        }
+                        if (qrBitmap != null) {
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                Surface(
+                                    color = Color.White,
+                                    shape = RoundedCornerShape(10.dp),
+                                    modifier = Modifier.padding(4.dp)
+                                ) {
+                                    Image(
+                                        bitmap = qrBitmap,
+                                        contentDescription = "QR Code de pareamento",
+                                        modifier = Modifier.size(160.dp).padding(6.dp)
+                                    )
+                                }
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = "Conexão rápida",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 11.sp
+                                )
+                            }
                         }
                     }
                 }
@@ -906,6 +1125,18 @@ class MainActivity : ComponentActivity(), PlayerController {
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 24.dp, vertical = 24.dp)
                 )
+            }
+
+            // Overlay de alertas emergenciais (ticker ou fullscreen)
+            activeAlertState?.let { alert ->
+                if (alert.mode.equals("fullscreen", ignoreCase = true)) {
+                    FullscreenAlertOverlay(alert = alert)
+                } else {
+                    TickerAlertOverlay(
+                        alert = alert,
+                        modifier = Modifier.align(Alignment.BottomCenter)
+                    )
+                }
             }
 
             // Painel Administrativo Híbrido (TV D-Pad + Celular/Tablet Touch)
@@ -1230,7 +1461,16 @@ class MainActivity : ComponentActivity(), PlayerController {
                             setMuted(config.muted)
                         }
                         TvActionButton("Girar (${rotationDegrees.toInt()}°)") {
-                            rotationDegrees = (rotationDegrees + 90f) % 360f
+                            val nextRot = (rotationDegrees.toInt() + 90) % 360
+                            rotationDegrees = nextRot.toFloat()
+                            config.rotationDegrees = nextRot
+                            config.save()
+                        }
+                        if (activeAlertState != null) {
+                            TvActionButton("Dispensar Alerta", isDanger = true) {
+                                alertQueue.clearActive()
+                                handleActiveAlertTransition(activeAlertState, alertQueue.activeAlert)
+                            }
                         }
                         TvActionButton("Loop: ${if (playlistModeState) "Pasta" else "Único"}") {
                             config.playlistMode = !playlistModeState
@@ -1474,6 +1714,176 @@ class MainActivity : ComponentActivity(), PlayerController {
                 .focusable()
         ) {
             Text(text = label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        }
+    }
+
+    @Composable
+    private fun TickerAlertOverlay(
+        alert: EmergencyAlertRequest,
+        modifier: Modifier = Modifier
+    ) {
+        val accent = when (alert.severity.lowercase()) {
+            "critical" -> Color(0xFFDC2626)
+            "warning" -> Color(0xFFD97706)
+            else -> Color(0xFF0284C7)
+        }
+        val qrBitmap = remember(alert.qrUrl) {
+            if (alert.qrUrl.isNotBlank()) QrCodeGenerator.createBitmap(alert.qrUrl, 120)?.asImageBitmap() else null
+        }
+
+        Surface(
+            color = Color(0xEE0F172A),
+            border = BorderStroke(2.dp, accent),
+            modifier = modifier.fillMaxWidth()
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 28.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(18.dp)
+            ) {
+                Surface(color = accent, shape = RoundedCornerShape(6.dp)) {
+                    Text(
+                        text = when (alert.severity.lowercase()) {
+                            "critical" -> "URGENTE"
+                            "warning" -> "ATENÇÃO"
+                            else -> "AVISO"
+                        },
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    if (alert.title.isNotBlank()) {
+                        Text(
+                            text = alert.title,
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (alert.message.isNotBlank()) {
+                        Text(
+                            text = alert.message,
+                            color = Color(0xFFE2E8F0),
+                            fontSize = 15.sp,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (qrBitmap != null) {
+                    Surface(color = Color.White, shape = RoundedCornerShape(6.dp)) {
+                        Image(
+                            bitmap = qrBitmap,
+                            contentDescription = "QR Code do aviso",
+                            modifier = Modifier.size(64.dp).padding(3.dp)
+                        )
+                    }
+                }
+                Column(horizontalAlignment = Alignment.End) {
+                    Text(
+                        text = clockTextState,
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                    Text(
+                        text = dateTextState,
+                        color = Color(0xFF94A3B8),
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun FullscreenAlertOverlay(alert: EmergencyAlertRequest) {
+        val accent = when (alert.severity.lowercase()) {
+            "critical" -> Color(0xFFDC2626)
+            "warning" -> Color(0xFFD97706)
+            else -> Color(0xFF0284C7)
+        }
+        val bg = when (alert.severity.lowercase()) {
+            "critical" -> Color(0xF5450A0A)
+            "warning" -> Color(0xF5451A03)
+            else -> Color(0xF5082F49)
+        }
+        val qrBitmap = remember(alert.qrUrl) {
+            if (alert.qrUrl.isNotBlank()) QrCodeGenerator.createBitmap(alert.qrUrl, 240)?.asImageBitmap() else null
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(bg)
+                .padding(horizontal = 48.dp, vertical = 32.dp)
+        ) {
+            Text(
+                text = "$dateTextState  •  $clockTextState",
+                color = Color(0xFFE2E8F0),
+                fontSize = 16.sp,
+                fontFamily = FontFamily.Monospace,
+                modifier = Modifier.align(Alignment.TopEnd)
+            )
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Surface(color = accent, shape = RoundedCornerShape(8.dp)) {
+                    Text(
+                        text = when (alert.severity.lowercase()) {
+                            "critical" -> "ALERTA CRÍTICO"
+                            "warning" -> "AVISO IMPORTANTE"
+                            else -> "COMUNICADO"
+                        },
+                        color = Color.White,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 6.dp)
+                    )
+                }
+                Spacer(Modifier.height(22.dp))
+                if (alert.title.isNotBlank()) {
+                    Text(
+                        text = alert.title,
+                        color = Color.White,
+                        fontSize = 36.sp,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 3,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (alert.message.isNotBlank()) {
+                    Spacer(Modifier.height(14.dp))
+                    Text(
+                        text = alert.message,
+                        color = Color(0xFFF1F5F9),
+                        fontSize = 24.sp,
+                        lineHeight = 32.sp,
+                        maxLines = 8,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (qrBitmap != null) {
+                    Spacer(Modifier.height(24.dp))
+                    Surface(color = Color.White, shape = RoundedCornerShape(12.dp)) {
+                        Image(
+                            bitmap = qrBitmap,
+                            contentDescription = "QR Code do alerta",
+                            modifier = Modifier.size(180.dp).padding(8.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }

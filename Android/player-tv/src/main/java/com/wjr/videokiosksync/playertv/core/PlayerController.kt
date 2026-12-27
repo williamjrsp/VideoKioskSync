@@ -1,5 +1,7 @@
 package com.wjr.videokiosksync.playertv.core
 
+import com.wjr.videokiosksync.playertv.model.EmergencyAlertRequest
+
 data class PlaybackSnapshot(
     val isPlaying: Boolean = false,
     val currentFile: String = "",
@@ -24,4 +26,15 @@ interface PlayerController {
     fun onFolderChanged(newFolderPath: String)
     fun onTotemRenamed(newName: String)
     fun onUploadProgress(fileName: String, percent: Int, completed: Boolean, error: String?)
+
+    // Stage 1 v1.1.5 parity callbacks (default no-ops preserve compatibility with test fakes)
+    fun openStandby() {}
+    fun isKioskOpen(): Boolean = getPlaybackSnapshot().currentFile.isNotBlank()
+    fun showEmergencyAlert(alert: EmergencyAlertRequest) {}
+    fun clearEmergencyAlert() {}
+    fun getActiveAlert(): EmergencyAlertRequest? = null
+    fun getQueuedAlerts(): List<EmergencyAlertRequest> = emptyList()
+    fun reloadPlaylistRules() {}
+    fun restartApp() {}
+    fun getDisplayResolution(): String = ""
 }
