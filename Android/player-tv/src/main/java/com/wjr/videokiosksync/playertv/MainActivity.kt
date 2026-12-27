@@ -28,12 +28,21 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -54,6 +63,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -83,19 +93,27 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -1102,6 +1120,9 @@ class MainActivity : ComponentActivity(), PlayerController {
                 try { standbyOpenFocus.requestFocus() } catch (_: Exception) {}
             }
         }
+        val activeTicker = activeAlertState?.takeIf { !it.mode.equals("fullscreen", ignoreCase = true) }
+        val activeFullscreenAlert = activeAlertState?.takeIf { it.mode.equals("fullscreen", ignoreCase = true) }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -1120,35 +1141,45 @@ class MainActivity : ComponentActivity(), PlayerController {
                     )
                 }
         ) {
-            if (currentMediaPath.isNotBlank()) {
-                if (currentIsImage) {
-                    AsyncImage(
-                        model = File(currentMediaPath),
-                        contentDescription = File(currentMediaPath).name,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .rotate(rotationDegrees)
-                    )
-                } else {
-                    AndroidView(
-                        factory = { ctx ->
-                            PlayerView(ctx).apply {
-                                this.player = player
-                                useController = false
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                layoutParams = FrameLayout.LayoutParams(
-                                    FrameLayout.LayoutParams.MATCH_PARENT,
-                                    FrameLayout.LayoutParams.MATCH_PARENT
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .rotate(rotationDegrees)
-                    )
+            // Garante que a mídia nunca fique atrás da faixa de informações (encaixa acima do ticker)
+            Column(modifier = Modifier.fillMaxSize()) {
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    if (currentMediaPath.isNotBlank()) {
+                        if (currentIsImage) {
+                            AsyncImage(
+                                model = File(currentMediaPath),
+                                contentDescription = File(currentMediaPath).name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .rotate(rotationDegrees)
+                            )
+                        } else {
+                            AndroidView(
+                                factory = { ctx ->
+                                    PlayerView(ctx).apply {
+                                        this.player = player
+                                        useController = false
+                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                        layoutParams = FrameLayout.LayoutParams(
+                                            FrameLayout.LayoutParams.MATCH_PARENT,
+                                            FrameLayout.LayoutParams.MATCH_PARENT
+                                        )
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .rotate(rotationDegrees)
+                            )
+                        }
+                    }
                 }
-            } else if (!anyOverlayOpen) {
+                if (activeTicker != null && activeFullscreenAlert == null) {
+                    TickerAlertOverlay(alert = activeTicker)
+                }
+            }
+
+            if (currentMediaPath.isBlank() && !anyOverlayOpen) {
                 // Tela Standby estilo KioskPlayerWindow (Totem + IP:Porta + PIN + QR Code híbrido)
                 val qrUrl = remember(ipPortState, config.totemId, totemNameState, config.runtimeCertFingerprint) {
                     val host = ipPortState.substringBefore(":")
@@ -1335,16 +1366,9 @@ class MainActivity : ComponentActivity(), PlayerController {
                 )
             }
 
-            // Overlay de alertas emergenciais (ticker ou fullscreen)
-            activeAlertState?.let { alert ->
-                if (alert.mode.equals("fullscreen", ignoreCase = true)) {
-                    FullscreenAlertOverlay(alert = alert)
-                } else {
-                    TickerAlertOverlay(
-                        alert = alert,
-                        modifier = Modifier.align(Alignment.BottomCenter)
-                    )
-                }
+            // Overlay de alerta em tela cheia (ticker já fica abaixo da área do vídeo na Column)
+            if (activeFullscreenAlert != null) {
+                FullscreenAlertOverlay(alert = activeFullscreenAlert)
             }
 
             // Somente o overlay do topo é montado (evita vazamento de foco D-Pad entre frente e trás)
@@ -1983,84 +2007,214 @@ class MainActivity : ComponentActivity(), PlayerController {
         alert: EmergencyAlertRequest,
         modifier: Modifier = Modifier
     ) {
-        val accent = when (alert.severity.lowercase()) {
+        val sev = alert.severity.lowercase()
+        val accent = when (sev) {
             "critical" -> Color(0xFFDC2626)
             "warning" -> Color(0xFFD97706)
             else -> Color(0xFF0284C7)
+        }
+        val clockColor = when (sev) {
+            "critical" -> Color(0xFFFECACA)
+            "warning" -> Color(0xFFFDE68A)
+            else -> Color(0xFF7DD3FC)
+        }
+        val badgeLabel = when (sev) {
+            "critical" -> "URGENTE"
+            "warning" -> "AVISO"
+            else -> "INFORMATIVO"
         }
         val qrBitmap = remember(alert.qrUrl) {
             if (alert.qrUrl.isNotBlank()) QrCodeGenerator.createBitmap(alert.qrUrl, 120)?.asImageBitmap() else null
         }
 
-        Surface(
-            color = Color(0xEE0F172A),
-            border = BorderStroke(2.dp, accent),
-            modifier = modifier.fillMaxWidth()
+        val pulseTransition = rememberInfiniteTransition(label = "ticker_live_dot")
+        val dotAlpha by pulseTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.25f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 700, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "ticker_dot_alpha"
+        )
+
+        val tickerText = remember(alert.title, alert.message) {
+            buildAnnotatedString {
+                if (alert.title.isNotBlank()) {
+                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
+                        append(alert.title)
+                    }
+                }
+                if (alert.title.isNotBlank() && alert.message.isNotBlank()) {
+                    withStyle(SpanStyle(color = Color(0xFF94A3B8), fontWeight = FontWeight.Normal)) {
+                        append("   |   ")
+                    }
+                }
+                if (alert.message.isNotBlank()) {
+                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Medium)) {
+                        append(alert.message)
+                    }
+                }
+            }
+        }
+
+        var containerWidthPx by remember { mutableIntStateOf(0) }
+        var textWidthPx by remember { mutableIntStateOf(0) }
+        val offsetX = remember { Animatable(0f) }
+
+        LaunchedEffect(tickerText, containerWidthPx, textWidthPx) {
+            if (containerWidthPx > 0 && textWidthPx > 0) {
+                val startX = containerWidthPx.toFloat()
+                val endX = -textWidthPx.toFloat()
+                val distance = startX - endX
+                val durationMs = ((distance / 110f) * 1000f).toInt().coerceIn(5_000, 60_000)
+                while (true) {
+                    offsetX.snapTo(startX)
+                    offsetX.animateTo(
+                        targetValue = endX,
+                        animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
+                    )
+                }
+            }
+        }
+
+        // Estilo Mix C (Fita Executiva) espelhado de Player/KioskPlayerWindow.cs
+        Column(
+            modifier = modifier
+                .fillMaxWidth()
+                .background(Color(0xFF0B111E))
+                .clipToBounds()
         ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(3.dp)
+                    .background(accent)
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 28.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
+                    .height(50.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(color = accent, shape = RoundedCornerShape(6.dp)) {
-                    Text(
-                        text = when (alert.severity.lowercase()) {
-                            "critical" -> "URGENTE"
-                            "warning" -> "ATENÇÃO"
-                            else -> "AVISO"
-                        },
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    if (alert.title.isNotBlank()) {
+                // Coluna 0: Badge diagonal esquerdo com ponto pulsante
+                Box(
+                    modifier = Modifier.fillMaxHeight(),
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val path = Path().apply {
+                            moveTo(0f, 0f)
+                            lineTo(size.width, 0f)
+                            lineTo(size.width * 0.88f, size.height)
+                            lineTo(0f, size.height)
+                            close()
+                        }
+                        drawPath(path, color = accent)
+                    }
+                    Row(
+                        modifier = Modifier.padding(start = 16.dp, end = 26.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(9.dp)
+                                .graphicsLayer { alpha = dotAlpha }
+                                .clip(CircleShape)
+                                .background(Color.White)
+                        )
                         Text(
-                            text = alert.title,
+                            text = badgeLabel,
                             color = Color.White,
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    if (alert.message.isNotBlank()) {
-                        Text(
-                            text = alert.message,
-                            color = Color(0xFFE2E8F0),
-                            fontSize = 15.sp,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1
                         )
                     }
                 }
+
+                // Coluna 1: Trilha central de texto rotativo (marquee contínuo)
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                        .clipToBounds()
+                        .onSizeChanged { containerWidthPx = it.width },
+                    contentAlignment = Alignment.CenterStart
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .horizontalScroll(rememberScrollState(), enabled = false)
+                            .graphicsLayer { translationX = offsetX.value }
+                    ) {
+                        Text(
+                            text = tickerText,
+                            fontSize = 19.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.onSizeChanged { textWidthPx = it.width }
+                        )
+                    }
+                }
+
+                // Coluna 2: QR Code opcional
                 if (qrBitmap != null) {
-                    Surface(color = Color.White, shape = RoundedCornerShape(6.dp)) {
+                    Surface(
+                        color = Color.White,
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    ) {
                         Image(
                             bitmap = qrBitmap,
                             contentDescription = "QR Code do aviso",
-                            modifier = Modifier.size(64.dp).padding(3.dp)
+                            modifier = Modifier.size(38.dp).padding(2.dp)
                         )
                     }
                 }
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = clockTextState,
-                        color = Color.White,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                    Text(
-                        text = dateTextState,
-                        color = Color(0xFF94A3B8),
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace
-                    )
+
+                // Coluna 3: Bloco diagonal direito com Hora | Data
+                Box(
+                    modifier = Modifier.fillMaxHeight(),
+                    contentAlignment = Alignment.CenterEnd
+                ) {
+                    Canvas(modifier = Modifier.matchParentSize()) {
+                        val path = Path().apply {
+                            moveTo(size.width * 0.10f, 0f)
+                            lineTo(size.width, 0f)
+                            lineTo(size.width, size.height)
+                            lineTo(0f, size.height)
+                            close()
+                        }
+                        drawPath(path, color = Color(0xFF111A2E))
+                    }
+                    Row(
+                        modifier = Modifier.padding(start = 20.dp, end = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = clockTextState,
+                            color = clockColor,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1
+                        )
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 10.dp)
+                                .width(1.dp)
+                                .height(16.dp)
+                                .background(Color(0x30FFFFFF))
+                        )
+                        Text(
+                            text = dateTextState.take(5),
+                            color = Color(0xFF94A3B8),
+                            fontSize = 13.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1
+                        )
+                    }
                 }
             }
         }
