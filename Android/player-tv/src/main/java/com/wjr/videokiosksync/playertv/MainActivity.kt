@@ -132,6 +132,7 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.wjr.videokiosksync.playertv.core.AlertQueueManager
 import com.wjr.videokiosksync.playertv.core.AuditLogger
+import com.wjr.videokiosksync.playertv.core.GithubUpdateChecker
 import com.wjr.videokiosksync.playertv.core.KioskLauncherHelper
 import com.wjr.videokiosksync.playertv.core.OtaUpdateManager
 import com.wjr.videokiosksync.playertv.core.PairingService
@@ -144,6 +145,7 @@ import com.wjr.videokiosksync.playertv.core.PlaylistRulesStore
 import com.wjr.videokiosksync.playertv.core.QrCodeGenerator
 import com.wjr.videokiosksync.playertv.core.ScheduledAlertStore
 import com.wjr.videokiosksync.playertv.core.SessionManager
+import com.wjr.videokiosksync.playertv.core.UpdateCheckResult
 import com.wjr.videokiosksync.playertv.data.PlayerConfig
 import com.wjr.videokiosksync.playertv.model.EmergencyAlertRequest
 import com.wjr.videokiosksync.playertv.network.ApiRouter
@@ -167,6 +169,8 @@ class MainActivity : ComponentActivity(), PlayerController {
     private lateinit var alertQueue: AlertQueueManager
     private lateinit var auditLogger: AuditLogger
     private lateinit var otaUpdateManager: OtaUpdateManager
+    private lateinit var githubUpdateChecker: GithubUpdateChecker
+    private var lastGithubCheckMs = 0L
     private var mediaFileObserver: FileObserver? = null
     private var lastScheduledAlertCheckMs = 0L
     private var wasPlayingBeforeFullscreenAlert = false
@@ -250,6 +254,7 @@ class MainActivity : ComponentActivity(), PlayerController {
         alertQueue = AlertQueueManager()
         auditLogger = AuditLogger(File(config.getBaseDir(), "logs"))
         otaUpdateManager = OtaUpdateManager()
+        githubUpdateChecker = GithubUpdateChecker(otaUpdateManager = otaUpdateManager)
         playlist = PlaylistManager(config.folderPath, rulesStore)
         pairingService = PairingService(config)
         sessionManager = SessionManager()
@@ -426,8 +431,70 @@ class MainActivity : ComponentActivity(), PlayerController {
                 PlayerForegroundService.start(this)
             }
             startStatusPollLoop()
-            ensurePublicDownloadsFolderAccess()
+            // Dá tempo da UI aparecer antes de redirecionar para permissão no primeiro boot
+            mainHandler.postDelayed({
+                if (!isDestroyed && !isFinishing) ensurePublicDownloadsFolderAccess()
+            }, 600L)
+            if (config.autoCheckUpdates) {
+                mainHandler.postDelayed({
+                    if (!isDestroyed && !isFinishing) checkGithubUpdatesAsync(userInitiated = false)
+                }, 25_000L)
+            }
         }
+    }
+
+    private fun checkGithubUpdatesAsync(userInitiated: Boolean) {
+        if (!::githubUpdateChecker.isInitialized || githubUpdateChecker.isBusy) {
+            if (userInitiated) otaStatusMessage = "Verificação de atualização já em andamento..."
+            return
+        }
+        val now = System.currentTimeMillis()
+        if (!userInitiated && now - lastGithubCheckMs < 60_000L) return
+        lastGithubCheckMs = now
+        if (userInitiated) otaStatusMessage = "Verificando atualizações no GitHub..."
+        val updatesDir = File(config.getBaseDir(), "updates")
+        Thread({
+            val res = githubUpdateChecker.checkAndStageIfNewer(
+                currentVersion = AppInfo.VERSION,
+                updatesDir = updatesDir,
+                downloadIfAvailable = true
+            )
+            mainHandler.post {
+                if (isDestroyed || isFinishing) return@post
+                when (res) {
+                    is UpdateCheckResult.Staged -> {
+                        auditLogger.log(
+                            eventType = "OTA_STAGED",
+                            actor = "GitHub",
+                            ip = "-",
+                            detail = "Atualização v${res.release.version} baixada e validada",
+                            target = res.apkFile.name,
+                            sizeBytes = res.apkFile.length()
+                        )
+                        onOtaUpdateStaged(res.release.version, res.apkFile)
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        if (userInitiated) {
+                            otaStatusMessage = "Você já está na versão mais recente (${AppInfo.DISPLAY_VERSION})."
+                            mainHandler.postDelayed({
+                                if (stagedOtaFile == null) otaStatusMessage = null
+                            }, 5_000L)
+                        }
+                    }
+                    is UpdateCheckResult.UpdateAvailable -> {
+                        otaStatusMessage = "Nova versão v${res.release.version} disponível."
+                    }
+                    is UpdateCheckResult.Error -> {
+                        if (userInitiated) {
+                            otaStatusMessage = "Falha ao verificar atualização: ${res.message}"
+                            mainHandler.postDelayed({
+                                if (stagedOtaFile == null) otaStatusMessage = null
+                            }, 6_000L)
+                        }
+                    }
+                }
+            }
+        }, "vks-github-update").apply { isDaemon = true; start() }
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
@@ -1916,6 +1983,9 @@ class MainActivity : ComponentActivity(), PlayerController {
                         ) {
                             refreshPermissionsUi()
                             showPermissionsModal = true
+                        }
+                        TvActionButton("Atualizar") {
+                            checkGithubUpdatesAsync(userInitiated = true)
                         }
                     }
 
