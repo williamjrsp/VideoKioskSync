@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -1664,42 +1665,45 @@ class MainActivity : ComponentActivity(), PlayerController {
                 }
             }
 
-            // OSD discreto no canto superior direito (Player em destaque, PIN em destaque, IP:Porta menor abaixo)
+            // OSD compacto no canto superior direito (números do PIN em destaque, auto-hide após 30s)
             if (showPinOsd && !anyOverlayOpen && currentMediaPath.isNotBlank()) {
                 Surface(
-                    color = Color(0x8C0F172A),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(1.dp, Color(0x66334155)),
+                    color = Color(0xB30B111E),
+                    shape = RoundedCornerShape(8.dp),
+                    border = BorderStroke(1.dp, Color(0x5538BDF8)),
                     modifier = Modifier
                         .align(Alignment.TopEnd)
-                        .padding(18.dp)
+                        .padding(14.dp)
                 ) {
                     Column(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        modifier = Modifier
+                            .widthIn(max = 190.dp)
+                            .padding(horizontal = 12.dp, vertical = 7.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
                         Text(
-                            text = "Player: $totemNameState",
-                            color = Color.White,
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Bold,
+                            text = totemNameState,
+                            color = Color(0xFFCBD5E1),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = currentPinState.chunked(1).joinToString(" "),
                             color = Color(0xFF38BDF8),
-                            fontSize = 24.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace
+                            fontSize = 30.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace,
+                            letterSpacing = 2.sp,
+                            maxLines = 1
                         )
-                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = ipPortState,
-                            color = Color(0xFF94A3B8),
-                            fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
+                            color = Color(0xFF64748B),
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1
                         )
                     }
                 }
