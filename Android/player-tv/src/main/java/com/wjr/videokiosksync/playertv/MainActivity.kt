@@ -986,7 +986,7 @@ class MainActivity : ComponentActivity(), PlayerController {
             }
         }
         pinAutoHideRunnable = r
-        mainHandler.postDelayed(r, 15_000L)
+        mainHandler.postDelayed(r, 30_000L)
     }
 
     private fun cancelPinOsdAutoHide() {
