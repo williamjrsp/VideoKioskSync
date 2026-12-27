@@ -4512,9 +4512,33 @@ namespace VideoKioskSync.Client
 
         private async Task StartRemotePlayerUpdateAsync()
         {
+            var targets = GetSelectedUploadTargets();
+            bool allAndroidTv = targets != null && targets.Count > 0;
+            if (allAndroidTv)
+            {
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    string k = GetTotemUploadStateKey(targets[i]);
+                    string plat = null;
+                    lock (_totemAvailabilityLock) { _totemKnownPlatforms.TryGetValue(k, out plat); }
+                    if (!string.Equals(plat, "AndroidTV", StringComparison.OrdinalIgnoreCase))
+                    {
+                        allAndroidTv = false;
+                        break;
+                    }
+                }
+            }
+
+            if (allAndroidTv)
+            {
+                string apkPath = RemoteUpdateCoordinator.TryGetLatestAndroidTvApkPath();
+                await RunPlayerUpdateForTargetsAsync(targets, apkPath);
+                return;
+            }
+
             string cachedVer;
             string cachedExe = GetBestCachedPlayerExePath(out cachedVer);
-            await RunPlayerUpdateForTargetsAsync(GetSelectedUploadTargets(), cachedExe);
+            await RunPlayerUpdateForTargetsAsync(targets, cachedExe);
         }
 
         private async Task TriggerActivePlayerUpdateFromBannerAsync()

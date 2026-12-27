@@ -10,5 +10,11 @@
     "remoteSha256":  "692c418378bb3bbf88814b073b5cc98e350bc907690d0a2686164712d7ad1bcd",
     "remoteSignature":  "OK5Vef8TwbQ7UXix/9uRmAA1eLwgRXJOZ2g09PWkmtYsVUzKnYE8L80a3oo6RtFT/o4FAg2TgOzvj9O0cPQrEYTkAtozvX2hBCst59TH40XmB7FwlpDVUN5IxVxn69wcIvSkX/FyE8UgRverqA2JVzqcshGt8aPbXevVgkh2jR22FtEFLIXvWPMduUPhh1rbb6vVaXKtuurFFEqbceiO0BzSQW55puoHe2S3DVpveGWskHZccTf8hI/cwnd+/eZiOsYC+PW4Bk4LWIxcgTlE7ia+f2L4v3+2hZ8hha/QubaRoP9ZmTXdwlqaP86FZT0JCOntsy3eZKkJw5XMs2yKyQ==",
     "remoteSizeBytes":  1127936,
-    "notes":  ""
+    "notes":  "",
+    "androidTvVersion":  "0.3",
+    "androidTvVersionCode":  3,
+    "androidTvFile":  "Android/APKs/VKS-TV-v0.3.apk",
+    "androidTvSha256":  "cecfd2868a6aaf0b2bb393cea5e86b39ed84b243cd5f571fbe844f9f8240e3bc",
+    "androidTvSignature":  "EE2cpqZiur20jJIxjKGhAktHjnIPGhjy8jfz90hD9Ko08lbwLfwA42zuWn15GQ2Mv2IFqSHuzIu0tEX5Onw3qqnTKpIR39ZtaMoK+GJgM+4n6N1FAEZDvUh1VpWQ15zNQZ0eJiQMCjNJ1/rS0oQ1zX6jSJ1Yl0iewauaI/kMU2Yk9OUfUtKpiCATEdUTm6QuZuw36V8beYpf6j8RvXHE3YmBA+16RNFd+j40jqYsvcUaOZde0dDXzoMtdBv2GxE3z6kaK2A7ZEYTciObFg5PVOkSLNChMG2wjmNpt/eRCzF+gp+ypn0eFOtdfGMksaq9eBdHJG4J83Od1XU6KOFw4Q==",
+    "androidTvSizeBytes":  20585106
 }

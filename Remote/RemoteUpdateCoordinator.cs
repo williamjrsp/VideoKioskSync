@@ -21,12 +21,27 @@ namespace VideoKioskSync.Client
             public string remoteSha256 { get; set; }
             public string remoteSignature { get; set; }
             public string androidTvVersion { get; set; }
+            public string androidTvFile { get; set; }
             public string androidTvSha256 { get; set; }
             public string androidTvSignature { get; set; }
         }
 
         public static string TryGetLatestAndroidTvVersion()
         {
+            string ignored;
+            return TryGetLatestAndroidTvPackage(out ignored);
+        }
+
+        public static string TryGetLatestAndroidTvApkPath()
+        {
+            string apkPath;
+            TryGetLatestAndroidTvPackage(out apkPath);
+            return apkPath;
+        }
+
+        private static string TryGetLatestAndroidTvPackage(out string apkFullPath)
+        {
+            apkFullPath = null;
             try
             {
                 string baseDir = AppDomain.CurrentDomain.BaseDirectory;
@@ -47,10 +62,21 @@ namespace VideoKioskSync.Client
                 {
                     try
                     {
-                        string json = File.ReadAllText(candidateManifests[i], Encoding.UTF8);
+                        string manifestPath = candidateManifests[i];
+                        string json = File.ReadAllText(manifestPath, Encoding.UTF8);
                         var dto = js.Deserialize<ReleaseManifestDto>(json);
                         if (dto != null && !string.IsNullOrWhiteSpace(dto.androidTvVersion))
                         {
+                            if (!string.IsNullOrWhiteSpace(dto.androidTvFile))
+                            {
+                                string dir = Path.GetDirectoryName(manifestPath) ?? Environment.CurrentDirectory;
+                                string rel = dto.androidTvFile.Trim().Replace('/', Path.DirectorySeparatorChar);
+                                string combined = Path.IsPathRooted(rel) ? rel : Path.Combine(dir, rel);
+                                if (File.Exists(combined))
+                                {
+                                    apkFullPath = combined;
+                                }
+                            }
                             return dto.androidTvVersion.Trim();
                         }
                     }
