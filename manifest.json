@@ -1,14 +1,14 @@
 {
-    "version":  "1.1.5.271226",
-    "displayVersion":  "1.1.5.1226",
-    "releasedAtUtc":  "2026-12-27T04:18:01Z",
+    "version":  "1.1.6.271226",
+    "displayVersion":  "1.1.6.1226",
+    "releasedAtUtc":  "2026-12-27T06:43:22Z",
     "playerFile":  "VideoKioskSyncPlayer.exe",
-    "playerSha256":  "4b9538128f76c77435cfd75a10d883bd358c033f16a0ee8e675542400554ed66",
-    "playerSignature":  "pQrIz28pdhovMKPU8BRT4f6tTNfdnGjgCFc4o0U7sDRWu83A8ibhTx3y+d7AXHIgboEuTcbQ6eHR2ccgdAOkN4mFLf+wDg5ODpOD5o+sfqRsIsLg42kjq7QbzNo9PEmrrFNCGVL11gnEf4GLMpL/1q6s8tjqxH3yy275BQW516exdZYCb6dclUxW63/cOa5c7AeVT/Q2lYvcWXoovp3GI98VtUJLHRFqbeSq/DXdSCDTlesATzgRx5sYoQFfqpJ9cRabT1SpeGA4AcMwrr6DktligJ7cpoPxyvY5De1ky9r5IUahKCOJo4f5Jt0DpYzityfUdXOGhwS5JUceTIaJ7A==",
-    "playerSizeBytes":  964608,
+    "playerSha256":  "b372c1eecb5149b0062ad7096c62a3ae9d40ac6164b2bcbdacb4c22338332d1c",
+    "playerSignature":  "M61qZmaue8G4x1+BAf+DqEDEVFJWrAmt9/khXwGHyJKTeDpek+LM65If8BGGl5XNSRG9IzLjFqDfUxVJT75pe8mhHKC2JXB3SmcDmhdZii1xH9RNNuhhGWN5OV5YEjx9m/Pl72qMIpebEtrISLAfql9LVjqrAAkAYbfpSkYxBkqS9SD/QDMuBq3kkCefkiFl110DJAO95JjFiG17MJQvhwwFxtOHqpN9nY9+7qEoAGVIUuP1ZCZk1Bnyev27GEC6ccGyy9O93rU7Tzb++Ac8/mfcGmHQLt5x44lntM3hrsLqeZkRUPfYIuwpFxR55ePVItYzbsHkMU5zb1VwwDPrzg==",
+    "playerSizeBytes":  968192,
     "remoteFile":  "VideoKioskSyncRemote.exe",
-    "remoteSha256":  "598107f7d96cb7e1027c39f6c9d1c31631a4b91d09a4f0039315768d474f7a6e",
-    "remoteSignature":  "Fa9LxvvR3Ul3iEyWA4ke2wPXUV1TeY1HUpzUuxIc6tll4zejqkci+CK4x9pR4jItZMsH5NcM0PONG+uwoYGReAAj6DNc1lRgHcFw4S+NPdTGeQbk3E84AeuYG5eG+3by6ylTYHLf58u/mCNUFTl/hFrZtga4XMYe57SBSEoA0OxyZJsZjLCYVxbdNykN77Y/EUoV+J2aUTW9jd5qr2WUxPm4i15518MjlWLZX2amauZsXOfjfXvCdgQXX0maHr/qacvkJMr++eRDcEljWROfPQGTXj7tEG1KEqXGPrhdkVmQtzGl8u9Hdof3YL1P219FowAzRu0aSGwHP8xEHJM+Ng==",
-    "remoteSizeBytes":  1117184,
+    "remoteSha256":  "17f1fa1b49294e9cfe9a8d00f48d0bfb05e3c3bc071b8bdbe61186cb14dabd67",
+    "remoteSignature":  "3iGfMw9iHN4S+TtdJUNH6oFKwNahvbTDhBE8RAl5p79Dtc6AagjPNpHQ93kdvXEKrWS0urwkbuwQQCShGlDDGv6DVukAInl6Q+wumAeGhNQOpNKxDGfSjBAOPaXCeZMvDaZ1Wo2DURPwZLnaD1emODRHDznhrodnzZM2ykRos6o7P7tkj/StynNEoVEBFrO8PsYPwH1PCw75rG3X1TR/ofj6LMfAifq7Tk9o53V1Yv7M3L2zTib1II2/4e4fWXlvIc6aXqlgpMnTEGwBmqRdxzLZvL0JFCzWOnCwfL0e+rJMfaIi0vqBaqnfxBB3Xipek1F5AJatqhBVbQlu9z2RfA==",
+    "remoteSizeBytes":  1121280,
     "notes":  ""
 }
