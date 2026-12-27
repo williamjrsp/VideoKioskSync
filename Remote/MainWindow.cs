@@ -1163,10 +1163,13 @@ namespace VideoKioskSync.Client
             }, "Áudio");
             ctrlStack.Children.Add(_btnMute);
 
-            _btnCloseKiosk = UiStyles.CreateAccentButton("Modo de Espera", 28, UiStyles.IconMonitor);
-            _btnCloseKiosk.MinWidth = 114;
-            _btnCloseKiosk.FontSize = 11.0;
-            _btnCloseKiosk.Padding = new Thickness(10, 0, 10, 0);
+            _btnCloseKiosk = new Button
+            {
+                Width = 34,
+                Height = 28,
+                Margin = new Thickness(6, 0, 0, 0),
+                Cursor = Cursors.Hand
+            };
             _btnCloseKiosk.Click += (s, e) => RunSafeAsync(async () =>
             {
                 var api = _api;
@@ -3307,13 +3310,21 @@ namespace VideoKioskSync.Client
             _lastRemoteKioskOpenState = kioskOpen;
 
             var templateSource = kioskOpen
-                ? UiStyles.CreateDangerButton("Fechar", 28, UiStyles.IconMonitor)
-                : UiStyles.CreateAccentButton("Modo de Espera", 28, UiStyles.IconMonitor);
+                ? UiStyles.CreateDangerButton("", 28, UiStyles.IconMonitorClose)
+                : UiStyles.CreateAccentButton("", 28, UiStyles.IconMonitor);
             _btnCloseKiosk.Style = templateSource.Style;
-            _btnCloseKiosk.Content = templateSource.Content;
+            _btnCloseKiosk.Width = 34;
+            _btnCloseKiosk.Height = 28;
+            _btnCloseKiosk.Padding = new Thickness(0);
+            _btnCloseKiosk.Content = UiStyles.CreateVectorIcon(
+                kioskOpen ? UiStyles.IconMonitorClose : UiStyles.IconMonitor,
+                kioskOpen ? Theme.DangerBrush : Theme.AccentBrush,
+                17,
+                1.9,
+                false);
             _btnCloseKiosk.ToolTip = kioskOpen
-                ? "Fecha a janela de modo de espera / tela cheia no VKS Player"
-                : "Abre a tela cheia em modo de espera no VKS Player";
+                ? "Fechar tela cheia / modo de espera no VKS Player"
+                : "Abrir tela cheia em modo de espera no VKS Player";
         }
 
         private void UpdateSessionInfoFooter(int sessionRemainingSec, int tokenRemainingDays, string tokenExpiresAt, int queuePos, int connectedCount, int maxConn, int priorityGraceSec = 0)

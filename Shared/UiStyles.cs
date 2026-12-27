@@ -11,6 +11,7 @@ namespace VideoKioskSync {
     public static class UiStyles {
         // Monochrome 24x24 Viewbox SVG Path Geometry Library (Notion line-weight style)
         public const string IconMonitor = "M 3,4 H 21 V 16 H 3 Z M 8,20 H 16 M 12,16 V 20";
+        public const string IconMonitorClose = "M 1.5,3 H 22.5 V 17 H 1.5 Z M 7.5,21 H 16.5 M 12,17 V 21 M 9,7 L 15,13 M 15,7 L 9,13";
         public const string IconSliders = "M 4,7 H 20 M 4,12 H 20 M 4,17 H 20 M 8,4 V 10 M 16,9 V 15 M 11,14 V 20";
         public const string IconPlay = "M 6,4 L 20,12 L 6,20 Z";
         public const string IconPause = "M 6,4 H 10 V 20 H 6 Z M 14,4 H 18 V 20 H 14 Z";
