@@ -123,6 +123,7 @@ import androidx.core.view.WindowInsetsControllerCompat
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -169,6 +170,8 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var wasPlayingBeforeFullscreenAlert = false
     @Volatile private var isActivityInForeground = false
     private var wasPlayingBeforeBackground = false
+    private var bootCreateStartMs = 0L
+    private var firstPlayLogged = false
     private var httpServer: EmbeddedHttpServer? = null
     private var discoveryService: DiscoveryService? = null
     private var exoPlayer: ExoPlayer? = null
@@ -232,6 +235,9 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        bootCreateStartMs = android.os.SystemClock.elapsedRealtime()
+        val bootUptimeSec = bootCreateStartMs / 1000L
+        android.util.Log.i("VksBoot", "MainActivity.onCreate iniciado (uptime=${bootUptimeSec}s)")
         enableImmersiveFullscreen()
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         acquirePowerAndWifiLocks()
@@ -252,10 +258,6 @@ class MainActivity : ComponentActivity(), PlayerController {
         playlistModeState = config.playlistMode
         startupModeState = config.startupMode
         rotationDegrees = config.rotationDegrees.toFloat()
-        mediaItemsState = playlist.getMediaItems()
-        KioskLauncherHelper.setKioskHomeEnabled(this, startupModeState.equals("Kiosk", ignoreCase = true))
-        refreshPermissionsUi()
-        startMediaFileObserver(playlist.getFolderPath())
 
         pairingService.addPinChangedListener { newPin ->
             mainHandler.post {
@@ -270,73 +272,78 @@ class MainActivity : ComponentActivity(), PlayerController {
             mainHandler.post { refreshSessionStatusUi() }
         }
 
-        val player = ExoPlayer.Builder(this).build().apply {
-            volume = if (config.muted) 0f else 1f
-            repeatMode = if (config.playlistMode) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
-            addListener(object : Player.Listener {
-                override fun onIsPlayingChanged(isPlaying: Boolean) {
-                    isPlayingState = isPlaying
-                }
+        // Buffer otimizado para mídia local: reduz tempo até o primeiro quadro em TV Stick/Box
+        val loadControl = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(
+                /* minBufferMs = */ 15_000,
+                /* maxBufferMs = */ 30_000,
+                /* bufferForPlaybackMs = */ 500,
+                /* bufferForPlaybackAfterRebufferMs = */ 1_000
+            )
+            .setPrioritizeTimeOverSizeThresholds(true)
+            .build()
 
-                override fun onPlaybackStateChanged(playbackState: Int) {
-                    if (playbackState == Player.STATE_ENDED && config.playlistMode) {
-                        playNext()
+        val player = ExoPlayer.Builder(this)
+            .setLoadControl(loadControl)
+            .build()
+            .apply {
+                volume = if (config.muted) 0f else 1f
+                repeatMode = if (config.playlistMode) Player.REPEAT_MODE_OFF else Player.REPEAT_MODE_ONE
+                addListener(object : Player.Listener {
+                    override fun onIsPlayingChanged(isPlaying: Boolean) {
+                        isPlayingState = isPlaying
+                        if (isPlaying && !firstPlayLogged) {
+                            firstPlayLogged = true
+                            val elapsed = android.os.SystemClock.elapsedRealtime() - bootCreateStartMs
+                            android.util.Log.i(
+                                "VksBoot",
+                                "Primeiro frame/reprodução ativa em ${elapsed}ms desde onCreate (uptime=${android.os.SystemClock.elapsedRealtime() / 1000L}s)"
+                            )
+                        }
                     }
-                }
 
-                override fun onPlayerError(error: PlaybackException) {
-                    auditLogger.log(
-                        eventType = "MEDIA_PLAY_ERROR",
-                        actor = "PlayerTV",
-                        ip = "-",
-                        detail = "${error.errorCodeName}: ${error.message ?: "Erro ao reproduzir"}",
-                        result = "ERROR",
-                        target = if (currentMediaPath.isNotBlank()) File(currentMediaPath).name else "-"
-                    )
-                    mainHandler.postDelayed({
-                        if (!isDestroyed && !isFinishing) {
+                    override fun onPlaybackStateChanged(playbackState: Int) {
+                        if (playbackState == Player.STATE_ENDED && config.playlistMode) {
                             playNext()
                         }
-                    }, 2_000L)
-                }
-            })
-        }
+                    }
+
+                    override fun onPlayerError(error: PlaybackException) {
+                        auditLogger.log(
+                            eventType = "MEDIA_PLAY_ERROR",
+                            actor = "PlayerTV",
+                            ip = "-",
+                            detail = "${error.errorCodeName}: ${error.message ?: "Erro ao reproduzir"}",
+                            result = "ERROR",
+                            target = if (currentMediaPath.isNotBlank()) File(currentMediaPath).name else "-"
+                        )
+                        mainHandler.postDelayed({
+                            if (!isDestroyed && !isFinishing) {
+                                playNext()
+                            }
+                        }, 2_000L)
+                    }
+                })
+            }
         exoPlayer = player
 
-        val tlsManager = TlsCertificateManager.loadOrCreate(config.totemId, config.getBaseDir())
-        config.runtimeCertFingerprint = tlsManager.certFingerprintSha256
-
-        val router = ApiRouter(
-            config = config,
-            pairingService = pairingService,
-            sessionManager = sessionManager,
-            playlist = playlist,
-            player = this,
-            rulesStore = rulesStore,
-            scheduledAlertStore = scheduledAlertStore,
-            alertQueue = alertQueue,
-            auditLogger = auditLogger,
-            otaUpdateManager = otaUpdateManager
-        )
-        val server = EmbeddedHttpServer(router, tlsManager.sslServerSocketFactory)
-        val (boundPort, _) = server.startWithFallback(config.httpPort, 10)
-        config.runtimeHttpPort = boundPort
-        httpServer = server
-
-        ipPortState = "${AppInfo.getLocalLanIpAddress()}:${config.effectiveHttpPort}"
-
-        discoveryService = DiscoveryService(config, this).also { it.start() }
-        if (startupModeState.equals("Kiosk", ignoreCase = true)) {
-            PlayerForegroundService.start(this)
-        }
-
-        startStatusPollLoop()
-        ensurePublicDownloadsFolderAccess()
-
+        // Renderiza a UI e prepara o vídeo imediatamente (sem esperar TLS/HTTP/UDP)
         val initialFile = config.lastVideoPath.takeIf { it.isNotBlank() && File(it).exists() }
             ?: playlist.currentFile?.absolutePath
         if (!initialFile.isNullOrBlank()) {
-            playFile(initialFile)
+            val file = File(initialFile)
+            currentMediaPath = file.absolutePath
+            showAdminPanel = false
+            if (AppInfo.isImageFile(file.name)) {
+                currentIsImage = true
+                isPlayingState = true
+                scheduleImageSlideIfNeeded()
+            } else {
+                currentIsImage = false
+                player.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
+                player.prepare()
+                player.playWhenReady = true
+            }
             hasShownInitialControls = true
             showFullscreenMediaControls(2_500L)
             if (!pinOsdUserDisabled) {
@@ -348,6 +355,76 @@ class MainActivity : ComponentActivity(), PlayerController {
 
         setContent {
             VksTvPlayerRoot(player)
+        }
+        val uiElapsed = android.os.SystemClock.elapsedRealtime() - bootCreateStartMs
+        android.util.Log.i("VksBoot", "UI + preparo inicial concluídos em ${uiElapsed}ms")
+
+        // Inicializa serviços de rede (TLS, HTTPS, UDP e IP LAN) em background para não atrasar o vídeo
+        val activityRef = this
+        Thread({
+            try {
+                val netStart = android.os.SystemClock.elapsedRealtime()
+                val tlsManager = TlsCertificateManager.loadOrCreate(config.totemId, config.getBaseDir())
+                if (isDestroyed || isFinishing) return@Thread
+                config.runtimeCertFingerprint = tlsManager.certFingerprintSha256
+
+                val router = ApiRouter(
+                    config = config,
+                    pairingService = pairingService,
+                    sessionManager = sessionManager,
+                    playlist = playlist,
+                    player = activityRef,
+                    rulesStore = rulesStore,
+                    scheduledAlertStore = scheduledAlertStore,
+                    alertQueue = alertQueue,
+                    auditLogger = auditLogger,
+                    otaUpdateManager = otaUpdateManager
+                )
+                val server = EmbeddedHttpServer(router, tlsManager.sslServerSocketFactory)
+                val (boundPort, _) = server.startWithFallback(config.httpPort, 10)
+                if (isDestroyed || isFinishing) {
+                    server.stop()
+                    return@Thread
+                }
+                config.runtimeHttpPort = boundPort
+                httpServer = server
+
+                val disc = DiscoveryService(config, activityRef).also { it.start() }
+                if (isDestroyed || isFinishing) {
+                    disc.stop()
+                    return@Thread
+                }
+                discoveryService = disc
+
+                val ip = AppInfo.getLocalLanIpAddress()
+                cachedLanIp = ip
+                lastLanIpCheckMs = System.currentTimeMillis()
+                val netElapsed = android.os.SystemClock.elapsedRealtime() - netStart
+                val totalElapsed = android.os.SystemClock.elapsedRealtime() - bootCreateStartMs
+                android.util.Log.i("VksBoot", "Rede (TLS/HTTPS/UDP) pronta em ${netElapsed}ms (total ${totalElapsed}ms desde onCreate)")
+
+                mainHandler.post {
+                    if (!isDestroyed && !isFinishing) {
+                        ipPortState = "$ip:${config.effectiveHttpPort}"
+                    }
+                }
+            } catch (ex: Exception) {
+                android.util.Log.e("VksBoot", "Erro iniciando serviços de rede em background", ex)
+            }
+        }, "vks-startup-services").apply { isDaemon = true; start() }
+
+        // Tarefas auxiliares pós-primeiro quadro
+        mainHandler.post {
+            if (isDestroyed || isFinishing) return@post
+            mediaItemsState = playlist.getMediaItems()
+            KioskLauncherHelper.setKioskHomeEnabled(this, startupModeState.equals("Kiosk", ignoreCase = true))
+            refreshPermissionsUi()
+            startMediaFileObserver(playlist.getFolderPath())
+            if (startupModeState.equals("Kiosk", ignoreCase = true)) {
+                PlayerForegroundService.start(this)
+            }
+            startStatusPollLoop()
+            ensurePublicDownloadsFolderAccess()
         }
     }
 
