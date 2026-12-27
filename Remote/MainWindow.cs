@@ -41,6 +41,8 @@ namespace VideoKioskSync.Client
             new System.Collections.Generic.Dictionary<string, bool>(StringComparer.OrdinalIgnoreCase);
         private readonly System.Collections.Generic.Dictionary<string, string> _totemKnownVersions =
             new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly System.Collections.Generic.Dictionary<string, string> _totemKnownPlatforms =
+            new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         // UI Controls - Header & Banners
         private TextBlock _lblTotemTitle;
@@ -844,7 +846,14 @@ namespace VideoKioskSync.Client
                 string vKey = activeEntryObj != null ? GetTotemUploadStateKey(activeEntryObj) : activeIdKey;
                 if (!string.IsNullOrEmpty(vKey))
                 {
-                    lock (_totemAvailabilityLock) { _totemKnownVersions[vKey] = info.Version; }
+                    lock (_totemAvailabilityLock)
+                    {
+                        _totemKnownVersions[vKey] = info.Version;
+                        if (!string.IsNullOrEmpty(info.Platform))
+                        {
+                            _totemKnownPlatforms[vKey] = info.Platform;
+                        }
+                    }
                 }
             }
 
@@ -3128,6 +3137,15 @@ namespace VideoKioskSync.Client
             try
             {
                 bool isAndroidTv = string.Equals(s.Platform, "AndroidTV", StringComparison.OrdinalIgnoreCase);
+                if (!string.IsNullOrEmpty(s.Platform) && _config != null)
+                {
+                    var activeObj = _config.FindSavedTotem(_config.PairedTotemId, _config.LastKnownIp);
+                    string pKey = activeObj != null ? GetTotemUploadStateKey(activeObj) : (!string.IsNullOrEmpty(_config.PairedTotemId) ? _config.PairedTotemId : _config.LastKnownIp);
+                    if (!string.IsNullOrEmpty(pKey))
+                    {
+                        lock (_totemAvailabilityLock) { _totemKnownPlatforms[pKey] = s.Platform; }
+                    }
+                }
                 if (_radRemoteModeDesktop != null)
                 {
                     _radRemoteModeDesktop.Visibility = isAndroidTv ? Visibility.Collapsed : Visibility.Visible;
@@ -7314,10 +7332,23 @@ namespace VideoKioskSync.Client
                     badgesPanel.Children.Add(groupBtn);
 
                     string knownTotemVer = null;
-                    lock (_totemAvailabilityLock) { _totemKnownVersions.TryGetValue(entryKey, out knownTotemVer); }
+                    string knownPlatform = null;
+                    lock (_totemAvailabilityLock)
+                    {
+                        _totemKnownVersions.TryGetValue(entryKey, out knownTotemVer);
+                        _totemKnownPlatforms.TryGetValue(entryKey, out knownPlatform);
+                    }
+                    bool isAndroidTotem = string.Equals(knownPlatform, "AndroidTV", StringComparison.OrdinalIgnoreCase);
                     string availPlayerVer;
-                    string availPlayerExe = GetBestCachedPlayerExePath(out availPlayerVer);
-                    if (string.IsNullOrEmpty(availPlayerVer)) availPlayerVer = AppInfo.Version;
+                    if (isAndroidTotem)
+                    {
+                        availPlayerVer = RemoteUpdateCoordinator.TryGetLatestAndroidTvVersion();
+                    }
+                    else
+                    {
+                        GetBestCachedPlayerExePath(out availPlayerVer);
+                        if (string.IsNullOrEmpty(availPlayerVer)) availPlayerVer = AppInfo.Version;
+                    }
                     bool totemOutdated = !string.IsNullOrEmpty(knownTotemVer) &&
                                          !string.IsNullOrEmpty(availPlayerVer) &&
                                          AppInfo.CompareVersions(availPlayerVer, knownTotemVer) > 0;
@@ -8039,6 +8070,15 @@ namespace VideoKioskSync.Client
                                 {
                                     _totemKnownVersions[key] = info.Version;
                                     anyChanged = true;
+                                }
+                                if (!string.IsNullOrEmpty(info.Platform))
+                                {
+                                    string prevPlat;
+                                    if (!_totemKnownPlatforms.TryGetValue(key, out prevPlat) || !string.Equals(prevPlat, info.Platform, StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        _totemKnownPlatforms[key] = info.Platform;
+                                        anyChanged = true;
+                                    }
                                 }
                             }
                         }

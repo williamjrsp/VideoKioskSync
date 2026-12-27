@@ -6,6 +6,7 @@ namespace VideoKioskSync {
         public string TotemId { get; set; }
         public string TotemName { get; set; }
         public string Version { get; set; }
+        public string Platform { get; set; }
         public int HttpPort { get; set; }
         public bool IsSessionActive { get; set; }
         public string ActiveClientName { get; set; }

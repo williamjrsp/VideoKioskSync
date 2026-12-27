@@ -64,6 +64,7 @@ class ApiRouter(
                     put("TotemId", config.totemId)
                     put("TotemName", config.totemName)
                     put("Version", AppInfo.VERSION)
+                    put("Platform", "AndroidTV")
                     put("HttpPort", config.effectiveHttpPort)
                     put("IsSessionActive", sessionManager.isSessionActive)
                     put("ActiveClientName", sessionManager.activeClientName ?: JSONObject.NULL)

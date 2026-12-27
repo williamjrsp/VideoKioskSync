@@ -20,6 +20,45 @@ namespace VideoKioskSync.Client
             public string playerSignature { get; set; }
             public string remoteSha256 { get; set; }
             public string remoteSignature { get; set; }
+            public string androidTvVersion { get; set; }
+            public string androidTvSha256 { get; set; }
+            public string androidTvSignature { get; set; }
+        }
+
+        public static string TryGetLatestAndroidTvVersion()
+        {
+            try
+            {
+                string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+                var candidateManifests = new List<string>();
+                if (!string.IsNullOrEmpty(baseDir))
+                {
+                    string m = Path.Combine(baseDir, "manifest.json");
+                    if (File.Exists(m)) candidateManifests.Add(m);
+                }
+                string cwdManifest = Path.Combine(Environment.CurrentDirectory, "manifest.json");
+                if (File.Exists(cwdManifest) && !candidateManifests.Contains(cwdManifest))
+                {
+                    candidateManifests.Add(cwdManifest);
+                }
+
+                var js = new JavaScriptSerializer();
+                for (int i = 0; i < candidateManifests.Count; i++)
+                {
+                    try
+                    {
+                        string json = File.ReadAllText(candidateManifests[i], Encoding.UTF8);
+                        var dto = js.Deserialize<ReleaseManifestDto>(json);
+                        if (dto != null && !string.IsNullOrWhiteSpace(dto.androidTvVersion))
+                        {
+                            return dto.androidTvVersion.Trim();
+                        }
+                    }
+                    catch { }
+                }
+            }
+            catch { }
+            return null;
         }
 
         public static string ComputeFileSha256Hex(string filePath)
@@ -95,6 +134,13 @@ namespace VideoKioskSync.Client
                             string.Equals(dto.playerSha256.Trim(), expectedShaHex, StringComparison.OrdinalIgnoreCase))
                         {
                             return dto.playerSignature.Trim();
+                        }
+                        if (dto != null &&
+                            !string.IsNullOrEmpty(dto.androidTvSignature) &&
+                            !string.IsNullOrEmpty(dto.androidTvSha256) &&
+                            string.Equals(dto.androidTvSha256.Trim(), expectedShaHex, StringComparison.OrdinalIgnoreCase))
+                        {
+                            return dto.androidTvSignature.Trim();
                         }
                     }
                     catch { }
@@ -308,8 +354,8 @@ namespace VideoKioskSync.Client
             {
                 var ofd = new Microsoft.Win32.OpenFileDialog
                 {
-                    Title = "Selecionar VideoKioskSyncPlayer.exe atualizado",
-                    Filter = "Executável VKS Player (*.exe)|*.exe",
+                    Title = "Selecionar pacote de atualização (EXE ou APK)",
+                    Filter = "Pacotes VKS Player (*.exe;*.apk)|*.exe;*.apk|Executável Windows (*.exe)|*.exe|Pacote Android TV (*.apk)|*.apk",
                     Multiselect = false
                 };
                 if (ofd.ShowDialog(owner) != true || string.IsNullOrEmpty(ofd.FileName) || !File.Exists(ofd.FileName))
@@ -320,19 +366,28 @@ namespace VideoKioskSync.Client
             }
 
             string pkgVersion = AppInfo.Version;
-            try
+            if (exePath.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
             {
-                var fvi = FileVersionInfo.GetVersionInfo(exePath);
-                if (!string.IsNullOrEmpty(fvi.ProductVersion))
-                {
-                    pkgVersion = fvi.ProductVersion.Trim();
-                }
-                else if (!string.IsNullOrEmpty(fvi.FileVersion))
-                {
-                    pkgVersion = fvi.FileVersion.Trim();
-                }
+                string fileName = Path.GetFileNameWithoutExtension(exePath);
+                var m = System.Text.RegularExpressions.Regex.Match(fileName, @"v?(\d+\.\d+(?:\.\d+)*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                pkgVersion = m.Success ? m.Groups[1].Value : "update";
             }
-            catch { }
+            else
+            {
+                try
+                {
+                    var fvi = FileVersionInfo.GetVersionInfo(exePath);
+                    if (!string.IsNullOrEmpty(fvi.ProductVersion))
+                    {
+                        pkgVersion = fvi.ProductVersion.Trim();
+                    }
+                    else if (!string.IsNullOrEmpty(fvi.FileVersion))
+                    {
+                        pkgVersion = fvi.FileVersion.Trim();
+                    }
+                }
+                catch { }
+            }
 
             string confirmMsg = string.Format(
                 "Deseja atualizar {0} VKS Player(s) agora?\n\nArquivo: {1}\nVersão do pacote: {2}\n\nSe o Player estiver em reprodução ou modo de espera, ele exibirá \"Recebendo atualização...\" e retornará automaticamente ao mesmo estado após reiniciar.",
