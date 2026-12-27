@@ -7036,23 +7036,29 @@ namespace VideoKioskSync.Client
                     if (totemOutdated && !isTokenRevoked)
                     {
                         anyOutdatedPlayer = true;
-                        var updRowEntry = entry;
-                        var updRowExe = availPlayerExe;
-                        var btnRowUpdate = UiStyles.CreatePrimaryButton("Atualizar", 20, UiStyles.IconUpload);
-                        btnRowUpdate.FontSize = 9.5;
-                        btnRowUpdate.Padding = new Thickness(6, 0, 6, 0);
-                        btnRowUpdate.Margin = new Thickness(5, 0, 0, 0);
-                        btnRowUpdate.VerticalAlignment = VerticalAlignment.Center;
-                        btnRowUpdate.IsEnabled = !_isUpdatingPlayers && !_isUploading && (!isActive || !_isObserverMode);
-                        btnRowUpdate.ToolTip = string.Format("Atualizar Player de v{0} para v{1}", knownTotemVer, availPlayerVer);
-                        btnRowUpdate.Click += (us, ue) =>
+                        string shortAvailVer = AppInfo.FormatShortVersion(availPlayerVer);
+                        string shortKnownVer = AppInfo.FormatShortVersion(knownTotemVer);
+                        var updateBadge = new Border
                         {
-                            ue.Handled = true;
-                            RunSafeAsync(() => RunPlayerUpdateForTargetsAsync(
-                                new System.Collections.Generic.List<SavedTotemEntry> { updRowEntry },
-                                updRowExe), "Atualizar Player");
+                            Background = Theme.Brush(Color.FromArgb(Theme.IsDark ? (byte)36 : (byte)28, Theme.Accent.R, Theme.Accent.G, Theme.Accent.B)),
+                            BorderBrush = Theme.AccentBrush,
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(4),
+                            Padding = new Thickness(5, 1, 5, 1),
+                            Margin = new Thickness(5, 0, 0, 0),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            IsHitTestVisible = true,
+                            ToolTip = string.Format("Atualização disponível ({0} → {1}) — use \"Atualizar Player\" no rodapé ou \"Atualizar Versão\" acima.", shortKnownVer, shortAvailVer)
                         };
-                        badgesPanel.Children.Add(btnRowUpdate);
+                        updateBadge.Child = new TextBlock
+                        {
+                            Text = shortAvailVer,
+                            FontSize = 9.0,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = Theme.AccentBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        badgesPanel.Children.Add(updateBadge);
                     }
 
                     var pendingQueue = GetPendingBatchCommandsSnapshot(entryKey);

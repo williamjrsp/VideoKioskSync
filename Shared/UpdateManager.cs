@@ -420,6 +420,11 @@ namespace VideoKioskSync
                 {
                     StagedExePath = null;
                     CleanupUpdatesDirectory(_updatesDir, null);
+                    // Se o cache local do Player já existe sem manifest.json (ex.: baixado por versão anterior), grava o manifesto com a assinatura
+                    if (!_isPlayer && !string.IsNullOrWhiteSpace(rel.PlayerSha256) && !string.IsNullOrWhiteSpace(rel.PlayerSignature))
+                    {
+                        EnsureCompanionManifestIfMatching(Path.Combine(_updatesDir, "player_cache"), rel);
+                    }
                     string upToDateMsg = string.Format("Você está atualizado • verificado às {0}", LastCheckedText);
                     SetState(UpdateState.UpToDate, upToDateMsg, string.Empty);
                     return;
@@ -490,6 +495,7 @@ namespace VideoKioskSync
                     });
                     if (!_isDisposed && compOk && !string.IsNullOrEmpty(companionStaged))
                     {
+                        SaveCompanionManifest(playerCacheDir, rel);
                         StagedCompanionExePath = companionStaged;
                     }
                 }
@@ -510,6 +516,61 @@ namespace VideoKioskSync
             finally
             {
                 _isBusy = false;
+            }
+        }
+
+        private static void SaveCompanionManifest(string playerCacheDir, GitHubReleaseInfo rel)
+        {
+            if (string.IsNullOrEmpty(playerCacheDir) || rel == null) return;
+            if (string.IsNullOrWhiteSpace(rel.PlayerSha256) || string.IsNullOrWhiteSpace(rel.PlayerSignature)) return;
+            try
+            {
+                if (!Directory.Exists(playerCacheDir)) Directory.CreateDirectory(playerCacheDir);
+                var payload = new Dictionary<string, object>
+                {
+                    { "version", rel.Version ?? string.Empty },
+                    { "playerFile", "VideoKioskSyncPlayer.exe" },
+                    { "playerSha256", rel.PlayerSha256.Trim() },
+                    { "playerSignature", rel.PlayerSignature.Trim() }
+                };
+                string json = new JavaScriptSerializer().Serialize(payload);
+                File.WriteAllText(Path.Combine(playerCacheDir, "manifest.json"), json, System.Text.Encoding.UTF8);
+            }
+            catch { }
+        }
+
+        private static void EnsureCompanionManifestIfMatching(string playerCacheDir, GitHubReleaseInfo rel)
+        {
+            if (string.IsNullOrEmpty(playerCacheDir) || rel == null) return;
+            try
+            {
+                string cachedExe = Path.Combine(playerCacheDir, "VideoKioskSyncPlayer.exe");
+                if (!File.Exists(cachedExe)) return;
+                string manifestPath = Path.Combine(playerCacheDir, "manifest.json");
+                if (File.Exists(manifestPath)) return;
+
+                string actualSha = ComputeSha256Hex(cachedExe);
+                if (!string.IsNullOrEmpty(actualSha) &&
+                    string.Equals(actualSha.Trim(), rel.PlayerSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                {
+                    SaveCompanionManifest(playerCacheDir, rel);
+                }
+            }
+            catch { }
+        }
+
+        private static string ComputeSha256Hex(string filePath)
+        {
+            using (var sha = System.Security.Cryptography.SHA256.Create())
+            using (var fs = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            {
+                byte[] hash = sha.ComputeHash(fs);
+                var sb = new System.Text.StringBuilder(hash.Length * 2);
+                for (int i = 0; i < hash.Length; i++)
+                {
+                    sb.Append(hash[i].ToString("x2"));
+                }
+                return sb.ToString();
             }
         }
 

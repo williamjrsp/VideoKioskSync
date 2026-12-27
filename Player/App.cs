@@ -230,7 +230,7 @@ namespace VideoKioskSync {
                     StartNetworkRecoveryWorker(preferredPort, needsNetworkRetry, needsDiscoveryRetry);
                 }
 
-                bool shouldOpenKiosk = isAutoStart || isTaskMode || isWindowed || (resumeState != null && resumeState.WasKioskOpen);
+                bool shouldOpenKiosk = isAutoStart || isTaskMode || isWindowed || isPostUpdate || isUpdateFailed || (resumeState != null && resumeState.WasKioskOpen);
                 if (shouldOpenKiosk) {
                     string initialPath = (resumeState != null && !string.IsNullOrEmpty(resumeState.MediaPath) && File.Exists(resumeState.MediaPath))
                         ? resumeState.MediaPath
