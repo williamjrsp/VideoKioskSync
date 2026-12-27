@@ -279,7 +279,7 @@ class MainActivity : ComponentActivity(), PlayerController {
         }
         exoPlayer = player
 
-        val tlsManager = TlsCertificateManager.loadOrCreate(config.totemId)
+        val tlsManager = TlsCertificateManager.loadOrCreate(config.totemId, config.getBaseDir())
         config.runtimeCertFingerprint = tlsManager.certFingerprintSha256
 
         val router = ApiRouter(
