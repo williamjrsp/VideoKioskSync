@@ -101,8 +101,8 @@ namespace VideoKioskSync
                     Directory.CreateDirectory(updatesDir);
                 }
 
-                // Remove updaters antigos que já não estejam em uso
-                CleanupOldUpdaters(updatesDir);
+                // Remove updaters antigos que já não estejam em uso (preservando sempre o staged atual)
+                CleanupOldUpdaters(updatesDir, stagedExePath);
 
                 string helperPath = Path.Combine(updatesDir, "vks_updater_" + Guid.NewGuid().ToString("N") + ".exe");
                 File.Copy(currentExePath, helperPath, true);
@@ -292,11 +292,25 @@ namespace VideoKioskSync
 
                 for (int r = 0; r < 15; r++)
                 {
+                    if (!File.Exists(staged))
+                    {
+                        swapErr = "Arquivo de atualização não encontrado: " + staged;
+                        break;
+                    }
                     try
                     {
                         if (hadExistingFinal)
                         {
-                            File.Copy(finalTarget, bak, true);
+                            try { File.SetAttributes(finalTarget, FileAttributes.Normal); } catch { }
+                            try
+                            {
+                                if (File.Exists(bak)) File.Delete(bak);
+                                File.Move(finalTarget, bak);
+                            }
+                            catch
+                            {
+                                File.Copy(finalTarget, bak, true);
+                            }
                         }
                         else if (File.Exists(target))
                         {
@@ -317,7 +331,10 @@ namespace VideoKioskSync
                 if (!swapped)
                 {
                     WriteLog(logFile, "Falha no swap: " + swapErr);
-                    WriteResultJson(resultFile, false, "Não foi possível substituir o executável em uso.");
+                    string failMsg = !string.IsNullOrEmpty(swapErr)
+                        ? "Não foi possível substituir o executável: " + swapErr
+                        : "Não foi possível substituir o executável em uso.";
+                    WriteResultJson(resultFile, false, failMsg);
                     SignalEvent(readyEvent);
                     TryStartProcess(target, workDir, "--update-failed");
                     return 1;
@@ -585,10 +602,16 @@ namespace VideoKioskSync
             return null;
         }
 
-        private static void CleanupOldUpdaters(string updatesDir)
+        private static void CleanupOldUpdaters(string updatesDir, string keepStagedPath)
         {
             try
             {
+                string keepFull = null;
+                if (!string.IsNullOrEmpty(keepStagedPath))
+                {
+                    try { keepFull = Path.GetFullPath(keepStagedPath); } catch { keepFull = keepStagedPath; }
+                }
+
                 string[] patterns = new string[] {
                     "vks_updater_*.exe",
                     "vks_*update_*.ps1",
@@ -602,7 +625,21 @@ namespace VideoKioskSync
                     string[] files = Directory.GetFiles(updatesDir, patterns[p]);
                     for (int i = 0; i < files.Length; i++)
                     {
-                        try { File.Delete(files[i]); } catch { }
+                        try
+                        {
+                            string candidate = files[i];
+                            if (keepFull != null)
+                            {
+                                string candFull;
+                                try { candFull = Path.GetFullPath(candidate); } catch { candFull = candidate; }
+                                if (string.Equals(candFull, keepFull, StringComparison.OrdinalIgnoreCase))
+                                {
+                                    continue;
+                                }
+                            }
+                            File.Delete(candidate);
+                        }
+                        catch { }
                     }
                 }
             }
