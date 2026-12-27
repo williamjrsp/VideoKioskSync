@@ -60,6 +60,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -108,6 +109,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -2204,19 +2206,26 @@ class MainActivity : ComponentActivity(), PlayerController {
         }
 
         var containerWidthPx by remember { mutableIntStateOf(0) }
-        var textWidthPx by remember { mutableIntStateOf(0) }
+        var itemWidthPx by remember { mutableIntStateOf(0) }
         val offsetX = remember { Animatable(0f) }
+        val speedPxPerSec = with(LocalDensity.current) { 105.dp.toPx() }.coerceAtLeast(80f)
 
-        LaunchedEffect(tickerText, containerWidthPx, textWidthPx) {
-            if (containerWidthPx > 0 && textWidthPx > 0) {
-                val startX = containerWidthPx.toFloat()
-                val endX = -textWidthPx.toFloat()
-                val distance = startX - endX
-                val durationMs = ((distance / 110f) * 1000f).toInt().coerceIn(5_000, 60_000)
+        val repeatCount = remember(containerWidthPx, itemWidthPx) {
+            if (containerWidthPx > 0 && itemWidthPx > 0) {
+                (containerWidthPx / itemWidthPx) + 2
+            } else {
+                2
+            }
+        }
+
+        LaunchedEffect(tickerText, containerWidthPx, itemWidthPx, speedPxPerSec) {
+            if (containerWidthPx > 0 && itemWidthPx > 0) {
+                val distance = itemWidthPx.toFloat()
+                val durationMs = ((distance / speedPxPerSec) * 1000f).toInt().coerceIn(2_500, 60_000)
                 while (true) {
-                    offsetX.snapTo(startX)
+                    offsetX.snapTo(0f)
                     offsetX.animateTo(
-                        targetValue = endX,
+                        targetValue = -distance,
                         animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
                     )
                 }
@@ -2279,7 +2288,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                     }
                 }
 
-                // Coluna 1: Trilha central de texto rotativo (marquee contínuo)
+                // Coluna 1: Trilha central de texto rotativo contínuo (sem vão vazio à direita)
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -2288,18 +2297,36 @@ class MainActivity : ComponentActivity(), PlayerController {
                         .onSizeChanged { containerWidthPx = it.width },
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    Box(
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
-                            .horizontalScroll(rememberScrollState(), enabled = false)
+                            .wrapContentWidth(align = Alignment.Start, unbounded = true)
                             .graphicsLayer { translationX = offsetX.value }
                     ) {
-                        Text(
-                            text = tickerText,
-                            fontSize = 19.sp,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.onSizeChanged { textWidthPx = it.width }
-                        )
+                        for (i in 0 until repeatCount) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = if (i == 0) {
+                                    Modifier.onSizeChanged { itemWidthPx = it.width }
+                                } else {
+                                    Modifier
+                                }
+                            ) {
+                                Text(
+                                    text = tickerText,
+                                    fontSize = 19.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = "     •     ",
+                                    color = Color(0xFF64748B),
+                                    fontSize = 16.sp,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
 

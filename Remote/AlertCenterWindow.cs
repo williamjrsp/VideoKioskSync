@@ -99,8 +99,7 @@ namespace VideoKioskSync
                 HorizontalAlignment = HorizontalAlignment.Left
             };
             var navStack = new StackPanel { Orientation = Orientation.Horizontal };
-            var tabSend = MakeTabRadio("AlertCenter_Tab", "Enviar Agora", initialTab == "send");
-            var tabActive = MakeTabRadio("AlertCenter_Tab", "Ativos & Fila", initialTab == "active");
+            var tabSend = MakeTabRadio("AlertCenter_Tab", "Enviar Agora", initialTab == "send" || initialTab == "active");
             var tabSched = MakeTabRadio("AlertCenter_Tab", "Agendados", initialTab == "scheduled");
             var tabTemplates = MakeTabRadio("AlertCenter_Tab", "Modelos", initialTab == "templates");
             var tabTags = MakeTabRadio("AlertCenter_Tab", "Tags", initialTab == "tags");
@@ -109,7 +108,6 @@ namespace VideoKioskSync
             navStack.Children.Add(tabSend);
             if (!isBatch)
             {
-                navStack.Children.Add(tabActive);
                 navStack.Children.Add(tabSched);
             }
             navStack.Children.Add(tabTemplates);
@@ -126,21 +124,18 @@ namespace VideoKioskSync
             root.Children.Add(contentHost);
 
             var viewSend = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0) };
-            var viewActive = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
             var viewSched = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
             var viewTemplates = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
             var viewTags = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
             var viewDefaults = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0), Visibility = Visibility.Collapsed };
 
             contentHost.Children.Add(viewSend);
-            contentHost.Children.Add(viewActive);
             contentHost.Children.Add(viewSched);
             contentHost.Children.Add(viewTemplates);
             contentHost.Children.Add(viewTags);
             contentHost.Children.Add(viewDefaults);
 
             var activeHost = new StackPanel();
-            viewActive.Content = activeHost;
 
             var schedHost = new StackPanel();
             viewSched.Content = schedHost;
@@ -183,14 +178,12 @@ namespace VideoKioskSync
             Action switchTab = () =>
             {
                 viewSend.Visibility = tabSend.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
-                viewActive.Visibility = tabActive.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                 viewSched.Visibility = tabSched.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                 viewTemplates.Visibility = tabTemplates.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                 viewTags.Visibility = tabTags.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                 viewDefaults.Visibility = tabDefaults.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             };
             tabSend.Checked += (s, e) => switchTab();
-            tabActive.Checked += (s, e) => switchTab();
             tabSched.Checked += (s, e) => switchTab();
             tabTemplates.Checked += (s, e) => switchTab();
             tabTags.Checked += (s, e) => switchTab();
@@ -453,6 +446,14 @@ namespace VideoKioskSync
             recentInner.Children.Add(recentStack);
             recentCard.Child = recentInner;
             sendRight.Children.Add(recentCard);
+
+            if (!isBatch)
+            {
+                var activeQueueCard = UiStyles.CreateCard(new Thickness(12, 10, 12, 10), 6);
+                activeQueueCard.Margin = new Thickness(0, 10, 0, 0);
+                activeQueueCard.Child = activeHost;
+                sendRight.Children.Add(activeQueueCard);
+            }
 
             Grid.SetColumn(sendRight, 2);
             sendCols.Children.Add(sendRight);
@@ -1421,7 +1422,6 @@ namespace VideoKioskSync
                     lastResp = resp;
                     int qCount = resp.QueuedAlerts != null ? resp.QueuedAlerts.Count : 0;
                     int sCount = resp.ScheduledAlerts != null ? resp.ScheduledAlerts.Count : 0;
-                    tabActive.Content = qCount > 0 ? string.Format("Ativos & Fila ({0})", (resp.ActiveAlert != null ? 1 : 0) + qCount) : "Ativos & Fila";
                     tabSched.Content = string.Format("Agendados ({0})", sCount);
                     lblStatus.Text = string.Format("{0} ativo · {1} na fila · {2} agendado(s)", resp.ActiveAlert != null ? 1 : 0, qCount, sCount);
                 }
