@@ -317,11 +317,13 @@ namespace VideoKioskSync {
         public List<string> Tags { get; set; }
         public string QrUrl { get; set; }
         public int Priority { get; set; }
+        public bool Enabled { get; set; }
 
         public EmergencyAlertRequest() {
             Mode = "ticker";
             Severity = "info";
             Tags = new List<string>();
+            Enabled = true;
         }
     }
 

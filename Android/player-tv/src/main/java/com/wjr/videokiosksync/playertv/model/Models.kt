@@ -141,7 +141,8 @@ data class EmergencyAlertRequest(
     val scheduledStartUtc: String = "",
     val tags: List<String> = emptyList(),
     val qrUrl: String = "",
-    val priority: Int = 0
+    val priority: Int = 0,
+    val enabled: Boolean = true
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("AlertId", alertId)
@@ -154,6 +155,7 @@ data class EmergencyAlertRequest(
         put("Tags", JSONArray().apply { tags.forEach { put(it) } })
         put("QrUrl", qrUrl)
         put("Priority", priority)
+        put("Enabled", enabled)
     }
 
     companion object {
@@ -176,7 +178,8 @@ data class EmergencyAlertRequest(
                 scheduledStartUtc = optStr(obj, "ScheduledStartUtc", "scheduledStartUtc"),
                 tags = tags,
                 qrUrl = optStr(obj, "QrUrl", "qrUrl"),
-                priority = obj.optInt("Priority", obj.optInt("priority", 0))
+                priority = obj.optInt("Priority", obj.optInt("priority", 0)),
+                enabled = obj.optBoolean("Enabled", obj.optBoolean("enabled", true))
             )
         }
 

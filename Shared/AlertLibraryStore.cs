@@ -61,6 +61,7 @@ namespace VideoKioskSync
         public List<string> Tags { get; set; }
         public DefaultAlertSettings Defaults { get; set; }
         public List<SentAlertHistoryEntry> History { get; set; }
+        public bool DefaultsSeeded { get; set; }
 
         public AlertLibraryData()
         {
@@ -575,7 +576,8 @@ namespace VideoKioskSync
                 ScheduledStartUtc = src.ScheduledStartUtc,
                 Tags = NormalizeTags(src.Tags),
                 QrUrl = src.QrUrl ?? string.Empty,
-                Priority = src.Priority
+                Priority = src.Priority,
+                Enabled = src.Enabled
             };
         }
 
@@ -615,6 +617,7 @@ namespace VideoKioskSync
                         if (parsed != null)
                         {
                             loaded.Defaults = NormalizeDefaults(parsed.Defaults);
+                            loaded.DefaultsSeeded = parsed.DefaultsSeeded;
                             loaded.Tags = NormalizeTags(parsed.Tags);
                             loaded.Tags.Sort(StringComparer.CurrentCultureIgnoreCase);
                             if (parsed.Templates != null)
@@ -654,9 +657,94 @@ namespace VideoKioskSync
                 catch { }
             }
 
+            if (string.IsNullOrEmpty(_storeFilePathOverride) && !loaded.DefaultsSeeded)
+            {
+                bool changed = SeedExamplesIfEmpty(loaded);
+                loaded.DefaultsSeeded = true;
+                if (changed || !File.Exists(path))
+                {
+                    try { SaveLocked(loaded); } catch { }
+                }
+            }
+
             _cache = loaded;
             _cachePath = path;
             return _cache;
+        }
+
+        private static bool SeedExamplesIfEmpty(AlertLibraryData data)
+        {
+            bool changed = false;
+            if (data.Tags == null) data.Tags = new List<string>();
+            if (data.Templates == null) data.Templates = new List<SavedAlertTemplate>();
+
+            if (data.Tags.Count == 0)
+            {
+                data.Tags.AddRange(new[]
+                {
+                    "Comunicado",
+                    "Geral",
+                    "Manutenção",
+                    "Operação",
+                    "QR Code",
+                    "Recepção",
+                    "Segurança",
+                    "Urgente"
+                });
+                data.Tags.Sort(StringComparer.CurrentCultureIgnoreCase);
+                changed = true;
+            }
+
+            if (data.Templates.Count == 0)
+            {
+                data.Templates.Add(new SavedAlertTemplate
+                {
+                    Id = "tpl-ex-info-ticker",
+                    Name = "Informativo (Faixa)",
+                    Title = "Bem-vindo",
+                    Message = "Bem-vindo! Procure a recepção ou consulte a programação na tela para mais informações.",
+                    Mode = "ticker",
+                    Severity = "info",
+                    DurationSeconds = 180,
+                    Tags = new List<string> { "Geral", "Recepção" }
+                });
+                data.Templates.Add(new SavedAlertTemplate
+                {
+                    Id = "tpl-ex-warn-ticker",
+                    Name = "Aviso (Faixa)",
+                    Title = "Aviso de Manutenção",
+                    Message = "Atenção: manutenção programada hoje entre 22h e 23h. O serviço retornará automaticamente.",
+                    Mode = "ticker",
+                    Severity = "warning",
+                    DurationSeconds = 300,
+                    Tags = new List<string> { "Operação", "Manutenção" }
+                });
+                data.Templates.Add(new SavedAlertTemplate
+                {
+                    Id = "tpl-ex-crit-full",
+                    Name = "Crítico (Tela Cheia)",
+                    Title = "Alerta de Emergência",
+                    Message = "Atenção imediata: siga as orientações da brigada e dirija-se calmamente à saída mais próxima.",
+                    Mode = "fullscreen",
+                    Severity = "critical",
+                    DurationSeconds = 180,
+                    Tags = new List<string> { "Urgente", "Segurança" }
+                });
+                data.Templates.Add(new SavedAlertTemplate
+                {
+                    Id = "tpl-ex-qr-full",
+                    Name = "Comunicado QR Code",
+                    Title = "Comunicado Importante",
+                    Message = "Aponte a câmera do celular para o QR Code ao lado e acesse o comunicado completo.",
+                    Mode = "fullscreen",
+                    Severity = "info",
+                    DurationSeconds = 300,
+                    QrUrl = "https://example.com",
+                    Tags = new List<string> { "Comunicado", "QR Code" }
+                });
+                changed = true;
+            }
+            return changed;
         }
 
         private static void SaveLocked(AlertLibraryData data)

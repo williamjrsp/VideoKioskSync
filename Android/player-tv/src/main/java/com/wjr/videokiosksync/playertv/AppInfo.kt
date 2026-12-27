@@ -6,8 +6,8 @@ import java.net.NetworkInterface
 object AppInfo {
     const val PRODUCT_NAME = "VideoKioskSync"
     const val PLAYER_TITLE = "VKS TV"
-    const val VERSION = "0.7"
-    const val DISPLAY_VERSION = "v0.7"
+    const val VERSION = "0.8"
+    const val DISPLAY_VERSION = "v0.8"
 
     const val DEFAULT_HTTP_PORT = 48899
     const val DEFAULT_DISCOVERY_PORT = 48898

@@ -1071,6 +1071,53 @@ namespace VideoKioskSync
                     };
                     actions.Children.Add(btnSendNow);
 
+                    bool isSchedEnabled = item.Enabled;
+                    var btnToggleEnabled = isSchedEnabled
+                        ? UiStyles.CreateGhostButton("Desativar", 24)
+                        : UiStyles.CreatePrimaryButton("Ativar", 24);
+                    btnToggleEnabled.FontSize = 10.5;
+                    btnToggleEnabled.Margin = new Thickness(0, 0, 5, 0);
+                    btnToggleEnabled.IsEnabled = canEdit;
+                    btnToggleEnabled.ToolTip = isSchedEnabled
+                        ? "Pausar este agendamento (não será disparado no horário)"
+                        : "Reativar este agendamento para disparar no horário";
+                    btnToggleEnabled.Click += async (s, e) =>
+                    {
+                        btnToggleEnabled.IsEnabled = false;
+                        var updated = new EmergencyAlertRequest
+                        {
+                            AlertId = item.AlertId,
+                            Title = item.Title,
+                            Message = item.Message,
+                            Mode = item.Mode,
+                            Severity = item.Severity,
+                            DurationSeconds = item.DurationSeconds,
+                            ScheduledStartUtc = item.ScheduledStartUtc,
+                            Tags = item.Tags != null ? new List<string>(item.Tags) : new List<string>(),
+                            QrUrl = item.QrUrl ?? string.Empty,
+                            Priority = item.Priority,
+                            Enabled = !isSchedEnabled
+                        };
+                        string tMsg = null;
+                        string tErr = null;
+                        bool tOk = await Task.Run(() => api.SendOrScheduleAlert(updated, out tMsg, out tErr));
+                        if (isClosed) return;
+                        if (tOk)
+                        {
+                            if (onNotify != null)
+                            {
+                                onNotify(updated.Enabled ? "Agendamento ativado." : "Agendamento desativado.", false, true);
+                            }
+                            loadFromPlayerAsync();
+                        }
+                        else
+                        {
+                            btnToggleEnabled.IsEnabled = canEdit;
+                            lblStatus.Text = tErr ?? "Falha ao alterar estado do agendamento.";
+                        }
+                    };
+                    actions.Children.Add(btnToggleEnabled);
+
                     var btnEdit = UiStyles.CreateGhostButton("Editar", 24);
                     btnEdit.FontSize = 10.5;
                     btnEdit.Margin = new Thickness(0, 0, 5, 0);
@@ -1119,6 +1166,10 @@ namespace VideoKioskSync
                     st.Children.Add(header);
 
                     var pills = new WrapPanel { Margin = new Thickness(0, 0, 0, 5) };
+                    if (!item.Enabled)
+                    {
+                        pills.Children.Add(MakePill("PAUSADO", Theme.DangerTint, Theme.Danger));
+                    }
                     pills.Children.Add(MakePill(EmergencyAlertDialog.GetSeverityDisplayLabel(item.Severity), sevTint, sevColor));
                     pills.Children.Add(MakePill(EmergencyAlertDialog.GetModeShortLabel(item.Mode), Theme.Neutral, Theme.TextSecondary));
                     pills.Children.Add(MakePill(EmergencyAlertDialog.FormatDurationShort(item.DurationSeconds), Theme.Neutral, Theme.TextSecondary));
@@ -1141,6 +1192,7 @@ namespace VideoKioskSync
                     }
                     st.Children.Add(new TextBlock { Text = item.Message ?? string.Empty, FontSize = 11.5, Foreground = Theme.TextSecondaryBrush, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 2, 0, 0) });
 
+                    card.Opacity = item.Enabled ? 1.0 : 0.7;
                     card.Child = st;
                     schedHost.Children.Add(card);
                 }

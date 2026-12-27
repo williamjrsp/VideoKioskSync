@@ -75,7 +75,8 @@ class ScheduledAlertStore(private val storeFile: File) {
             scheduledStartUtc = ISO_UTC_FMT.format(scheduledUtc),
             tags = normalizeTags(alert.tags),
             qrUrl = alert.qrUrl.trim(),
-            priority = priority
+            priority = priority,
+            enabled = alert.enabled
         )
 
         synchronized(lock) {
@@ -113,7 +114,7 @@ class ScheduledAlertStore(private val storeFile: File) {
             val remaining = mutableListOf<EmergencyAlertRequest>()
             for (item in list) {
                 val ts = tryParseUtc(item.scheduledStartUtc)
-                if (ts != null && !ts.isAfter(utcNow)) due.add(item) else remaining.add(item)
+                if (item.enabled && ts != null && !ts.isAfter(utcNow)) due.add(item) else remaining.add(item)
             }
             if (due.isNotEmpty()) {
                 sortByScheduledUtc(due)
