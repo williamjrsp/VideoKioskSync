@@ -85,6 +85,7 @@ namespace VideoKioskSync.Client
         private Button _btnNext;
         private Button _btnMute;
         private Button _btnCloseKiosk;
+        private Button _btnRestartPlayer;
         private Button _btnAlertCenter;
         private bool _isKioskOpen;
         private bool? _lastRemoteKioskOpenState;
@@ -1191,6 +1192,37 @@ namespace VideoKioskSync.Client
                 RemoteScreenshotWindow.Show(this, _api, GetConnectedPlayerShortName());
             };
             ctrlStack.Children.Add(_btnViewScreenshot);
+
+            _btnRestartPlayer = UiStyles.CreateGhostButton("Reiniciar Player", 28, UiStyles.IconRefresh);
+            _btnRestartPlayer.FontSize = 11.0;
+            _btnRestartPlayer.Padding = new Thickness(9, 0, 9, 0);
+            _btnRestartPlayer.Margin = new Thickness(6, 0, 0, 0);
+            _btnRestartPlayer.IsEnabled = false;
+            _btnRestartPlayer.ToolTip = "Reinicia remotamente o aplicativo VKS Player";
+            _btnRestartPlayer.Click += (s, e) =>
+            {
+                if (_api == null || _isObserverMode) return;
+                var confirm = UiStyles.ShowThemedMessage(
+                    this,
+                    "Deseja reiniciar o aplicativo VKS Player conectado?",
+                    "Reiniciar Player",
+                    MessageBoxButton.YesNo,
+                    MessageBoxImage.Question);
+                if (confirm != MessageBoxResult.Yes) return;
+                RunSafeAsync(async () =>
+                {
+                    var api = _api;
+                    if (api == null) return;
+                    string err = null;
+                    bool ok = await Task.Run(() => api.SendControl("restart", out err));
+                    if (!_isClosing)
+                    {
+                        if (ok) ShowInlineAlert("Reinício solicitado ao Player.", false, true);
+                        else if (!string.IsNullOrEmpty(err)) ShowInlineAlert(err, true, false);
+                    }
+                }, "Reiniciar Player");
+            };
+            ctrlStack.Children.Add(_btnRestartPlayer);
 
             panel.Children.Add(ctrlStack);
 
@@ -5725,6 +5757,7 @@ namespace VideoKioskSync.Client
             if (_btnNext != null) _btnNext.IsEnabled = canEdit;
             if (_btnMute != null) _btnMute.IsEnabled = canEdit;
             if (_btnCloseKiosk != null) _btnCloseKiosk.IsEnabled = canEdit;
+            if (_btnRestartPlayer != null) _btnRestartPlayer.IsEnabled = canEdit;
             bool isPaired = _config != null && _config.IsPaired;
             bool isConnected = _lastConnectedState && _api != null;
             if (_btnViewScreenshot != null) _btnViewScreenshot.IsEnabled = isConnected;

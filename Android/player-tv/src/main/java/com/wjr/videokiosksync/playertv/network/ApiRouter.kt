@@ -4,6 +4,7 @@ import android.os.Environment
 import com.wjr.videokiosksync.playertv.AppInfo
 import com.wjr.videokiosksync.playertv.core.AlertQueueManager
 import com.wjr.videokiosksync.playertv.core.AuditLogger
+import com.wjr.videokiosksync.playertv.core.OtaUpdateManager
 import com.wjr.videokiosksync.playertv.core.PairingService
 import com.wjr.videokiosksync.playertv.core.PlayerController
 import com.wjr.videokiosksync.playertv.core.PlaylistManager
@@ -33,13 +34,15 @@ class ApiRouter(
     private val scheduledAlertStore: ScheduledAlertStore? = null,
     private val alertQueue: AlertQueueManager? = null,
     private val auditLogger: AuditLogger? = null,
+    private val otaUpdateManager: OtaUpdateManager? = null,
     private val freeSpaceProvider: (File) -> Long = { dir -> dir.usableSpace }
 ) {
     fun handle(
         req: HttpRequestContext,
         respond: (Int, String) -> Unit,
         respondFile: ((File, String) -> Unit)? = null,
-        respondWithHeaders: ((Int, String, Map<String, String>) -> Unit)? = null
+        respondWithHeaders: ((Int, String, Map<String, String>) -> Unit)? = null,
+        respondBytes: ((Int, ByteArray, String, Map<String, String>) -> Unit)? = null
     ) {
         val sendWithHeaders: (Int, String, Map<String, String>) -> Unit = { code, body, headers ->
             if (respondWithHeaders != null) {
@@ -388,6 +391,20 @@ class ApiRouter(
                 return
             }
 
+            if (path == "/api/control/screenshot" && req.method == "GET") {
+                val jpg = player.captureScreenshot()
+                if (jpg == null || jpg.isEmpty()) {
+                    respond(503, JsonResponses.apiResponse(false, error = "Não foi possível capturar a tela do Player."))
+                    return
+                }
+                if (respondBytes != null) {
+                    respondBytes(200, jpg, "image/jpeg", mapOf("Cache-Control" to "no-store"))
+                } else {
+                    respond(200, JsonResponses.apiResponse(true, message = "Screenshot captured (${jpg.size} bytes)."))
+                }
+                return
+            }
+
             if (path == "/api/control/alerts" && req.method == "GET") {
                 val active = alertQueue?.activeAlert ?: player.getActiveAlert()
                 val scheduled = scheduledAlertStore?.listAll() ?: emptyList()
@@ -724,6 +741,30 @@ class ApiRouter(
                     auditLogger?.log("APP_RESTART", tokenClientName, req.remoteIp, "Reinício remoto solicitado")
                     respond(200, JsonResponses.apiResponse(true, message = "Reiniciando VKS Player TV..."))
                     player.restartApp()
+                }
+
+                path == "/api/system/update" && req.method == "POST" -> {
+                    val manager = otaUpdateManager ?: OtaUpdateManager()
+                    val sha = req.header("x-update-sha256").orEmpty()
+                    val ver = req.header("x-update-version").orEmpty().ifBlank { "update" }
+                    val sig = req.header("x-update-signature")
+                    val updatesDir = File(config.getBaseDir(), "updates")
+                    val (ok, apkFile, err) = manager.stageUploadedApk(
+                        input = req.bodyStream,
+                        contentLength = req.contentLength,
+                        expectedSha256 = sha,
+                        targetVersion = ver,
+                        signatureBase64 = sig,
+                        updatesDir = updatesDir
+                    )
+                    if (!ok || apkFile == null) {
+                        auditLogger?.log("OTA_REJECTED", tokenClientName, req.remoteIp, err ?: "Falha na validação OTA", result = "REJECTED", target = ver)
+                        respond(400, JsonResponses.apiResponse(false, error = err ?: "Pacote OTA inválido."))
+                        return
+                    }
+                    auditLogger?.log("OTA_STAGED", tokenClientName, req.remoteIp, "Atualização OTA validada: $ver", target = apkFile.name, sizeBytes = apkFile.length())
+                    player.onOtaUpdateStaged(ver, apkFile)
+                    respond(200, JsonResponses.apiResponse(true, message = "Atualização v$ver validada e pronta para instalação."))
                 }
 
                 else -> respond(404, JsonResponses.apiResponse(false, error = "Rota não encontrada."))

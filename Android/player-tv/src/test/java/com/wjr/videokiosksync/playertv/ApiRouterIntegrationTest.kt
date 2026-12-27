@@ -284,7 +284,18 @@ class ApiRouterIntegrationTest {
         }
 
         var simulatedFreeBytes = 1024L * 1024L * 1024L
-        val router = ApiRouter(cfg, pairing, sm, pl, ctrl, rules, schedAlerts, alertQueue, audit) { simulatedFreeBytes }
+        val router = ApiRouter(
+            config = cfg,
+            pairingService = pairing,
+            sessionManager = sm,
+            playlist = pl,
+            player = ctrl,
+            rulesStore = rules,
+            scheduledAlertStore = schedAlerts,
+            alertQueue = alertQueue,
+            auditLogger = audit,
+            freeSpaceProvider = { simulatedFreeBytes }
+        )
         val server = EmbeddedHttpServer(router)
 
         try {
@@ -354,6 +365,92 @@ class ApiRouterIntegrationTest {
             val lockedResp = httpRequestWithHeaders("POST", "$base/api/pair", null, null, emptyMap(), JSONObject().put("Pin", "0000").toString())
             assertEquals(429, lockedResp.first)
             assertEquals("120", lockedResp.third["Retry-After"])
+        } finally {
+            server.stop()
+            tempDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun stage2ScreenshotAndOtaUpdateEndpoints() {
+        val tempDir = Files.createTempDirectory("vks_tv_stage2_http").toFile()
+        val mediaDir = tempDir.resolve("media").apply { mkdirs() }
+        val cfg = PlayerConfig(tempDir, mediaDir)
+        val pairing = PairingService(cfg)
+        val sm = SessionManager()
+        val pl = PlaylistManager(mediaDir.absolutePath)
+
+        val kpg = java.security.KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }
+        val kp = kpg.generateKeyPair()
+        val otaManager = com.wjr.videokiosksync.playertv.core.OtaUpdateManager(publicKeyOverride = kp.public)
+
+        var screenshotBytes: ByteArray? = null
+        var stagedVersion: String? = null
+        val ctrl = object : PlayerController {
+            override fun getPlaybackSnapshot() = PlaybackSnapshot(false, "", "", 0.0, 0.0, false)
+            override fun play() {}
+            override fun pause() {}
+            override fun stop() {}
+            override fun playNext() {}
+            override fun playPrevious() {}
+            override fun playFile(filePath: String) {}
+            override fun setMuted(muted: Boolean) {}
+            override fun closeKiosk() {}
+            override fun applyLoopMode(playlistMode: Boolean) {}
+            override fun applyStartupMode(startupMode: String) {}
+            override fun onFolderChanged(newFolderPath: String) {}
+            override fun onTotemRenamed(newName: String) {}
+            override fun onUploadProgress(fileName: String, percent: Int, completed: Boolean, error: String?) {}
+            override fun captureScreenshot(): ByteArray? = screenshotBytes
+            override fun onOtaUpdateStaged(version: String, apkFile: File) { stagedVersion = version }
+        }
+        val router = ApiRouter(cfg, pairing, sm, pl, ctrl, otaUpdateManager = otaManager)
+        val server = EmbeddedHttpServer(router)
+
+        try {
+            val (port, err) = server.startWithFallback(0, 0)
+            assertTrue("Server failed: $err", port > 0)
+            val base = "http://127.0.0.1:$port"
+
+            val pairResp = httpRequest("POST", "$base/api/pair", JSONObject().put("Pin", pairing.getCurrentPin()).put("ClientName", "Op1").toString(), null, null)
+            val token = JSONObject(pairResp.second).getString("Token")
+            val sessId = JSONObject(httpRequest("POST", "$base/api/session/acquire", "{}", token, null).second).getString("SessionId")
+
+            // Screenshot 503 when null
+            val emptyShot = httpRequest("GET", "$base/api/control/screenshot", null, token, sessId)
+            assertEquals(503, emptyShot.first)
+
+            // Screenshot 200 JPEG when available
+            screenshotBytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0xFF.toByte(), 0xE0.toByte())
+            val okShot = httpRequestWithHeaders("GET", "$base/api/control/screenshot", token, sessId, emptyMap())
+            assertEquals(200, okShot.first)
+            assertEquals("image/jpeg", okShot.third["Content-Type"])
+            assertEquals("no-store", okShot.third["Cache-Control"])
+
+            // OTA upload signed
+            val payload = "SIGNED_APK_PAYLOAD".toByteArray(Charsets.UTF_8)
+            val tmp = File(tempDir, "pkg.apk").apply { writeBytes(payload) }
+            val sha = com.wjr.videokiosksync.playertv.core.OtaUpdateManager.computeSha256Hex(tmp)
+            val signer = java.security.Signature.getInstance("SHA256withRSA").apply {
+                initSign(kp.private)
+                update(payload)
+            }
+            val sigB64 = java.util.Base64.getEncoder().encodeToString(signer.sign())
+
+            val badOta = httpRequestWithHeaders(
+                "POST", "$base/api/system/update", token, sessId,
+                mapOf("X-Update-Sha256" to "0".repeat(64), "X-Update-Version" to "1.2.0", "X-Update-Signature" to sigB64),
+                String(payload, Charsets.UTF_8)
+            )
+            assertEquals(400, badOta.first)
+
+            val okOta = httpRequestWithHeaders(
+                "POST", "$base/api/system/update", token, sessId,
+                mapOf("X-Update-Sha256" to sha, "X-Update-Version" to "1.2.0.271226", "X-Update-Signature" to sigB64),
+                String(payload, Charsets.UTF_8)
+            )
+            assertEquals(200, okOta.first)
+            assertEquals("1.2.0.271226", stagedVersion)
         } finally {
             server.stop()
             tempDir.deleteRecursively()

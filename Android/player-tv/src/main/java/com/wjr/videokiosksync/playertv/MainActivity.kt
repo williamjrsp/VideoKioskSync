@@ -5,6 +5,8 @@ import android.app.UiModeManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.net.Uri
 import android.net.wifi.WifiManager
 import android.os.Build
@@ -16,8 +18,12 @@ import android.os.Looper
 import android.os.PowerManager
 import android.provider.Settings
 import android.view.KeyEvent
+import android.view.PixelCopy
 import android.view.WindowManager
 import android.widget.FrameLayout
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -51,6 +57,8 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
@@ -59,8 +67,6 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
-import androidx.compose.material.icons.rounded.VolumeOff
-import androidx.compose.material.icons.rounded.VolumeUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -105,7 +111,11 @@ import androidx.media3.ui.PlayerView
 import coil.compose.AsyncImage
 import com.wjr.videokiosksync.playertv.core.AlertQueueManager
 import com.wjr.videokiosksync.playertv.core.AuditLogger
+import com.wjr.videokiosksync.playertv.core.KioskLauncherHelper
+import com.wjr.videokiosksync.playertv.core.OtaUpdateManager
 import com.wjr.videokiosksync.playertv.core.PairingService
+import com.wjr.videokiosksync.playertv.core.PermissionHelper
+import com.wjr.videokiosksync.playertv.core.PermissionStatus
 import com.wjr.videokiosksync.playertv.core.PlaybackSnapshot
 import com.wjr.videokiosksync.playertv.core.PlayerController
 import com.wjr.videokiosksync.playertv.core.PlaylistManager
@@ -135,6 +145,7 @@ class MainActivity : ComponentActivity(), PlayerController {
     private lateinit var scheduledAlertStore: ScheduledAlertStore
     private lateinit var alertQueue: AlertQueueManager
     private lateinit var auditLogger: AuditLogger
+    private lateinit var otaUpdateManager: OtaUpdateManager
     private var mediaFileObserver: FileObserver? = null
     private var lastScheduledAlertCheckMs = 0L
     private var wasPlayingBeforeFullscreenAlert = false
@@ -180,6 +191,14 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var activeAlertState by mutableStateOf<EmergencyAlertRequest?>(null)
     private var clockTextState by mutableStateOf("")
     private var dateTextState by mutableStateOf("")
+    private var permissionStatusesState by mutableStateOf<List<PermissionStatus>>(emptyList())
+    private var pendingPermissionsCount by mutableIntStateOf(0)
+    private var showPermissionsModal by mutableStateOf(false)
+    private var showKioskExitModal by mutableStateOf(false)
+    private var showKioskDisabledBanner by mutableStateOf(false)
+    private var stagedOtaVersion by mutableStateOf<String?>(null)
+    private var stagedOtaFile by mutableStateOf<File?>(null)
+    private var otaStatusMessage by mutableStateOf<String?>(null)
 
     private val storagePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -198,6 +217,7 @@ class MainActivity : ComponentActivity(), PlayerController {
         scheduledAlertStore = ScheduledAlertStore(File(config.getBaseDir(), "scheduled_alerts.json"))
         alertQueue = AlertQueueManager()
         auditLogger = AuditLogger(File(config.getBaseDir(), "logs"))
+        otaUpdateManager = OtaUpdateManager()
         playlist = PlaylistManager(config.folderPath, rulesStore)
         pairingService = PairingService(config)
         sessionManager = SessionManager()
@@ -209,6 +229,8 @@ class MainActivity : ComponentActivity(), PlayerController {
         startupModeState = config.startupMode
         rotationDegrees = config.rotationDegrees.toFloat()
         mediaItemsState = playlist.getMediaItems()
+        KioskLauncherHelper.setKioskHomeEnabled(this, startupModeState.equals("Kiosk", ignoreCase = true))
+        refreshPermissionsUi()
         startMediaFileObserver(playlist.getFolderPath())
 
         pairingService.addPinChangedListener { newPin ->
@@ -269,7 +291,8 @@ class MainActivity : ComponentActivity(), PlayerController {
             rulesStore = rulesStore,
             scheduledAlertStore = scheduledAlertStore,
             alertQueue = alertQueue,
-            auditLogger = auditLogger
+            auditLogger = auditLogger,
+            otaUpdateManager = otaUpdateManager
         )
         val server = EmbeddedHttpServer(router, tlsManager.sslServerSocketFactory)
         val (boundPort, _) = server.startWithFallback(config.httpPort, 10)
@@ -316,8 +339,22 @@ class MainActivity : ComponentActivity(), PlayerController {
                     return true
                 }
                 KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                    if (showPermissionsModal) {
+                        showPermissionsModal = false
+                        return true
+                    }
+                    if (showKioskExitModal) {
+                        showKioskExitModal = false
+                        return true
+                    }
                     val now = android.os.SystemClock.elapsedRealtime()
                     if (now - lastBackPressMs <= 2_000L) {
+                        val inKiosk = startupModeState.equals("Kiosk", ignoreCase = true) ||
+                            KioskLauncherHelper.isDefaultLauncher(this)
+                        if (inKiosk) {
+                            showKioskExitModal = true
+                            return true
+                        }
                         finish()
                         return true
                     }
@@ -721,8 +758,93 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     override fun applyStartupMode(startupMode: String) {
         mainHandler.post {
+            val prev = startupModeState
             startupModeState = startupMode
+            val isKiosk = startupMode.equals("Kiosk", ignoreCase = true)
+            KioskLauncherHelper.setKioskHomeEnabled(this, isKiosk)
+            if (prev.equals("Kiosk", ignoreCase = true) && !isKiosk) {
+                showKioskDisabledBanner = true
+            } else if (isKiosk) {
+                showKioskDisabledBanner = false
+            }
+            refreshPermissionsUi()
         }
+    }
+
+    override fun captureScreenshot(): ByteArray? {
+        val view = window.decorView
+        val w = view.width
+        val h = view.height
+        if (w <= 0 || h <= 0) return null
+
+        val rawBitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        var captured = false
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val latch = CountDownLatch(1)
+            try {
+                PixelCopy.request(window, rawBitmap, { result ->
+                    captured = (result == PixelCopy.SUCCESS)
+                    latch.countDown()
+                }, mainHandler)
+                latch.await(2, TimeUnit.SECONDS)
+            } catch (_: Exception) {
+                captured = false
+            }
+        }
+        if (!captured) {
+            val latch = CountDownLatch(1)
+            mainHandler.post {
+                try {
+                    val canvas = Canvas(rawBitmap)
+                    view.draw(canvas)
+                    captured = true
+                } catch (_: Exception) {
+                } finally {
+                    latch.countDown()
+                }
+            }
+            try { latch.await(2, TimeUnit.SECONDS) } catch (_: InterruptedException) {}
+        }
+        if (!captured) {
+            rawBitmap.recycle()
+            return null
+        }
+
+        val finalBitmap = if (w > 1280) {
+            val targetH = ((h.toLong() * 1280L) / w.toLong()).toInt().coerceAtLeast(1)
+            Bitmap.createScaledBitmap(rawBitmap, 1280, targetH, true).also {
+                if (it !== rawBitmap) rawBitmap.recycle()
+            }
+        } else rawBitmap
+
+        return try {
+            ByteArrayOutputStream().use { baos ->
+                finalBitmap.compress(Bitmap.CompressFormat.JPEG, 80, baos)
+                baos.toByteArray()
+            }
+        } finally {
+            finalBitmap.recycle()
+        }
+    }
+
+    override fun onOtaUpdateStaged(version: String, apkFile: File) {
+        mainHandler.post {
+            stagedOtaVersion = version
+            stagedOtaFile = apkFile
+            if (OtaUpdateManager.isDeviceOwner(this)) {
+                val (ok, err) = otaUpdateManager.installApk(this, apkFile)
+                otaStatusMessage = if (ok) "Instalando atualização v$version..." else err
+            } else {
+                otaStatusMessage = "Atualização v$version pronta para instalar."
+            }
+        }
+    }
+
+    private fun refreshPermissionsUi() {
+        val isKiosk = startupModeState.equals("Kiosk", ignoreCase = true)
+        val statuses = PermissionHelper.checkAll(this, isKiosk)
+        permissionStatusesState = statuses
+        pendingPermissionsCount = PermissionHelper.pendingCount(statuses, isKiosk)
     }
 
     override fun onFolderChanged(newFolderPath: String) {
@@ -821,6 +943,7 @@ class MainActivity : ComponentActivity(), PlayerController {
         super.onResume()
         enableImmersiveFullscreen()
         syncPublicDownloadsFolderIfWritable()
+        refreshPermissionsUi()
     }
 
     private fun ensurePublicDownloadsFolderAccess() {
@@ -1048,8 +1171,55 @@ class MainActivity : ComponentActivity(), PlayerController {
                                 fontSize = 14.sp
                             )
                             Spacer(Modifier.height(16.dp))
-                            TvActionButton("Abrir Painel", isPrimary = true) {
-                                showAdminPanel = true
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                TvActionButton("Abrir Painel", isPrimary = true) {
+                                    showAdminPanel = true
+                                }
+                                if (pendingPermissionsCount > 0) {
+                                    TvActionButton("Permissões ($pendingPermissionsCount)") {
+                                        refreshPermissionsUi()
+                                        showPermissionsModal = true
+                                    }
+                                }
+                            }
+                            if (showKioskDisabledBanner) {
+                                Spacer(Modifier.height(10.dp))
+                                Surface(
+                                    color = Color(0xFF451A03),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, Color(0xFFD97706))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text("Modo Kiosk desativado", color = Color(0xFFFDE68A), fontSize = 12.sp)
+                                        TvActionButton("Escolher outro Launcher") {
+                                            KioskLauncherHelper.openHomeSettings(this@MainActivity)
+                                        }
+                                    }
+                                }
+                            }
+                            stagedOtaFile?.let { apk ->
+                                Spacer(Modifier.height(10.dp))
+                                Surface(
+                                    color = Color(0xFF0C4A6E),
+                                    shape = RoundedCornerShape(8.dp),
+                                    border = BorderStroke(1.dp, Color(0xFF38BDF8))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(otaStatusMessage ?: "Atualização v${stagedOtaVersion.orEmpty()} pronta", color = Color.White, fontSize = 12.sp)
+                                        TvActionButton("Instalar agora", isPrimary = true) {
+                                            val (ok, err) = otaUpdateManager.installApk(this@MainActivity, apk)
+                                            if (!ok) otaStatusMessage = err
+                                        }
+                                    }
+                                }
                             }
                         }
                         if (qrBitmap != null) {
@@ -1144,6 +1314,14 @@ class MainActivity : ComponentActivity(), PlayerController {
                 AdminOverlayPanel(isTv = isTv)
             }
 
+            if (showPermissionsModal) {
+                PermissionsModal()
+            }
+
+            if (showKioskExitModal) {
+                KioskExitModal()
+            }
+
             // Aviso de saída ao pressionar Voltar 1x (2º toque em até 2s fecha o app)
             if (exitHintVisible) {
                 Surface(
@@ -1213,7 +1391,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                         playNext()
                     }
                     TvIconButton(
-                        icon = if (isMutedState) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                        icon = if (isMutedState) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                         contentDescription = if (isMutedState) "Ativar Som" else "Mudo"
                     ) {
                         showFullscreenMediaControls(5_000L)
@@ -1392,6 +1570,49 @@ class MainActivity : ComponentActivity(), PlayerController {
 
                     Spacer(Modifier.height(14.dp))
 
+                    if (showKioskDisabledBanner) {
+                        Surface(
+                            color = Color(0xFF451A03),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFFD97706)),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("Modo Kiosk desativado — boot automático interrompido.", color = Color(0xFFFDE68A), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                Spacer(Modifier.width(10.dp))
+                                TvActionButton("Escolher outro Launcher") {
+                                    KioskLauncherHelper.openHomeSettings(this@MainActivity)
+                                }
+                            }
+                        }
+                    }
+
+                    stagedOtaFile?.let { apk ->
+                        Surface(
+                            color = Color(0xFF0C4A6E),
+                            shape = RoundedCornerShape(10.dp),
+                            border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(otaStatusMessage ?: "Atualização v${stagedOtaVersion.orEmpty()} pronta", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                Spacer(Modifier.width(10.dp))
+                                TvActionButton("Instalar agora", isPrimary = true) {
+                                    val (ok, err) = otaUpdateManager.installApk(this@MainActivity, apk)
+                                    if (!ok) otaStatusMessage = err
+                                }
+                            }
+                        }
+                    }
+
                     // Barra de progresso de recebimento de mídia (somente na interface do app, nunca em tela cheia)
                     uploadStatusText?.let { msg ->
                         Surface(
@@ -1453,7 +1674,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                         TvIconButton(Icons.Rounded.Stop, "Parar") { stop() }
                         TvIconButton(Icons.Rounded.SkipNext, "Próximo") { playNext() }
                         TvIconButton(
-                            icon = if (isMutedState) Icons.Rounded.VolumeOff else Icons.Rounded.VolumeUp,
+                            icon = if (isMutedState) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
                             contentDescription = if (isMutedState) "Ativar Som" else "Mudo"
                         ) {
                             config.muted = !isMutedState
@@ -1482,6 +1703,12 @@ class MainActivity : ComponentActivity(), PlayerController {
                             config.startupMode = if (startupModeState == "Kiosk") "Normal" else "Kiosk"
                             config.save()
                             applyStartupMode(config.startupMode)
+                        }
+                        TvActionButton(
+                            if (pendingPermissionsCount > 0) "Permissões ($pendingPermissionsCount)" else "Permissões"
+                        ) {
+                            refreshPermissionsUi()
+                            showPermissionsModal = true
                         }
                     }
 
@@ -1881,6 +2108,123 @@ class MainActivity : ComponentActivity(), PlayerController {
                             contentDescription = "QR Code do alerta",
                             modifier = Modifier.size(180.dp).padding(8.dp)
                         )
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun PermissionsModal() {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xCC020617))
+                .padding(32.dp)
+        ) {
+            Surface(
+                color = Color(0xFF0F172A),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color(0xFF334155)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth(0.88f)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
+                            Text("Central de Permissões", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                            Text("Conceda as permissões necessárias com 1 clique.", color = Color(0xFF94A3B8), fontSize = 12.sp)
+                        }
+                        TvActionButton("Fechar") { showPermissionsModal = false }
+                    }
+                    Spacer(Modifier.height(4.dp))
+                    permissionStatusesState.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0xFF1E293B), RoundedCornerShape(8.dp))
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${if (item.granted) "✓" else "⚠"} ${item.title}",
+                                    color = if (item.granted) Color(0xFF34D399) else Color(0xFFFBBF24),
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(item.description, color = Color(0xFFCBD5E1), fontSize = 11.sp)
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            if (!item.granted) {
+                                TvActionButton("Conceder", isPrimary = true) {
+                                    PermissionHelper.openPermissionSettings(this@MainActivity, item.id)
+                                }
+                            } else {
+                                Text("OK", color = Color(0xFF34D399), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun KioskExitModal() {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xD9020617))
+                .padding(32.dp)
+        ) {
+            Surface(
+                color = Color(0xFF0F172A),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(1.dp, Color(0xFF38BDF8)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .width(460.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Sair do Modo Kiosk", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "Escolha como deseja sair da tela inicial do VKS Player:",
+                        color = Color(0xFFCBD5E1),
+                        fontSize = 13.sp
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    TvActionButton("Abrir outra Launcher", isPrimary = true) {
+                        showKioskExitModal = false
+                        KioskLauncherHelper.launchAlternativeHome(this@MainActivity)
+                    }
+                    TvActionButton("Configurações do Android") {
+                        showKioskExitModal = false
+                        try {
+                            startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        } catch (_: Exception) {
+                        }
+                    }
+                    TvActionButton("Voltar ao modo Normal", isDanger = true) {
+                        showKioskExitModal = false
+                        config.startupMode = "Normal"
+                        config.save()
+                        applyStartupMode("Normal")
+                    }
+                    TvActionButton("Cancelar") {
+                        showKioskExitModal = false
                     }
                 }
             }

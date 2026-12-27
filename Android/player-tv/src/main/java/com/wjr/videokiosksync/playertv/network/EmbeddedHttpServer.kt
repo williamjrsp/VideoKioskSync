@@ -202,6 +202,9 @@ class EmbeddedHttpServer(
                 },
                 respondWithHeaders = { statusCode, jsonBody, extraHeaders ->
                     writeJsonResponse(output, statusCode, jsonBody, extraHeaders)
+                },
+                respondBytes = { statusCode, bytes, contentType, extraHeaders ->
+                    writeBytesResponse(output, statusCode, bytes, contentType, extraHeaders)
                 }
             )
         } catch (_: Exception) {
@@ -265,12 +268,39 @@ class EmbeddedHttpServer(
             416 -> "Range Not Satisfiable"
             423 -> "Locked"
             429 -> "Too Many Requests"
+            503 -> "Service Unavailable"
             507 -> "Insufficient Storage"
             else -> "Internal Server Error"
         }
         val header = buildString {
             append("HTTP/1.1 ").append(statusCode).append(' ').append(reason).append("\r\n")
             append("Content-Type: application/json; charset=utf-8\r\n")
+            append("Content-Length: ").append(bytes.size).append("\r\n")
+            for ((k, v) in extraHeaders) {
+                append(k).append(": ").append(v).append("\r\n")
+            }
+            append("Connection: close\r\n\r\n")
+        }.toByteArray(Charsets.US_ASCII)
+        output.write(header)
+        output.write(bytes)
+        output.flush()
+    }
+
+    private fun writeBytesResponse(
+        output: OutputStream,
+        statusCode: Int,
+        bytes: ByteArray,
+        contentType: String,
+        extraHeaders: Map<String, String> = emptyMap()
+    ) {
+        val reason = when (statusCode) {
+            200 -> "OK"
+            503 -> "Service Unavailable"
+            else -> "OK"
+        }
+        val header = buildString {
+            append("HTTP/1.1 ").append(statusCode).append(' ').append(reason).append("\r\n")
+            append("Content-Type: ").append(contentType).append("\r\n")
             append("Content-Length: ").append(bytes.size).append("\r\n")
             for ((k, v) in extraHeaders) {
                 append(k).append(": ").append(v).append("\r\n")

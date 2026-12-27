@@ -37,4 +37,6 @@ interface PlayerController {
     fun reloadPlaylistRules() {}
     fun restartApp() {}
     fun getDisplayResolution(): String = ""
+    fun captureScreenshot(): ByteArray? = null
+    fun onOtaUpdateStaged(version: String, apkFile: java.io.File) {}
 }
