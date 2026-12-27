@@ -53,13 +53,16 @@ namespace VideoKioskSync.Client
         private Button _btnUnpair;
         private Button _btnFixedPassword;
         private Button _btnSettings;
+        private Button _btnFooterFirewallPending;
+        private bool _isFirewallPending;
+        private bool _isSettingsViewOpen;
         private Button _btnUpdatePlayers;
         private bool _isUpdatingPlayers;
         private StackPanel _operatorPanel;
         private Grid _mainContentView;
         private Grid _settingsView;
         private StackPanel _settingsContentHost;
-        private string _activeSettingsTab = "Notificações";
+        private string _activeSettingsTab = "Geral";
         private bool _oneMinuteReminderShownForSession;
         private bool _renewalPromptShownForSession;
         private string _currentTotemFolder;
@@ -2168,6 +2171,17 @@ namespace VideoKioskSync.Client
             _operatorPanel.Children.Add(btnEditOp);
             rightFooter.Children.Add(_operatorPanel);
 
+            _btnFooterFirewallPending = UiStyles.CreateGhostButton("Firewall pendente · Configurar", 24, UiStyles.IconShield);
+            _btnFooterFirewallPending.FontSize = 10.5;
+            _btnFooterFirewallPending.Padding = new Thickness(8, 0, 8, 0);
+            _btnFooterFirewallPending.Margin = new Thickness(0, 0, 6, 0);
+            _btnFooterFirewallPending.Foreground = Theme.WarningBrush;
+            _btnFooterFirewallPending.BorderBrush = Theme.WarningBrush;
+            _btnFooterFirewallPending.ToolTip = "Firewall do Windows pendente de liberação. Clique para abrir Rede & Firewall.";
+            _btnFooterFirewallPending.Visibility = _isFirewallPending ? Visibility.Visible : Visibility.Collapsed;
+            _btnFooterFirewallPending.Click += (s, e) => OpenSettingsToTab("Rede & Firewall");
+            rightFooter.Children.Add(_btnFooterFirewallPending);
+
             _btnFixedPassword = UiStyles.CreateGhostButton("Senha Fixa", 24, UiStyles.IconKey);
             _btnFixedPassword.FontSize = 10.5;
             _btnFixedPassword.Padding = new Thickness(8, 0, 8, 0);
@@ -2238,6 +2252,7 @@ namespace VideoKioskSync.Client
 
             SetConnectionState(false, "Desconectado");
             StartOnlineUpdateMonitor();
+            CheckRemoteFirewallPendingAsync();
             if (_lblCurrentFolder != null) _lblCurrentFolder.Text = "Pasta: Clique em \"Parear\" ou \"Buscar\" para iniciar";
             RunSafeAsync(() => RefreshTotemsAvailabilityAsync());
         }
@@ -5895,9 +5910,11 @@ namespace VideoKioskSync.Client
 
             var navCard = UiStyles.CreateCard(new Thickness(8, 8, 8, 8), 6);
             var navStack = new StackPanel();
-            navStack.Children.Add(CreateSettingsNavButton("Notificações", UiStyles.IconBell));
+            navStack.Children.Add(CreateSettingsNavButton("Geral", UiStyles.IconBell));
+            navStack.Children.Add(CreateSettingsNavButton("Rede & Firewall", UiStyles.IconShield, _isFirewallPending));
             navStack.Children.Add(CreateSettingsNavButton("Player", UiStyles.IconMonitor));
             navStack.Children.Add(CreateSettingsNavButton("Privacidade", UiStyles.IconShield));
+            navStack.Children.Add(CreateSettingsNavButton("Atualizações", UiStyles.IconRefresh));
             navCard.Child = navStack;
             Grid.SetColumn(navCard, 0);
             body.Children.Add(navCard);
@@ -5919,13 +5936,105 @@ namespace VideoKioskSync.Client
             return outer;
         }
 
-        private Button CreateSettingsNavButton(string title, string icon)
+        private void OpenSettingsToTab(string tabName)
+        {
+            _activeSettingsTab = tabName;
+            if (_settingsView != null)
+            {
+                var parent = _settingsView.Parent as Grid;
+                if (parent != null)
+                {
+                    bool wasVisible = _settingsView.Visibility == Visibility.Visible;
+                    parent.Children.Remove(_settingsView);
+                    _settingsView = BuildSettingsView();
+                    _settingsView.Visibility = wasVisible ? Visibility.Visible : Visibility.Collapsed;
+                    parent.Children.Add(_settingsView);
+                }
+            }
+            ToggleSettingsView(true);
+        }
+
+        private void CheckRemoteFirewallPendingAsync()
+        {
+            Task.Run(() =>
+            {
+                bool configured = RemoteFirewallHelper.IsFirewallConfigured(AppInfo.DefaultDiscoveryPort);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    if (_isClosing) return;
+                    _isFirewallPending = !configured;
+                    UpdateFirewallPendingIndicators();
+                }));
+            });
+        }
+
+        private object BuildSettingsButtonContent(bool settingsOpen)
+        {
+            var iconBrush = settingsOpen ? Theme.AccentTextBrush : Theme.TextPrimary;
+            var icon = UiStyles.CreateVectorIcon(UiStyles.IconSettings, iconBrush, 13.5, 1.75, false);
+            if (!_isFirewallPending || settingsOpen) return icon;
+
+            var grid = new Grid { Width = 30, Height = 30 };
+            grid.Children.Add(icon);
+            var dot = new Border
+            {
+                Width = 7,
+                Height = 7,
+                CornerRadius = new CornerRadius(3.5),
+                Background = Theme.WarningBrush,
+                BorderBrush = Theme.CardBg,
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 3, 3, 0)
+            };
+            grid.Children.Add(dot);
+            return grid;
+        }
+
+        private void UpdateFirewallPendingIndicators()
+        {
+            if (_btnSettings != null)
+            {
+                _btnSettings.Content = BuildSettingsButtonContent(_isSettingsViewOpen);
+                if (!_isSettingsViewOpen)
+                {
+                    _btnSettings.ToolTip = _isFirewallPending
+                        ? "Configurações (1 pendência: Firewall do Windows)"
+                        : "Configurações";
+                }
+            }
+            if (_btnFooterFirewallPending != null)
+            {
+                _btnFooterFirewallPending.Visibility = _isFirewallPending ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private Button CreateSettingsNavButton(string title, string icon, bool showWarningDot = false)
         {
             bool active = string.Equals(_activeSettingsTab, title, StringComparison.OrdinalIgnoreCase);
             var btn = active
                 ? UiStyles.CreatePrimaryButton(title, 34, icon)
                 : UiStyles.CreateGhostButton(title, 34, icon);
-            btn.HorizontalContentAlignment = HorizontalAlignment.Left;
+            if (showWarningDot)
+            {
+                var dock = new DockPanel { LastChildFill = true, HorizontalAlignment = HorizontalAlignment.Stretch };
+                var dot = new Border
+                {
+                    Width = 7,
+                    Height = 7,
+                    CornerRadius = new CornerRadius(3.5),
+                    Background = Theme.WarningBrush,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Margin = new Thickness(6, 0, 2, 0),
+                    ToolTip = "Pendência de configuração"
+                };
+                DockPanel.SetDock(dot, Dock.Right);
+                dock.Children.Add(dot);
+                dock.Children.Add(UiStyles.CreateIconTextContent(icon, title, active ? Theme.AccentTextBrush : Theme.TextPrimary, 14, 7, false));
+                btn.Content = dock;
+            }
+            btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
             btn.Margin = new Thickness(0, 0, 0, 4);
             btn.Click += (s, e) =>
             {
@@ -5949,6 +6058,7 @@ namespace VideoKioskSync.Client
         private void ToggleSettingsView(bool show)
         {
             if (_mainContentView == null || _settingsView == null) return;
+            _isSettingsViewOpen = show;
             if (show)
             {
                 RenderSettingsTab(_activeSettingsTab);
@@ -5965,14 +6075,16 @@ namespace VideoKioskSync.Client
             {
                 if (show)
                 {
-                    _btnSettings.Content = UiStyles.CreateVectorIcon(UiStyles.IconSettings, Theme.AccentTextBrush, 13.5, 1.75, false);
+                    _btnSettings.Content = BuildSettingsButtonContent(true);
                     _btnSettings.ToolTip = "Voltar para a tela principal";
                     _btnSettings.Style = UiStyles.CreateModernButtonStyle(Theme.Accent, Theme.AccentHover, Theme.AccentPressed, Theme.AccentText, 6, new Thickness(0));
                 }
                 else
                 {
-                    _btnSettings.Content = UiStyles.CreateVectorIcon(UiStyles.IconSettings, Theme.TextPrimary, 13.5, 1.75, false);
-                    _btnSettings.ToolTip = "Configurações (Notificações e Privacidade)";
+                    _btnSettings.Content = BuildSettingsButtonContent(false);
+                    _btnSettings.ToolTip = _isFirewallPending
+                        ? "Configurações (1 pendência: Firewall do Windows)"
+                        : "Configurações";
                     _btnSettings.Style = UiStyles.CreateModernButtonStyle(Theme.Neutral, Theme.NeutralHover, Theme.NeutralPressed, Theme.Text, 6, new Thickness(0), Theme.Border);
                 }
             }
@@ -5987,7 +6099,7 @@ namespace VideoKioskSync.Client
             bool isConnected = _lastConnectedState && _api != null;
             bool canEdit = !_isObserverMode && _api != null && _api.HasValidSession;
 
-            if (tab == "Notificações")
+            if (tab == "Geral" || tab == "Notificações")
             {
                 var card = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
                 var stack = new StackPanel();
@@ -6019,10 +6131,79 @@ namespace VideoKioskSync.Client
 
                 card.Child = stack;
                 _settingsContentHost.Children.Add(card);
+            }
+            else if (tab == "Rede & Firewall")
+            {
+                // Card: Firewall do Windows (Remote)
+                var fwCard = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
+                var fwStack = new StackPanel();
+                var fwHeaderDock = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+                var badgeFw = UiStyles.CreateStatusBadge("Verificando...", Theme.Neutral, Theme.TextSecondary, Theme.TextMuted, 10.5, new Thickness(8, 2, 8, 2));
+                DockPanel.SetDock(badgeFw, Dock.Right);
+                fwHeaderDock.Children.Add(badgeFw);
+                fwHeaderDock.Children.Add(UiStyles.CreateSectionHeader("FIREWALL DO WINDOWS", UiStyles.IconShield, Theme.AccentLabelBrush));
+                fwStack.Children.Add(fwHeaderDock);
 
-                // Card: Atualizações
+                var lblFwDesc = new TextBlock
+                {
+                    Text = string.Format("Libera o executável do Remote e a porta UDP {0} (descoberta na rede local/VPN) no Firewall do Windows.", AppInfo.DefaultDiscoveryPort),
+                    FontSize = 11.5,
+                    Foreground = Theme.TextSecondaryBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                fwStack.Children.Add(lblFwDesc);
+
+                var btnConfigureFw = UiStyles.CreateGhostButton("Liberar Firewall", 28, UiStyles.IconShield);
+                btnConfigureFw.HorizontalAlignment = HorizontalAlignment.Left;
+                fwStack.Children.Add(btnConfigureFw);
+
+                Action refreshFwBadge = () =>
+                {
+                    Task.Run(() =>
+                    {
+                        bool configured = RemoteFirewallHelper.IsFirewallConfigured(AppInfo.DefaultDiscoveryPort);
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (_isClosing) return;
+                            _isFirewallPending = !configured;
+                            UpdateFirewallPendingIndicators();
+                            if (configured)
+                            {
+                                UiStyles.UpdateStatusBadge(badgeFw, Theme.SuccessTint, Theme.Success, Theme.Success, "Liberado");
+                            }
+                            else
+                            {
+                                UiStyles.UpdateStatusBadge(badgeFw, Theme.WarningTint, Theme.Warning, Theme.Warning, "Pendente");
+                            }
+                        }));
+                    });
+                };
+                refreshFwBadge();
+
+                btnConfigureFw.Click += (s, e) =>
+                {
+                    string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                    string fwErr;
+                    if (RemoteFirewallHelper.ConfigureFirewall(AppInfo.DefaultDiscoveryPort, exePath, out fwErr))
+                    {
+                        refreshFwBadge();
+                        UiStyles.ShowThemedMessage(this, "Regras do Firewall do Windows configuradas com sucesso para o VKS Remote!", "Firewall Configurado", MessageBoxButton.OK, MessageBoxImage.Information);
+                    }
+                    else
+                    {
+                        refreshFwBadge();
+                        UiStyles.ShowThemedMessage(this, "Não foi possível configurar o Firewall:\n\n" + fwErr, "Firewall", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    }
+                };
+
+                fwCard.Child = fwStack;
+                _settingsContentHost.Children.Add(fwCard);
+            }
+            else if (tab == "Atualizações")
+            {
+                // Card: Atualizações do Remote
                 var updCard = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
-                updCard.Margin = new Thickness(0, 12, 0, 0);
                 var updStack = new StackPanel();
                 var updHeaderDock = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
                 var badgeUpd = UiStyles.CreateStatusBadge(
@@ -6034,7 +6215,7 @@ namespace VideoKioskSync.Client
                     new Thickness(8, 2, 8, 2));
                 DockPanel.SetDock(badgeUpd, Dock.Right);
                 updHeaderDock.Children.Add(badgeUpd);
-                updHeaderDock.Children.Add(UiStyles.CreateSectionHeader("ATUALIZAÇÕES", UiStyles.IconRefresh, Theme.AccentLabelBrush));
+                updHeaderDock.Children.Add(UiStyles.CreateSectionHeader("ATUALIZAÇÕES DO REMOTE", UiStyles.IconRefresh, Theme.AccentLabelBrush));
                 updStack.Children.Add(updHeaderDock);
 
                 updStack.Children.Add(CreateSettingsInfoRow("Versão atual", AppInfo.DisplayVersion + " (" + AppInfo.Version + ")"));
@@ -6156,172 +6337,6 @@ namespace VideoKioskSync.Client
 
                 updCard.Child = updStack;
                 _settingsContentHost.Children.Add(updCard);
-
-                // Card: Firewall do Windows (Remote)
-                var fwCard = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
-                fwCard.Margin = new Thickness(0, 12, 0, 0);
-                var fwStack = new StackPanel();
-                var fwHeaderDock = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
-                var badgeFw = UiStyles.CreateStatusBadge("Verificando...", Theme.Neutral, Theme.TextSecondary, Theme.TextMuted, 10.5, new Thickness(8, 2, 8, 2));
-                DockPanel.SetDock(badgeFw, Dock.Right);
-                fwHeaderDock.Children.Add(badgeFw);
-                fwHeaderDock.Children.Add(UiStyles.CreateSectionHeader("FIREWALL DO WINDOWS", UiStyles.IconShield, Theme.AccentLabelBrush));
-                fwStack.Children.Add(fwHeaderDock);
-
-                var lblFwDesc = new TextBlock
-                {
-                    Text = string.Format("Libera o executável do Remote e a porta UDP {0} (descoberta na rede local/VPN) no Firewall do Windows.", AppInfo.DefaultDiscoveryPort),
-                    FontSize = 11.5,
-                    Foreground = Theme.TextSecondaryBrush,
-                    TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 0, 0, 10)
-                };
-                fwStack.Children.Add(lblFwDesc);
-
-                var btnConfigureFw = UiStyles.CreateGhostButton("Liberar Firewall", 28, UiStyles.IconShield);
-                btnConfigureFw.HorizontalAlignment = HorizontalAlignment.Left;
-                fwStack.Children.Add(btnConfigureFw);
-
-                Action refreshFwBadge = () =>
-                {
-                    Task.Run(() =>
-                    {
-                        bool configured = RemoteFirewallHelper.IsFirewallConfigured(AppInfo.DefaultDiscoveryPort);
-                        Dispatcher.BeginInvoke(new Action(() =>
-                        {
-                            if (_isClosing) return;
-                            if (configured)
-                            {
-                                UiStyles.UpdateStatusBadge(badgeFw, Theme.SuccessTint, Theme.Success, Theme.Success, "Liberado");
-                            }
-                            else
-                            {
-                                UiStyles.UpdateStatusBadge(badgeFw, Theme.Neutral, Theme.TextSecondary, Theme.TextMuted, "Pendente");
-                            }
-                        }));
-                    });
-                };
-                refreshFwBadge();
-
-                btnConfigureFw.Click += (s, e) =>
-                {
-                    string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
-                    string fwErr;
-                    if (RemoteFirewallHelper.ConfigureFirewall(AppInfo.DefaultDiscoveryPort, exePath, out fwErr))
-                    {
-                        refreshFwBadge();
-                        UiStyles.ShowThemedMessage(this, "Regras do Firewall do Windows configuradas com sucesso para o VKS Remote!", "Firewall Configurado", MessageBoxButton.OK, MessageBoxImage.Information);
-                    }
-                    else
-                    {
-                        refreshFwBadge();
-                        UiStyles.ShowThemedMessage(this, "Não foi possível configurar o Firewall:\n\n" + fwErr, "Firewall", MessageBoxButton.OK, MessageBoxImage.Warning);
-                    }
-                };
-
-                fwCard.Child = fwStack;
-                _settingsContentHost.Children.Add(fwCard);
-            }
-            else if (tab == "Player")
-            {
-                var card = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
-                var stack = new StackPanel();
-                stack.Children.Add(UiStyles.CreateSectionHeader("EXIBIÇÃO E MONITOR DO PLAYER", UiStyles.IconMonitor, Theme.AccentLabelBrush));
-
-                if (!isConnected)
-                {
-                    stack.Children.Add(CreateSettingsInfoRow("Monitor de exibição", "Conecte-se a um VKS Player para visualizar e alterar o monitor alvo."));
-                }
-                else
-                {
-                    var row = new Border
-                    {
-                        BorderBrush = Theme.BorderBrush,
-                        BorderThickness = new Thickness(0, 0, 0, 1),
-                        Padding = new Thickness(0, 10, 0, 10)
-                    };
-                    var dock = new DockPanel();
-                    var rightPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                    var cmbDisp = new ComboBox { Width = 230, Height = 28, Margin = new Thickness(0, 0, 6, 0), IsEnabled = canEdit, Style = UiStyles.CreateModernComboBoxStyle() };
-                    var btnApplyDisp = UiStyles.CreatePrimaryButton("Aplicar", 28, UiStyles.IconCheck);
-                    btnApplyDisp.IsEnabled = false;
-                    rightPanel.Children.Add(cmbDisp);
-                    rightPanel.Children.Add(btnApplyDisp);
-                    DockPanel.SetDock(rightPanel, Dock.Right);
-                    dock.Children.Add(rightPanel);
-
-                    var lblSub = new TextBlock
-                    {
-                        Text = "Carregando lista de monitores do Player...",
-                        FontSize = 11,
-                        Foreground = Theme.TextSecondaryBrush,
-                        TextWrapping = TextWrapping.Wrap
-                    };
-                    var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
-                    textStack.Children.Add(new TextBlock { Text = "Monitor alvo (Multi-Display)", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.TextPrimary });
-                    textStack.Children.Add(lblSub);
-                    dock.Children.Add(textStack);
-                    row.Child = dock;
-                    stack.Children.Add(row);
-
-                    var apiRef = _api;
-                    Task.Run(() =>
-                    {
-                        DisplaysResponse dResp;
-                        string dErr;
-                        bool ok = apiRef.GetDisplays(out dResp, out dErr);
-                        Dispatcher.BeginInvoke(new Action(() =>
-                        {
-                            if (_isClosing) return;
-                            if (!ok || dResp == null)
-                            {
-                                lblSub.Text = !string.IsNullOrEmpty(dErr) ? dErr : "Não foi possível consultar monitores.";
-                                return;
-                            }
-                            cmbDisp.Items.Clear();
-                            var autoIt = new ComboBoxItem { Content = "Automático (Monitor Principal)", Tag = -1 };
-                            cmbDisp.Items.Add(autoIt);
-                            ComboBoxItem sel = autoIt;
-                            if (dResp.Displays != null)
-                            {
-                                for (int i = 0; i < dResp.Displays.Count; i++)
-                                {
-                                    var d = dResp.Displays[i];
-                                    var ci = new ComboBoxItem { Content = d.FriendlyName, Tag = d.Index };
-                                    cmbDisp.Items.Add(ci);
-                                    if (d.Index == dResp.SelectedDisplayIndex) sel = ci;
-                                }
-                            }
-                            cmbDisp.SelectedItem = sel;
-                            btnApplyDisp.IsEnabled = canEdit;
-                            lblSub.Text = canEdit
-                                ? "Escolha em qual monitor a janela Kiosk em tela cheia será aberta."
-                                : "Modo Observador: somente o operador exclusivo pode alterar o monitor.";
-                        }));
-                    });
-
-                    btnApplyDisp.Click += (s, e) =>
-                    {
-                        var selItem = cmbDisp.SelectedItem as ComboBoxItem;
-                        if (selItem == null || !(selItem.Tag is int)) return;
-                        int chosen = (int)selItem.Tag;
-                        btnApplyDisp.IsEnabled = false;
-                        RunSafeAsync(async () =>
-                        {
-                            string setErr = null;
-                            bool ok = await Task.Run(() => apiRef.SetDisplay(chosen, out setErr));
-                            if (!_isClosing)
-                            {
-                                btnApplyDisp.IsEnabled = canEdit;
-                                if (ok) ShowInlineAlert("Monitor alvo atualizado no Player.", false, true);
-                                else ShowInlineAlert(setErr ?? "Falha ao definir monitor.", true, false);
-                            }
-                        }, "Definir monitor");
-                    };
-                }
-
-                card.Child = stack;
-                _settingsContentHost.Children.Add(card);
 
                 // Card: Atualização automática do Player
                 var pUpdCard = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
@@ -6456,6 +6471,107 @@ namespace VideoKioskSync.Client
 
                 pUpdCard.Child = pUpdStack;
                 _settingsContentHost.Children.Add(pUpdCard);
+            }
+            else if (tab == "Player")
+            {
+                var card = UiStyles.CreateCard(new Thickness(16, 14, 16, 14), 6);
+                var stack = new StackPanel();
+                stack.Children.Add(UiStyles.CreateSectionHeader("EXIBIÇÃO E MONITOR DO PLAYER", UiStyles.IconMonitor, Theme.AccentLabelBrush));
+
+                if (!isConnected)
+                {
+                    stack.Children.Add(CreateSettingsInfoRow("Monitor de exibição", "Conecte-se a um VKS Player para visualizar e alterar o monitor alvo."));
+                }
+                else
+                {
+                    var row = new Border
+                    {
+                        BorderBrush = Theme.BorderBrush,
+                        BorderThickness = new Thickness(0, 0, 0, 1),
+                        Padding = new Thickness(0, 10, 0, 10)
+                    };
+                    var dock = new DockPanel();
+                    var rightPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    var cmbDisp = new ComboBox { Width = 230, Height = 28, Margin = new Thickness(0, 0, 6, 0), IsEnabled = canEdit, Style = UiStyles.CreateModernComboBoxStyle() };
+                    var btnApplyDisp = UiStyles.CreatePrimaryButton("Aplicar", 28, UiStyles.IconCheck);
+                    btnApplyDisp.IsEnabled = false;
+                    rightPanel.Children.Add(cmbDisp);
+                    rightPanel.Children.Add(btnApplyDisp);
+                    DockPanel.SetDock(rightPanel, Dock.Right);
+                    dock.Children.Add(rightPanel);
+
+                    var lblSub = new TextBlock
+                    {
+                        Text = "Carregando lista de monitores do Player...",
+                        FontSize = 11,
+                        Foreground = Theme.TextSecondaryBrush,
+                        TextWrapping = TextWrapping.Wrap
+                    };
+                    var textStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) };
+                    textStack.Children.Add(new TextBlock { Text = "Monitor alvo (Multi-Display)", FontSize = 12.5, FontWeight = FontWeights.SemiBold, Foreground = Theme.TextPrimary });
+                    textStack.Children.Add(lblSub);
+                    dock.Children.Add(textStack);
+                    row.Child = dock;
+                    stack.Children.Add(row);
+
+                    var apiRef = _api;
+                    Task.Run(() =>
+                    {
+                        DisplaysResponse dResp;
+                        string dErr;
+                        bool ok = apiRef.GetDisplays(out dResp, out dErr);
+                        Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (_isClosing) return;
+                            if (!ok || dResp == null)
+                            {
+                                lblSub.Text = !string.IsNullOrEmpty(dErr) ? dErr : "Não foi possível consultar monitores.";
+                                return;
+                            }
+                            cmbDisp.Items.Clear();
+                            var autoIt = new ComboBoxItem { Content = "Automático (Monitor Principal)", Tag = -1 };
+                            cmbDisp.Items.Add(autoIt);
+                            ComboBoxItem sel = autoIt;
+                            if (dResp.Displays != null)
+                            {
+                                for (int i = 0; i < dResp.Displays.Count; i++)
+                                {
+                                    var d = dResp.Displays[i];
+                                    var ci = new ComboBoxItem { Content = d.FriendlyName, Tag = d.Index };
+                                    cmbDisp.Items.Add(ci);
+                                    if (d.Index == dResp.SelectedDisplayIndex) sel = ci;
+                                }
+                            }
+                            cmbDisp.SelectedItem = sel;
+                            btnApplyDisp.IsEnabled = canEdit;
+                            lblSub.Text = canEdit
+                                ? "Escolha em qual monitor a janela Kiosk em tela cheia será aberta."
+                                : "Modo Observador: somente o operador exclusivo pode alterar o monitor.";
+                        }));
+                    });
+
+                    btnApplyDisp.Click += (s, e) =>
+                    {
+                        var selItem = cmbDisp.SelectedItem as ComboBoxItem;
+                        if (selItem == null || !(selItem.Tag is int)) return;
+                        int chosen = (int)selItem.Tag;
+                        btnApplyDisp.IsEnabled = false;
+                        RunSafeAsync(async () =>
+                        {
+                            string setErr = null;
+                            bool ok = await Task.Run(() => apiRef.SetDisplay(chosen, out setErr));
+                            if (!_isClosing)
+                            {
+                                btnApplyDisp.IsEnabled = canEdit;
+                                if (ok) ShowInlineAlert("Monitor alvo atualizado no Player.", false, true);
+                                else ShowInlineAlert(setErr ?? "Falha ao definir monitor.", true, false);
+                            }
+                        }, "Definir monitor");
+                    };
+                }
+
+                card.Child = stack;
+                _settingsContentHost.Children.Add(card);
             }
             else if (tab == "Privacidade")
             {

@@ -87,6 +87,9 @@ namespace VideoKioskSync {
         private Border _progressTrack;
         private Border _progressFill;
         private TextBlock _lblFooterDisplay;
+        private Button _btnSettings;
+        private Button _btnFooterFirewallPending;
+        private bool _isFirewallPending;
         private UpdateFooterBadge _updateFooterBadge;
         private UpdateManager _updateManager;
         private DispatcherTimer _monitorTimer;
@@ -175,6 +178,7 @@ namespace VideoKioskSync {
             Loaded += (s, e) => {
                 UpdateFooterDisplayResolution();
                 StartInternetUpdateMonitor();
+                CheckPlayerFirewallPendingAsync();
             };
             StateChanged += (s, e) => {
                 if (_btnTitleMax != null) {
@@ -638,16 +642,18 @@ namespace VideoKioskSync {
             };
             rightHeader.Children.Add(btnTheme);
 
-            var btnSettings = new Button {
-                Content = UiStyles.CreateVectorIcon(UiStyles.IconSettings, Theme.TextPrimary, 14, 1.75, false),
+            _btnSettings = new Button {
+                Content = BuildSettingsButtonContent(),
                 Width = 30,
                 Height = 30,
                 Margin = new Thickness(0, 0, 6, 0),
-                ToolTip = "Configurações do Player (Porta HTTP, Firewall e Implantação)",
+                ToolTip = _isFirewallPending
+                    ? "Configurações do Player (1 pendência: Firewall do Windows)"
+                    : "Configurações do Player (Rede, Atualizações e Sistema)",
                 Style = UiStyles.CreateModernButtonStyle(Theme.Neutral, Theme.NeutralHover, Theme.NeutralPressed, Theme.Text, 6, new Thickness(0), Theme.Border)
             };
-            btnSettings.Click += (s, e) => ShowSettingsDialog();
-            rightHeader.Children.Add(btnSettings);
+            _btnSettings.Click += (s, e) => ShowSettingsDialog();
+            rightHeader.Children.Add(_btnSettings);
 
             var btnHelp = new Button {
                 Content = new TextBlock { Text = "?", FontSize = 14, FontWeight = FontWeights.Bold, Foreground = Theme.TextPrimary },
@@ -1684,6 +1690,18 @@ namespace VideoKioskSync {
             };
             DockPanel.SetDock(_lblFooterDisplay, Dock.Right);
             dock.Children.Add(_lblFooterDisplay);
+
+            _btnFooterFirewallPending = UiStyles.CreateGhostButton("Firewall pendente · Configurar", 22, UiStyles.IconShield);
+            _btnFooterFirewallPending.FontSize = 10.0;
+            _btnFooterFirewallPending.Padding = new Thickness(8, 0, 8, 0);
+            _btnFooterFirewallPending.Margin = new Thickness(0, 0, 10, 0);
+            _btnFooterFirewallPending.Foreground = Theme.WarningBrush;
+            _btnFooterFirewallPending.BorderBrush = Theme.WarningBrush;
+            _btnFooterFirewallPending.ToolTip = "Firewall do Windows pendente de configuração. Clique para abrir Rede & Firewall.";
+            _btnFooterFirewallPending.Visibility = _isFirewallPending ? Visibility.Visible : Visibility.Collapsed;
+            _btnFooterFirewallPending.Click += (s, e) => ShowSettingsDialog("Rede & Firewall");
+            DockPanel.SetDock(_btnFooterFirewallPending, Dock.Right);
+            dock.Children.Add(_btnFooterFirewallPending);
 
             var txtVersionLeft = new TextBlock {
                 Text = string.Format("Versão {0}  |  WJR 2026", AppInfo.DisplayVersion.TrimStart('v')),
@@ -3027,11 +3045,57 @@ namespace VideoKioskSync {
             });
         }
 
-        private void ShowSettingsDialog() {
+        private object BuildSettingsButtonContent() {
+            var icon = UiStyles.CreateVectorIcon(UiStyles.IconSettings, Theme.TextPrimary, 14, 1.75, false);
+            if (!_isFirewallPending) return icon;
+
+            var grid = new Grid { Width = 30, Height = 30 };
+            grid.Children.Add(icon);
+            var dot = new Border {
+                Width = 7,
+                Height = 7,
+                CornerRadius = new CornerRadius(3.5),
+                Background = Theme.WarningBrush,
+                BorderBrush = Theme.CardBg,
+                BorderThickness = new Thickness(1),
+                HorizontalAlignment = HorizontalAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Top,
+                Margin = new Thickness(0, 3, 3, 0)
+            };
+            grid.Children.Add(dot);
+            return grid;
+        }
+
+        private void CheckPlayerFirewallPendingAsync() {
+            int hp = _config.EffectiveHttpPort;
+            int up = _config.DiscoveryPort;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                bool ok = FirewallHelper.IsFirewallConfigured(hp, up);
+                Dispatcher.BeginInvoke(new Action(() => {
+                    if (_isClosing) return;
+                    _isFirewallPending = !ok;
+                    UpdatePlayerFirewallPendingIndicators();
+                }));
+            });
+        }
+
+        private void UpdatePlayerFirewallPendingIndicators() {
+            if (_btnSettings != null) {
+                _btnSettings.Content = BuildSettingsButtonContent();
+                _btnSettings.ToolTip = _isFirewallPending
+                    ? "Configurações do Player (1 pendência: Firewall do Windows)"
+                    : "Configurações do Player (Rede, Atualizações e Sistema)";
+            }
+            if (_btnFooterFirewallPending != null) {
+                _btnFooterFirewallPending.Visibility = _isFirewallPending ? Visibility.Visible : Visibility.Collapsed;
+            }
+        }
+
+        private void ShowSettingsDialog(string initialTab = "Rede & Firewall") {
             var dlg = new Window {
                 Title = "Configurações — VideoKioskSync Player",
-                Width = 480,
-                SizeToContent = SizeToContent.Height,
+                Width = 660,
+                Height = 460,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this,
                 ResizeMode = ResizeMode.NoResize,
@@ -3042,7 +3106,32 @@ namespace VideoKioskSync {
             };
             UiStyles.ApplyNotionWindowDefaults(dlg);
 
-            var root = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
+            var shell = new Grid { Margin = new Thickness(16, 12, 16, 12) };
+            shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+            shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+            var body = new Grid();
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(175) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(12) });
+            body.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+            var navCard = UiStyles.CreateCard(new Thickness(8, 8, 8, 8), 8);
+            var navStack = new StackPanel();
+            navCard.Child = navStack;
+            Grid.SetColumn(navCard, 0);
+            body.Children.Add(navCard);
+
+            var scroll = new ScrollViewer {
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+            };
+            var root = new StackPanel();
+            scroll.Content = root;
+            Grid.SetColumn(scroll, 2);
+            body.Children.Add(scroll);
+
+            Grid.SetRow(body, 0);
+            shell.Children.Add(body);
 
             // --- CARD 1: REDE E PORTA HTTP ---
             var netCard = UiStyles.CreateCard(new Thickness(14, 12, 14, 12), 8);
@@ -3133,10 +3222,12 @@ namespace VideoKioskSync {
                 System.Threading.ThreadPool.QueueUserWorkItem(_ => {
                     bool ok = FirewallHelper.IsFirewallConfigured(hp, up);
                     dlg.Dispatcher.BeginInvoke(new Action(() => {
+                        _isFirewallPending = !ok;
+                        UpdatePlayerFirewallPendingIndicators();
                         if (ok) {
                             UiStyles.UpdateStatusBadge(badgeFw, Theme.SuccessTint, Theme.Success, Theme.Success, "Configurado");
                         } else {
-                            UiStyles.UpdateStatusBadge(badgeFw, Theme.DangerTint, Theme.Danger, Theme.Danger, "Pendente");
+                            UiStyles.UpdateStatusBadge(badgeFw, Theme.WarningTint, Theme.Warning, Theme.Warning, "Pendente");
                         }
                     }));
                 });
@@ -3447,14 +3538,69 @@ namespace VideoKioskSync {
             };
 
             // Footer
+            var footerBar = new StackPanel {
+                Orientation = Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right,
+                Margin = new Thickness(0, 12, 0, 0)
+            };
             var btnClose = UiStyles.CreateGhostButton("Fechar", 30, null);
-            btnClose.HorizontalAlignment = HorizontalAlignment.Right;
             btnClose.MinWidth = 90;
             btnClose.IsCancel = true;
             btnClose.Click += (s, e) => dlg.Close();
-            root.Children.Add(btnClose);
+            footerBar.Children.Add(btnClose);
+            Grid.SetRow(footerBar, 1);
+            shell.Children.Add(footerBar);
 
-            UiStyles.ApplyNotionChrome(dlg, dlg.Title, root, false, false);
+            string activeTab = string.IsNullOrEmpty(initialTab) ? "Rede & Firewall" : initialTab;
+            Action renderTabs = null;
+            Action applyTabVisibility = () => {
+                netCard.Visibility = activeTab == "Rede & Firewall" ? Visibility.Visible : Visibility.Collapsed;
+                fwCard.Visibility = activeTab == "Rede & Firewall" ? Visibility.Visible : Visibility.Collapsed;
+                updCard.Visibility = activeTab == "Atualizações" ? Visibility.Visible : Visibility.Collapsed;
+                deployCard.Visibility = activeTab == "Sistema" ? Visibility.Visible : Visibility.Collapsed;
+            };
+            renderTabs = () => {
+                navStack.Children.Clear();
+                string[] tabTitles = new string[] { "Rede & Firewall", "Atualizações", "Sistema" };
+                string[] tabIcons = new string[] { UiStyles.IconShield, UiStyles.IconRefresh, UiStyles.IconFolder };
+                for (int i = 0; i < tabTitles.Length; i++) {
+                    string title = tabTitles[i];
+                    string icon = tabIcons[i];
+                    bool isActive = activeTab == title;
+                    var btn = isActive
+                        ? UiStyles.CreatePrimaryButton(title, 34, icon)
+                        : UiStyles.CreateGhostButton(title, 34, icon);
+                    if (title == "Rede & Firewall" && _isFirewallPending) {
+                        var dock = new DockPanel { LastChildFill = true, HorizontalAlignment = HorizontalAlignment.Stretch };
+                        var dot = new Border {
+                            Width = 7,
+                            Height = 7,
+                            CornerRadius = new CornerRadius(3.5),
+                            Background = Theme.WarningBrush,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(6, 0, 2, 0),
+                            ToolTip = "Pendência de Firewall"
+                        };
+                        DockPanel.SetDock(dot, Dock.Right);
+                        dock.Children.Add(dot);
+                        dock.Children.Add(UiStyles.CreateIconTextContent(icon, title, isActive ? Theme.AccentTextBrush : Theme.TextPrimary, 14, 7, false));
+                        btn.Content = dock;
+                    }
+                    btn.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+                    btn.Margin = new Thickness(0, 0, 0, 4);
+                    string captured = title;
+                    btn.Click += (s, e) => {
+                        activeTab = captured;
+                        applyTabVisibility();
+                        renderTabs();
+                    };
+                    navStack.Children.Add(btn);
+                }
+            };
+            applyTabVisibility();
+            renderTabs();
+
+            UiStyles.ApplyNotionChrome(dlg, dlg.Title, shell, false, false);
             dlg.ShowDialog();
         }
 
