@@ -101,7 +101,8 @@ namespace VideoKioskSync {
                 ScheduledStartUtc = scheduledUtc.ToString("yyyy-MM-ddTHH:mm:ssZ", CultureInfo.InvariantCulture),
                 Tags = normalizedTags,
                 QrUrl = normalizedQr,
-                Priority = normalizedPriority
+                Priority = normalizedPriority,
+                Enabled = alert.Enabled
             };
 
             alert.Mode = item.Mode;
@@ -176,7 +177,7 @@ namespace VideoKioskSync {
                 for (int i = 0; i < list.Count; i++) {
                     var item = list[i];
                     DateTime schedUtc;
-                    if (TryParseUtc(item.ScheduledStartUtc, out schedUtc) && schedUtc <= effectiveNow) {
+                    if (item.Enabled && TryParseUtc(item.ScheduledStartUtc, out schedUtc) && schedUtc <= effectiveNow) {
                         due.Add(CloneAlert(item));
                     } else {
                         remaining.Add(item);
@@ -242,7 +243,8 @@ namespace VideoKioskSync {
                 ScheduledStartUtc = src.ScheduledStartUtc,
                 Tags = NormalizeTags(src.Tags),
                 QrUrl = src.QrUrl ?? string.Empty,
-                Priority = src.Priority
+                Priority = src.Priority,
+                Enabled = src.Enabled
             };
         }
 
