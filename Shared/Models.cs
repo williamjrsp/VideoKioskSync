@@ -101,6 +101,7 @@ namespace VideoKioskSync {
         public bool LoopSingle { get; set; }
         public int ImageDisplaySeconds { get; set; }
         public string StartupMode { get; set; }
+        public string Platform { get; set; }
         public string FolderPath { get; set; }
         public string TotemName { get; set; }
         public string ActiveClientName { get; set; }

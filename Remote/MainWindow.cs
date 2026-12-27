@@ -3127,7 +3127,35 @@ namespace VideoKioskSync.Client
             _isUpdatingConfigUi = true;
             try
             {
+                bool isAndroidTv = string.Equals(s.Platform, "AndroidTV", StringComparison.OrdinalIgnoreCase);
+                if (_radRemoteModeDesktop != null)
+                {
+                    _radRemoteModeDesktop.Visibility = isAndroidTv ? Visibility.Collapsed : Visibility.Visible;
+                }
+                if (_btnRemoteInfo != null)
+                {
+                    _btnRemoteInfo.ToolTip = isAndroidTv
+                        ? "Configuração remota de inicialização do Android TV:\n• Desligado: App normal (não roda em segundo plano ao sair).\n• Kiosk: Launcher padrão com serviço ativo em segundo plano."
+                        : "Configuração remota de inicialização do Totem:\n• Desligado: Sem inicialização no logon.\n• Kiosk: Substitui o Explorer (tela cheia exclusiva).\n• Área de Trabalho: Inicia sobre o Explorer no logon.";
+                }
+                if (_radRemoteModeOff != null)
+                {
+                    _radRemoteModeOff.ToolTip = isAndroidTv
+                        ? "App normal — encerra serviço em segundo plano ao sair."
+                        : "O VKS Player não inicia automaticamente no logon.";
+                }
+                if (_radRemoteModeKiosk != null)
+                {
+                    _radRemoteModeKiosk.ToolTip = isAndroidTv
+                        ? "Define o VKS Player como Launcher padrão e mantém serviço ativo em segundo plano."
+                        : "Substitui o Windows Explorer no logon (tela cheia exclusiva).";
+                }
+
                 string mode = s.StartupMode ?? "Normal";
+                if (isAndroidTv && string.Equals(mode, "Task", StringComparison.OrdinalIgnoreCase))
+                {
+                    mode = "Normal";
+                }
                 bool startupChanged = !string.Equals(_lastUiStartupMode, mode, StringComparison.OrdinalIgnoreCase);
                 if (string.Equals(mode, "Kiosk", StringComparison.OrdinalIgnoreCase))
                 {
@@ -3318,7 +3346,7 @@ namespace VideoKioskSync.Client
             _btnCloseKiosk.Padding = new Thickness(0);
             _btnCloseKiosk.Content = UiStyles.CreateVectorIcon(
                 kioskOpen ? UiStyles.IconMonitorClose : UiStyles.IconMonitor,
-                kioskOpen ? Theme.DangerBrush : Theme.AccentBrush,
+                kioskOpen ? Theme.DangerBrush : Brushes.White,
                 17,
                 1.9,
                 false);

@@ -326,7 +326,9 @@ class MainActivity : ComponentActivity(), PlayerController {
         ipPortState = "${AppInfo.getLocalLanIpAddress()}:${config.effectiveHttpPort}"
 
         discoveryService = DiscoveryService(config, this).also { it.start() }
-        PlayerForegroundService.start(this)
+        if (startupModeState.equals("Kiosk", ignoreCase = true)) {
+            PlayerForegroundService.start(this)
+        }
 
         startStatusPollLoop()
         ensurePublicDownloadsFolderAccess()
@@ -837,6 +839,11 @@ class MainActivity : ComponentActivity(), PlayerController {
             startupModeState = startupMode
             val isKiosk = startupMode.equals("Kiosk", ignoreCase = true)
             KioskLauncherHelper.setKioskHomeEnabled(this, isKiosk)
+            if (isKiosk) {
+                PlayerForegroundService.start(this)
+            } else {
+                PlayerForegroundService.stop(this)
+            }
             if (prev.equals("Kiosk", ignoreCase = true) && !isKiosk) {
                 showKioskDisabledBanner = true
             } else if (isKiosk) {
@@ -1050,6 +1057,9 @@ class MainActivity : ComponentActivity(), PlayerController {
                 exoPlayer?.pause()
             }
             isPlayingState = false
+        }
+        if (!isFinishing && !startupModeState.equals("Kiosk", ignoreCase = true)) {
+            PlayerForegroundService.stop(this)
         }
         super.onStop()
     }

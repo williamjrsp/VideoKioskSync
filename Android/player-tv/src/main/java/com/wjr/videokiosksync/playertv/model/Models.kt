@@ -286,6 +286,7 @@ data class StatusResponse(
     val activeAlertTitle: String? = null,
     val activeAlertMode: String? = null,
     val scheduledAlertCount: Int = 0,
+    val platform: String = "AndroidTV",
     val error: String? = null
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
@@ -318,6 +319,7 @@ data class StatusResponse(
         put("QueuePosition", queuePosition)
         put("ConnectedCount", connectedCount)
         put("MaxConnections", maxConnections)
+        put("Platform", platform)
         put("PriorityGraceRemainingSeconds", priorityGraceRemainingSeconds)
         put("IsInPriorityGrace", isInPriorityGrace)
         put("HasFixedPassword", hasFixedPassword)
