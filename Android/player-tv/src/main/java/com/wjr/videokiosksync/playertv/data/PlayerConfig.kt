@@ -26,7 +26,7 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
     @Volatile var playlistMode: Boolean = false
     @Volatile var loopSingle: Boolean = true
     @Volatile var muted: Boolean = false
-    @Volatile var startupMode: String = "Kiosk" // "Normal" ou "Kiosk"
+    @Volatile var startupMode: String = "Normal" // "Normal" ou "Kiosk"
     @Volatile var fixedPasswordHash: String = ""
     @Volatile var discoveryProofKey: String = generateProofKey()
     @Volatile var imageDisplaySeconds: Int = 8
@@ -132,7 +132,7 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                 playlistMode = obj.optBoolean("PlaylistMode", false)
                 loopSingle = obj.optBoolean("LoopSingle", !playlistMode)
                 muted = obj.optBoolean("Muted", false)
-                startupMode = optNonNullString(obj, "StartupMode", "Kiosk").ifBlank { "Kiosk" }
+                startupMode = optNonNullString(obj, "StartupMode", "Normal").ifBlank { "Normal" }
                 fixedPasswordHash = optNonNullString(obj, "FixedPasswordHash")
                 discoveryProofKey = optNonNullString(obj, "DiscoveryProofKey").ifBlank { generateProofKey() }
                 val imgSec = if (obj.has("ImageDisplaySeconds")) {

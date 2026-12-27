@@ -183,7 +183,7 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var sessionStatusText by mutableStateOf("Sessão Livre (Aguardando Conexão/Pareamento)")
     private var sessionStatusIsWarn by mutableStateOf(false)
     private var playlistModeState by mutableStateOf(false)
-    private var startupModeState by mutableStateOf("Kiosk")
+    private var startupModeState by mutableStateOf("Normal")
     private var mediaItemsState by mutableStateOf<List<com.wjr.videokiosksync.playertv.model.MediaItem>>(emptyList())
     private var uploadStatusText by mutableStateOf<String?>(null)
     private var uploadPercent by mutableIntStateOf(0)
@@ -1700,9 +1700,13 @@ class MainActivity : ComponentActivity(), PlayerController {
                             applyLoopMode(config.playlistMode)
                         }
                         TvActionButton("Boot: $startupModeState") {
-                            config.startupMode = if (startupModeState == "Kiosk") "Normal" else "Kiosk"
+                            val nextMode = if (startupModeState == "Kiosk") "Normal" else "Kiosk"
+                            config.startupMode = nextMode
                             config.save()
-                            applyStartupMode(config.startupMode)
+                            applyStartupMode(nextMode)
+                            if (nextMode == "Kiosk" && !KioskLauncherHelper.isDefaultLauncher(this@MainActivity)) {
+                                KioskLauncherHelper.openHomeSettings(this@MainActivity)
+                            }
                         }
                         TvActionButton(
                             if (pendingPermissionsCount > 0) "Permissões ($pendingPermissionsCount)" else "Permissões"
