@@ -2210,22 +2210,16 @@ class MainActivity : ComponentActivity(), PlayerController {
         val offsetX = remember { Animatable(0f) }
         val speedPxPerSec = with(LocalDensity.current) { 105.dp.toPx() }.coerceAtLeast(80f)
 
-        val repeatCount = remember(containerWidthPx, itemWidthPx) {
-            if (containerWidthPx > 0 && itemWidthPx > 0) {
-                (containerWidthPx / itemWidthPx) + 2
-            } else {
-                2
-            }
-        }
-
         LaunchedEffect(tickerText, containerWidthPx, itemWidthPx, speedPxPerSec) {
             if (containerWidthPx > 0 && itemWidthPx > 0) {
-                val distance = itemWidthPx.toFloat()
-                val durationMs = ((distance / speedPxPerSec) * 1000f).toInt().coerceIn(2_500, 60_000)
+                val startX = containerWidthPx.toFloat()
+                val endX = -itemWidthPx.toFloat()
+                val distance = startX - endX
+                val durationMs = ((distance / speedPxPerSec) * 1000f).toInt().coerceIn(3_000, 60_000)
                 while (true) {
-                    offsetX.snapTo(0f)
+                    offsetX.snapTo(startX)
                     offsetX.animateTo(
-                        targetValue = -distance,
+                        targetValue = endX,
                         animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
                     )
                 }
@@ -2288,7 +2282,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                     }
                 }
 
-                // Coluna 1: Trilha central de texto rotativo contínuo (sem vão vazio à direita)
+                // Coluna 1: Trilha central — 1 mensagem por vez, entra à direita e conclui à esquerda antes de repetir
                 Box(
                     modifier = Modifier
                         .weight(1f)
@@ -2297,37 +2291,16 @@ class MainActivity : ComponentActivity(), PlayerController {
                         .onSizeChanged { containerWidthPx = it.width },
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
+                    Text(
+                        text = tickerText,
+                        fontSize = 19.sp,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier
                             .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                            .onSizeChanged { itemWidthPx = it.width }
                             .graphicsLayer { translationX = offsetX.value }
-                    ) {
-                        for (i in 0 until repeatCount) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = if (i == 0) {
-                                    Modifier.onSizeChanged { itemWidthPx = it.width }
-                                } else {
-                                    Modifier
-                                }
-                            ) {
-                                Text(
-                                    text = tickerText,
-                                    fontSize = 19.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                                Text(
-                                    text = "     •     ",
-                                    color = Color(0xFF64748B),
-                                    fontSize = 16.sp,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
+                    )
                 }
 
                 // Coluna 2: QR Code opcional
