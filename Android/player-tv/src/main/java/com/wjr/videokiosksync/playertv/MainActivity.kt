@@ -178,6 +178,7 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var wasPlayingBeforeBackground = false
     private var bootCreateStartMs = 0L
     private var firstPlayLogged = false
+    private var activePlayerView: PlayerView? = null
     private var httpServer: EmbeddedHttpServer? = null
     private var discoveryService: DiscoveryService? = null
     private var exoPlayer: ExoPlayer? = null
@@ -269,8 +270,9 @@ class MainActivity : ComponentActivity(), PlayerController {
         pairingService.addPinChangedListener { newPin ->
             mainHandler.post {
                 currentPinState = newPin
-                if (!pinOsdUserDisabled) {
+                if (!pinOsdUserDisabled && (currentMediaPath.isBlank() || showAdminPanel)) {
                     showPinOsd = true
+                } else if (showPinOsd && currentMediaPath.isNotBlank()) {
                     schedulePinOsdAutoHide()
                 }
             }
@@ -758,6 +760,9 @@ class MainActivity : ComponentActivity(), PlayerController {
             } else {
                 exoPlayer?.play()
             }
+            if (!pinOsdUserDisabled && currentMediaPath.isNotBlank() && showPinOsd) {
+                schedulePinOsdAutoHide()
+            }
         }
     }
 
@@ -826,6 +831,9 @@ class MainActivity : ComponentActivity(), PlayerController {
                 p.setMediaItem(MediaItem.fromUri(Uri.fromFile(file)))
                 p.prepare()
                 p.playWhenReady = true
+            }
+            if (!pinOsdUserDisabled) {
+                schedulePinOsdAutoHide()
             }
         }
     }
@@ -1039,6 +1047,18 @@ class MainActivity : ComponentActivity(), PlayerController {
             return null
         }
 
+        // Em TV Box/Stick, SurfaceView do ExoPlayer renderiza em camada separada (sai preto no PixelCopy da window).
+        // Captura o frame atual via SurfaceView ou MediaMetadataRetriever e desenha dentro da área do PlayerView.
+        if (!currentIsImage &&
+            currentMediaPath.isNotBlank() &&
+            !showAdminPanel &&
+            !showPermissionsModal &&
+            !showKioskExitModal &&
+            !activeAlertState?.mode.equals("fullscreen", ignoreCase = true)
+        ) {
+            compositeVideoFrameIfAvailable(rawBitmap)
+        }
+
         val finalBitmap = if (w > 1280) {
             val targetH = ((h.toLong() * 1280L) / w.toLong()).toInt().coerceAtLeast(1)
             Bitmap.createScaledBitmap(rawBitmap, 1280, targetH, true).also {
@@ -1053,6 +1073,115 @@ class MainActivity : ComponentActivity(), PlayerController {
             }
         } finally {
             finalBitmap.recycle()
+        }
+    }
+
+    private fun isBitmapMostlyBlack(bmp: Bitmap): Boolean {
+        val stepX = (bmp.width / 8).coerceAtLeast(1)
+        val stepY = (bmp.height / 8).coerceAtLeast(1)
+        var nonBlack = 0
+        var total = 0
+        var y = stepY / 2
+        while (y < bmp.height) {
+            var x = stepX / 2
+            while (x < bmp.width) {
+                val px = bmp.getPixel(x, y)
+                val r = (px shr 16) and 0xFF
+                val g = (px shr 8) and 0xFF
+                val b = px and 0xFF
+                if (r > 12 || g > 12 || b > 12) nonBlack++
+                total++
+                x += stepX
+            }
+            y += stepY
+        }
+        return total == 0 || nonBlack == 0
+    }
+
+    private fun compositeVideoFrameIfAvailable(target: Bitmap) {
+        val pv = activePlayerView
+        val mediaFile = File(currentMediaPath)
+        if (!mediaFile.exists()) return
+
+        var pvLeft = 0
+        var pvTop = 0
+        var pvW = target.width
+        var pvH = target.height
+        var surfaceView: android.view.SurfaceView? = null
+        var posMs = 0L
+
+        val metaLatch = CountDownLatch(1)
+        mainHandler.post {
+            try {
+                if (pv != null && pv.width > 0 && pv.height > 0) {
+                    val loc = IntArray(2)
+                    pv.getLocationInWindow(loc)
+                    pvLeft = loc[0].coerceAtLeast(0)
+                    pvTop = loc[1].coerceAtLeast(0)
+                    pvW = pv.width.coerceAtMost(target.width - pvLeft)
+                    pvH = pv.height.coerceAtMost(target.height - pvTop)
+                    surfaceView = pv.videoSurfaceView as? android.view.SurfaceView
+                }
+                posMs = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L
+            } finally {
+                metaLatch.countDown()
+            }
+        }
+        try { metaLatch.await(500, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+        if (pvW <= 0 || pvH <= 0) return
+
+        var videoFrame: Bitmap? = null
+        val sv = surfaceView
+        if (sv != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && sv.holder.surface.isValid) {
+            try {
+                val svBmp = Bitmap.createBitmap(pvW.coerceAtMost(1280), ((pvH.toLong() * pvW.coerceAtMost(1280)) / pvW).toInt().coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+                val latch = CountDownLatch(1)
+                var ok = false
+                PixelCopy.request(sv, svBmp, { res ->
+                    ok = (res == PixelCopy.SUCCESS)
+                    latch.countDown()
+                }, mainHandler)
+                latch.await(1200, TimeUnit.MILLISECONDS)
+                if (ok && !isBitmapMostlyBlack(svBmp)) {
+                    videoFrame = svBmp
+                } else {
+                    svBmp.recycle()
+                }
+            } catch (_: Exception) {
+            }
+        }
+
+        if (videoFrame == null) {
+            val mmr = android.media.MediaMetadataRetriever()
+            try {
+                mmr.setDataSource(mediaFile.absolutePath)
+                videoFrame = mmr.getFrameAtTime(posMs * 1000L, android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            } catch (_: Exception) {
+            } finally {
+                try { mmr.release() } catch (_: Exception) {}
+            }
+        }
+
+        val frame = videoFrame ?: return
+        try {
+            val canvas = Canvas(target)
+            val srcRatio = frame.width.toFloat() / frame.height.toFloat().coerceAtLeast(1f)
+            val dstRatio = pvW.toFloat() / pvH.toFloat().coerceAtLeast(1f)
+            val drawW: Int
+            val drawH: Int
+            if (srcRatio > dstRatio) {
+                drawW = pvW
+                drawH = (pvW / srcRatio).toInt().coerceAtLeast(1)
+            } else {
+                drawH = pvH
+                drawW = (pvH * srcRatio).toInt().coerceAtLeast(1)
+            }
+            val dstLeft = pvLeft + (pvW - drawW) / 2
+            val dstTop = pvTop + (pvH - drawH) / 2
+            val dstRect = android.graphics.Rect(dstLeft, dstTop, dstLeft + drawW, dstTop + drawH)
+            canvas.drawBitmap(frame, null, dstRect, null)
+        } finally {
+            frame.recycle()
         }
     }
 
@@ -1189,6 +1318,9 @@ class MainActivity : ComponentActivity(), PlayerController {
                     exoPlayer?.play()
                 }
             }
+        }
+        if (!pinOsdUserDisabled && currentMediaPath.isNotBlank() && showPinOsd && !showAdminPanel) {
+            schedulePinOsdAutoHide()
         }
     }
 
@@ -1379,8 +1511,10 @@ class MainActivity : ComponentActivity(), PlayerController {
                                             FrameLayout.LayoutParams.MATCH_PARENT,
                                             FrameLayout.LayoutParams.MATCH_PARENT
                                         )
+                                        activePlayerView = this
                                     }
                                 },
+                                update = { pv -> activePlayerView = pv },
                                 modifier = Modifier
                                     .fillMaxSize()
                                     .rotate(rotationDegrees)
