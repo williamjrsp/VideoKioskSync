@@ -59,5 +59,12 @@ class PlayerForegroundService : Service() {
                 context.startService(intent)
             }
         }
+
+        fun stop(context: Context) {
+            try {
+                context.stopService(Intent(context, PlayerForegroundService::class.java))
+            } catch (_: Exception) {
+            }
+        }
     }
 }

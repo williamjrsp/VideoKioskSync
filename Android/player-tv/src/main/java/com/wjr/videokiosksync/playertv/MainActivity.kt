@@ -334,43 +334,48 @@ class MainActivity : ComponentActivity(), PlayerController {
         if (event.action == KeyEvent.ACTION_DOWN) {
             when (event.keyCode) {
                 KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
+                    if (showPermissionsModal || showKioskExitModal) return true
                     showAdminPanel = !showAdminPanel
                     if (showAdminPanel) hideFullscreenMediaControls()
                     return true
                 }
                 KeyEvent.KEYCODE_BACK, KeyEvent.KEYCODE_ESCAPE -> {
+                    if (event.repeatCount > 0) return true
                     if (showPermissionsModal) {
                         showPermissionsModal = false
+                        lastBackPressMs = 0L
                         return true
                     }
                     if (showKioskExitModal) {
                         showKioskExitModal = false
+                        lastBackPressMs = 0L
+                        return true
+                    }
+                    if (showAdminPanel) {
+                        showAdminPanel = false
+                        lastBackPressMs = 0L
                         return true
                     }
                     val now = android.os.SystemClock.elapsedRealtime()
-                    if (now - lastBackPressMs <= 2_000L) {
+                    if (now - lastBackPressMs <= 2_500L) {
+                        lastBackPressMs = 0L
                         val inKiosk = startupModeState.equals("Kiosk", ignoreCase = true) ||
                             KioskLauncherHelper.isDefaultLauncher(this)
                         if (inKiosk) {
                             showKioskExitModal = true
                             return true
                         }
-                        finish()
+                        PlayerForegroundService.stop(this)
+                        finishAndRemoveTask()
                         return true
                     }
                     lastBackPressMs = now
                     showExitHint()
-                    showAdminPanel = !showAdminPanel
-                    if (showAdminPanel) {
-                        hideFullscreenMediaControls()
-                    } else if (!hasShownInitialControls && currentMediaPath.isNotBlank()) {
-                        hasShownInitialControls = true
-                        showFullscreenMediaControls(2_500L)
-                    }
                     return true
                 }
                 KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> {
-                    if (!showAdminPanel) {
+                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal
+                    if (!anyOverlay && currentMediaPath.isNotBlank()) {
                         if (!showMediaControls) {
                             showFullscreenMediaControls(5_000L)
                             return true
@@ -379,13 +384,15 @@ class MainActivity : ComponentActivity(), PlayerController {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
-                    if (!showAdminPanel) {
+                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal
+                    if (!anyOverlay && currentMediaPath.isNotBlank()) {
                         showFullscreenMediaControls(5_000L)
                         return true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    if (!showAdminPanel) {
+                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal
+                    if (!anyOverlay && currentMediaPath.isNotBlank()) {
                         if (showMediaControls) {
                             hideFullscreenMediaControls()
                         } else {
@@ -395,7 +402,8 @@ class MainActivity : ComponentActivity(), PlayerController {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    if (!showAdminPanel) {
+                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal
+                    if (!anyOverlay && currentMediaPath.isNotBlank()) {
                         if (showMediaControls) {
                             showFullscreenMediaControls(5_000L)
                         } else {
@@ -405,7 +413,8 @@ class MainActivity : ComponentActivity(), PlayerController {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    if (!showAdminPanel) {
+                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal
+                    if (!anyOverlay && currentMediaPath.isNotBlank()) {
                         if (showMediaControls) {
                             showFullscreenMediaControls(5_000L)
                         } else {
@@ -1064,14 +1073,21 @@ class MainActivity : ComponentActivity(), PlayerController {
     @Composable
     private fun VksTvPlayerRoot(player: ExoPlayer) {
         val isTv = remember { isTvDevice() }
+        val anyOverlayOpen = showAdminPanel || showPermissionsModal || showKioskExitModal
+        val standbyOpenFocus = remember { FocusRequester() }
+        LaunchedEffect(anyOverlayOpen, currentMediaPath) {
+            if (!anyOverlayOpen && currentMediaPath.isBlank()) {
+                try { standbyOpenFocus.requestFocus() } catch (_: Exception) {}
+            }
+        }
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black)
-                .pointerInput(showAdminPanel, showMediaControls) {
+                .pointerInput(anyOverlayOpen, showMediaControls) {
                     detectTapGestures(
                         onTap = {
-                            if (!showAdminPanel) {
+                            if (!anyOverlayOpen && currentMediaPath.isNotBlank()) {
                                 if (showMediaControls) {
                                     hideFullscreenMediaControls()
                                 } else {
@@ -1110,7 +1126,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                             .rotate(rotationDegrees)
                     )
                 }
-            } else {
+            } else if (!anyOverlayOpen) {
                 // Tela Standby estilo KioskPlayerWindow (Totem + IP:Porta + PIN + QR Code híbrido)
                 val qrUrl = remember(ipPortState, config.totemId, totemNameState, config.runtimeCertFingerprint) {
                     val host = ipPortState.substringBefore(":")
@@ -1172,7 +1188,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                             )
                             Spacer(Modifier.height(16.dp))
                             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                TvActionButton("Abrir Painel", isPrimary = true) {
+                                TvActionButton("Abrir Painel", isPrimary = true, modifier = Modifier.focusRequester(standbyOpenFocus)) {
                                     showAdminPanel = true
                                 }
                                 if (pendingPermissionsCount > 0) {
@@ -1248,7 +1264,7 @@ class MainActivity : ComponentActivity(), PlayerController {
             }
 
             // OSD discreto no canto superior direito (Player em destaque, PIN em destaque, IP:Porta menor abaixo)
-            if (showPinOsd && !showAdminPanel && currentMediaPath.isNotBlank()) {
+            if (showPinOsd && !anyOverlayOpen && currentMediaPath.isNotBlank()) {
                 Surface(
                     color = Color(0x8C0F172A),
                     shape = RoundedCornerShape(10.dp),
@@ -1289,7 +1305,7 @@ class MainActivity : ComponentActivity(), PlayerController {
             }
 
             // Controles de mídia em tela cheia (2.5s na abertura inicial, 5s via OK/Cima/Toque; Baixo oculta)
-            if (!showAdminPanel && showMediaControls) {
+            if (!anyOverlayOpen && showMediaControls && currentMediaPath.isNotBlank()) {
                 FullscreenMediaControlsBar(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -1309,17 +1325,11 @@ class MainActivity : ComponentActivity(), PlayerController {
                 }
             }
 
-            // Painel Administrativo Híbrido (TV D-Pad + Celular/Tablet Touch)
-            if (showAdminPanel) {
-                AdminOverlayPanel(isTv = isTv)
-            }
-
-            if (showPermissionsModal) {
-                PermissionsModal()
-            }
-
-            if (showKioskExitModal) {
-                KioskExitModal()
+            // Somente o overlay do topo é montado (evita vazamento de foco D-Pad entre frente e trás)
+            when {
+                showKioskExitModal -> KioskExitModal()
+                showPermissionsModal -> PermissionsModal()
+                showAdminPanel -> AdminOverlayPanel(isTv = isTv)
             }
 
             // Aviso de saída ao pressionar Voltar 1x (2º toque em até 2s fecha o app)
