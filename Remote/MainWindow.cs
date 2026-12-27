@@ -1183,12 +1183,9 @@ namespace VideoKioskSync.Client
             UpdateRemoteKioskToggleButton(_isKioskOpen);
             ctrlStack.Children.Add(_btnCloseKiosk);
 
-            _btnViewScreenshot = UiStyles.CreateGhostButton("Ver Tela", 28, UiStyles.IconCamera);
-            _btnViewScreenshot.FontSize = 11.0;
-            _btnViewScreenshot.Padding = new Thickness(9, 0, 9, 0);
+            _btnViewScreenshot = UiStyles.CreateIconOnlyButton(UiStyles.IconCamera, "Ver Tela — Visualizar captura ao vivo da tela do VKS Player", 28);
             _btnViewScreenshot.Margin = new Thickness(6, 0, 0, 0);
             _btnViewScreenshot.IsEnabled = false;
-            _btnViewScreenshot.ToolTip = "Visualizar captura ao vivo da tela do VKS Player";
             _btnViewScreenshot.Click += (s, e) =>
             {
                 if (_api == null || !_lastConnectedState) return;
@@ -1196,12 +1193,9 @@ namespace VideoKioskSync.Client
             };
             ctrlStack.Children.Add(_btnViewScreenshot);
 
-            _btnRestartPlayer = UiStyles.CreateGhostButton("Reiniciar Player", 28, UiStyles.IconRefresh);
-            _btnRestartPlayer.FontSize = 11.0;
-            _btnRestartPlayer.Padding = new Thickness(9, 0, 9, 0);
+            _btnRestartPlayer = UiStyles.CreateIconOnlyButton(UiStyles.IconRefresh, "Reiniciar Player — Reinicia remotamente o aplicativo VKS Player", 28);
             _btnRestartPlayer.Margin = new Thickness(6, 0, 0, 0);
             _btnRestartPlayer.IsEnabled = false;
-            _btnRestartPlayer.ToolTip = "Reinicia remotamente o aplicativo VKS Player";
             _btnRestartPlayer.Click += (s, e) =>
             {
                 if (_api == null || _isObserverMode) return;
