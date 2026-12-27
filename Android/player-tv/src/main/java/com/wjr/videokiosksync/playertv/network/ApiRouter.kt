@@ -392,6 +392,10 @@ class ApiRouter(
             }
 
             if (path == "/api/control/screenshot" && req.method == "GET") {
+                if (!player.isInForeground()) {
+                    respond(503, JsonResponses.apiResponse(false, error = "VKS Player está em segundo plano na TV."))
+                    return
+                }
                 val jpg = player.captureScreenshot()
                 if (jpg == null || jpg.isEmpty()) {
                     respond(503, JsonResponses.apiResponse(false, error = "Não foi possível capturar a tela do Player."))

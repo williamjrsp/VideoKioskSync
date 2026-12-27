@@ -30,6 +30,7 @@ interface PlayerController {
     // Stage 1 v1.1.5 parity callbacks (default no-ops preserve compatibility with test fakes)
     fun openStandby() {}
     fun isKioskOpen(): Boolean = getPlaybackSnapshot().currentFile.isNotBlank()
+    fun isInForeground(): Boolean = true
     fun showEmergencyAlert(alert: EmergencyAlertRequest) {}
     fun clearEmergencyAlert() {}
     fun getActiveAlert(): EmergencyAlertRequest? = null

@@ -167,6 +167,8 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var mediaFileObserver: FileObserver? = null
     private var lastScheduledAlertCheckMs = 0L
     private var wasPlayingBeforeFullscreenAlert = false
+    @Volatile private var isActivityInForeground = false
+    private var wasPlayingBeforeBackground = false
     private var httpServer: EmbeddedHttpServer? = null
     private var discoveryService: DiscoveryService? = null
     private var exoPlayer: ExoPlayer? = null
@@ -593,6 +595,8 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     override fun play() {
         mainHandler.post {
+            wasPlayingBeforeBackground = false
+            bringToForeground()
             if (currentMediaPath.isBlank()) {
                 val first = playlist.currentFile?.absolutePath
                 if (!first.isNullOrBlank()) {
@@ -611,6 +615,7 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     override fun pause() {
         mainHandler.post {
+            wasPlayingBeforeBackground = false
             if (currentIsImage) {
                 isPlayingState = false
                 cancelImageSlide()
@@ -622,6 +627,7 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     override fun stop() {
         mainHandler.post {
+            wasPlayingBeforeBackground = false
             cancelImageSlide()
             exoPlayer?.stop()
             exoPlayer?.clearMediaItems()
@@ -651,6 +657,8 @@ class MainActivity : ComponentActivity(), PlayerController {
         mainHandler.post {
             val file = File(filePath)
             if (!file.exists()) return@post
+            wasPlayingBeforeBackground = false
+            bringToForeground()
             cancelImageSlide()
             currentMediaPath = file.absolutePath
             mediaItemsState = playlist.getMediaItems()
@@ -696,7 +704,24 @@ class MainActivity : ComponentActivity(), PlayerController {
         }
     }
 
-    override fun isKioskOpen(): Boolean = currentMediaPath.isNotBlank()
+    override fun isKioskOpen(): Boolean = isActivityInForeground && currentMediaPath.isNotBlank()
+
+    override fun isInForeground(): Boolean = isActivityInForeground
+
+    private fun bringToForeground() {
+        if (isActivityInForeground) return
+        try {
+            val intent = Intent(this, MainActivity::class.java).apply {
+                addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK or
+                        Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                        Intent.FLAG_ACTIVITY_SINGLE_TOP
+                )
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
 
     override fun showEmergencyAlert(alert: EmergencyAlertRequest) {
         mainHandler.post {
@@ -822,6 +847,7 @@ class MainActivity : ComponentActivity(), PlayerController {
     }
 
     override fun captureScreenshot(): ByteArray? {
+        if (!isActivityInForeground) return null
         val view = window.decorView
         val w = view.width
         val h = view.height
@@ -989,11 +1015,43 @@ class MainActivity : ComponentActivity(), PlayerController {
         return String.format(Locale.US, "%02d:%02d", m, s)
     }
 
+    override fun onStart() {
+        super.onStart()
+        isActivityInForeground = true
+    }
+
     override fun onResume() {
         super.onResume()
+        isActivityInForeground = true
         enableImmersiveFullscreen()
         syncPublicDownloadsFolderIfWritable()
         refreshPermissionsUi()
+        if (wasPlayingBeforeBackground) {
+            wasPlayingBeforeBackground = false
+            if (currentMediaPath.isNotBlank() && !activeAlertState?.mode.equals("fullscreen", ignoreCase = true)) {
+                if (currentIsImage) {
+                    isPlayingState = true
+                    scheduleImageSlideIfNeeded()
+                } else {
+                    exoPlayer?.play()
+                }
+            }
+        }
+    }
+
+    override fun onStop() {
+        isActivityInForeground = false
+        val currentlyPlaying = isPlayingState || (exoPlayer?.isPlaying == true)
+        if (!isFinishing && currentlyPlaying) {
+            wasPlayingBeforeBackground = true
+            if (currentIsImage) {
+                cancelImageSlide()
+            } else {
+                exoPlayer?.pause()
+            }
+            isPlayingState = false
+        }
+        super.onStop()
     }
 
     private fun ensurePublicDownloadsFolderAccess() {
