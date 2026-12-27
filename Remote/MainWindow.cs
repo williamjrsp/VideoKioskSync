@@ -857,7 +857,20 @@ namespace VideoKioskSync.Client
                 }
             }
 
+            string knownActivePlat = info.Platform;
+            if (string.IsNullOrEmpty(knownActivePlat) && !string.IsNullOrEmpty(activeIdKey))
+            {
+                var activeEntryPlat = _config != null ? _config.FindSavedTotem(_config.PairedTotemId, _config.LastKnownIp) : null;
+                string pKey = activeEntryPlat != null ? GetTotemUploadStateKey(activeEntryPlat) : activeIdKey;
+                lock (_totemAvailabilityLock) { _totemKnownPlatforms.TryGetValue(pKey, out knownActivePlat); }
+            }
+            bool isAndroidTvTarget = string.Equals(knownActivePlat, "AndroidTV", StringComparison.OrdinalIgnoreCase);
+            string expectedPlayerVer = isAndroidTvTarget
+                ? RemoteUpdateCoordinator.TryGetLatestAndroidTvVersion()
+                : AppInfo.Version;
+
             if (info.HasRemotePackage &&
+                !isAndroidTvTarget &&
                 !string.IsNullOrEmpty(info.RemotePackageVersion) &&
                 AppInfo.CompareVersions(info.RemotePackageVersion, AppInfo.Version) > 0 &&
                 !string.Equals(_dismissedRemoteUpdateVersion, info.RemotePackageVersion, StringComparison.OrdinalIgnoreCase))
@@ -874,20 +887,21 @@ namespace VideoKioskSync.Client
                 RefreshFooterNotification();
             }
             else if (!string.IsNullOrEmpty(info.Version) &&
-                     AppInfo.CompareVersions(AppInfo.Version, info.Version) > 0)
+                     !string.IsNullOrEmpty(expectedPlayerVer) &&
+                     AppInfo.CompareVersions(expectedPlayerVer, info.Version) > 0)
             {
                 string idKey = _config != null ? (!string.IsNullOrEmpty(_config.PairedTotemId) ? _config.PairedTotemId : _config.LastKnownIp) : string.Empty;
-                string dismissKey = string.Format("{0}:{1}:{2}", idKey ?? string.Empty, info.Version, AppInfo.Version);
+                string dismissKey = string.Format("{0}:{1}:{2}", idKey ?? string.Empty, info.Version, expectedPlayerVer);
                 if (!string.Equals(_dismissedPlayerUpdateKey, dismissKey, StringComparison.OrdinalIgnoreCase))
                 {
                     _bannerIsPlayerUpdate = true;
                     _outdatedPlayerVersion = info.Version;
                     _availableRemoteUpdateVersion = null;
-                    string playerName = GetConnectedPlayerShortName();
-                    _peerUpdateMessage = string.Format(
-                        "Atualizar Player: v{0}",
-                        AppInfo.FormatShortVersion(AppInfo.Version));
-                    _peerUpdateActionLabel = "Atualizar Player";
+                    string shortExpected = isAndroidTvTarget ? expectedPlayerVer : AppInfo.FormatShortVersion(expectedPlayerVer);
+                    _peerUpdateMessage = isAndroidTvTarget
+                        ? string.Format("Atualizar VKS TV: v{0}", shortExpected)
+                        : string.Format("Atualizar Player: v{0}", shortExpected);
+                    _peerUpdateActionLabel = isAndroidTvTarget ? "Atualizar VKS TV" : "Atualizar Player";
                     _peerUpdateActionEnabled = !_isObserverMode && !_isUpdatingPlayers && !_isUploading;
                     _peerUpdateBannerActive = true;
                     RefreshFooterNotification();
@@ -4567,6 +4581,20 @@ namespace VideoKioskSync.Client
                     ServerProofKey = _config.ServerProofKey,
                     CertFingerprint = _config.CertFingerprint
                 };
+            }
+
+            string activeKey = GetTotemUploadStateKey(activeEntry);
+            string activePlat = null;
+            lock (_totemAvailabilityLock) { _totemKnownPlatforms.TryGetValue(activeKey, out activePlat); }
+            if (string.Equals(activePlat, "AndroidTV", StringComparison.OrdinalIgnoreCase))
+            {
+                string apkPath = RemoteUpdateCoordinator.TryGetLatestAndroidTvApkPath();
+                if (_remoteUpdateBanner != null && !_isSelfUpdatingRemote)
+                {
+                    _remoteUpdateBanner.Visibility = Visibility.Collapsed;
+                }
+                await RunPlayerUpdateForTargetsAsync(new System.Collections.Generic.List<SavedTotemEntry> { activeEntry }, apkPath);
+                return;
             }
 
             string cachedVer;
