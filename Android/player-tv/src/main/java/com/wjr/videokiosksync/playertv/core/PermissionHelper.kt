@@ -108,12 +108,12 @@ object PermissionHelper {
             true
         }
         val hasStorage = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager() || publicWritable || !hasAllFilesScreen
+            if (hasAllFilesScreen) Environment.isExternalStorageManager() else publicWritable
         } else {
             ContextCompat.checkSelfPermission(
                 context,
                 Manifest.permission.WRITE_EXTERNAL_STORAGE
-            ) == PackageManager.PERMISSION_GRANTED || publicWritable
+            ) == PackageManager.PERMISSION_GRANTED
         }
 
         val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
