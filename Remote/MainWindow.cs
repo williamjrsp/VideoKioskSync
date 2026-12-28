@@ -7365,9 +7365,71 @@ namespace VideoKioskSync.Client
 
                     var groupEntry = entry;
                     var entryTags = ClientConfig.ParseGroupTags(entry.GroupName);
-                    if (entryTags.Count == 0)
+                    string cityBadgeLabel = (entry.CityName ?? string.Empty).Trim();
+                    string allTagsText = entryTags.Count > 0 ? string.Join(", ", entryTags.ToArray()) : string.Empty;
+                    string editTooltip;
+                    if (!string.IsNullOrEmpty(cityBadgeLabel) && entryTags.Count > 0)
                     {
-                        var addTagBtn = new Button
+                        editTooltip = string.Format("Cidade: {0} | Tags: {1} — Clique para editar", cityBadgeLabel, allTagsText);
+                    }
+                    else if (!string.IsNullOrEmpty(cityBadgeLabel))
+                    {
+                        editTooltip = string.Format("Cidade: {0} — Clique para editar", cityBadgeLabel);
+                    }
+                    else if (entryTags.Count > 0)
+                    {
+                        editTooltip = string.Format("Tags: {0} — Clique para editar", allTagsText);
+                    }
+                    else
+                    {
+                        editTooltip = "Sem tag — Clique para editar";
+                    }
+
+                    if (!string.IsNullOrEmpty(cityBadgeLabel))
+                    {
+                        var cityBtn = new Button
+                        {
+                            Height = 20,
+                            Padding = new Thickness(5, 0, 5, 0),
+                            Margin = new Thickness(4, 0, 0, 0),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Cursor = Cursors.Hand,
+                            Focusable = true,
+                            ToolTip = editTooltip,
+                            Style = UiStyles.CreateModernButtonStyle(
+                                Theme.Neutral,
+                                Theme.NeutralHover,
+                                Theme.NeutralPressed,
+                                Theme.TextSecondary,
+                                4,
+                                new Thickness(5, 0, 5, 0),
+                                Theme.Border)
+                        };
+                        var cityStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                        var cityIcon = UiStyles.CreateVectorIcon(UiStyles.IconTag, Theme.TextMutedBrush, 9.0, 1.7, false);
+                        cityIcon.Margin = new Thickness(0, 0, 2, 0);
+                        cityStack.Children.Add(cityIcon);
+                        cityStack.Children.Add(new TextBlock
+                        {
+                            Text = cityBadgeLabel,
+                            FontSize = 9.0,
+                            FontWeight = FontWeights.Medium,
+                            Foreground = Theme.TextSecondaryBrush,
+                            MaxWidth = 86,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            VerticalAlignment = VerticalAlignment.Center
+                        });
+                        cityBtn.Content = cityStack;
+                        cityBtn.Click += (gs, ge) =>
+                        {
+                            ge.Handled = true;
+                            ShowChangeTotemGroupDialog(groupEntry);
+                        };
+                        badgesPanel.Children.Add(cityBtn);
+                    }
+                    else
+                    {
+                        var editTagBtn = new Button
                         {
                             Height = 20,
                             Width = 20,
@@ -7377,7 +7439,7 @@ namespace VideoKioskSync.Client
                             VerticalAlignment = VerticalAlignment.Center,
                             Cursor = Cursors.Hand,
                             Focusable = true,
-                            ToolTip = "Sem tag — Clique para adicionar tags ou cidade",
+                            ToolTip = editTooltip,
                             Content = UiStyles.CreateVectorIcon(UiStyles.IconTag, Theme.TextMutedBrush, 10.0, 1.7, false),
                             Style = UiStyles.CreateModernButtonStyle(
                                 Theme.Neutral,
@@ -7388,94 +7450,12 @@ namespace VideoKioskSync.Client
                                 new Thickness(0),
                                 Theme.Border)
                         };
-                        addTagBtn.Click += (gs, ge) =>
+                        editTagBtn.Click += (gs, ge) =>
                         {
                             ge.Handled = true;
                             ShowChangeTotemGroupDialog(groupEntry);
                         };
-                        badgesPanel.Children.Add(addTagBtn);
-                    }
-                    string allTagsText = string.Join(", ", entryTags.ToArray());
-                    int maxInlineTags = 3;
-                    int inlineCount = entryTags.Count > maxInlineTags ? maxInlineTags : entryTags.Count;
-                    for (int tIdx = 0; tIdx < inlineCount; tIdx++)
-                    {
-                        string tagLabel = entryTags[tIdx];
-                        var groupBtn = new Button
-                        {
-                            Height = 20,
-                            Padding = new Thickness(5, 0, 5, 0),
-                            Margin = new Thickness(tIdx == 0 ? 4 : 3, 0, 0, 0),
-                            VerticalAlignment = VerticalAlignment.Center,
-                            Cursor = Cursors.Hand,
-                            Focusable = true,
-                            ToolTip = string.Format("Tags: {0} — Clique para editar (até {1} tags)", allTagsText, ClientConfig.MaxTotemTags),
-                            Style = UiStyles.CreateModernButtonStyle(
-                                Theme.Neutral,
-                                Theme.NeutralHover,
-                                Theme.NeutralPressed,
-                                Theme.TextSecondary,
-                                4,
-                                new Thickness(5, 0, 5, 0),
-                                Theme.Border)
-                        };
-                        var grpStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                        var grpIcon = UiStyles.CreateVectorIcon(UiStyles.IconTag, Theme.TextMutedBrush, 9.0, 1.7, false);
-                        grpIcon.Margin = new Thickness(0, 0, 2, 0);
-                        grpStack.Children.Add(grpIcon);
-                        grpStack.Children.Add(new TextBlock
-                        {
-                            Text = tagLabel,
-                            FontSize = 9.0,
-                            FontWeight = FontWeights.Medium,
-                            Foreground = Theme.TextSecondaryBrush,
-                            MaxWidth = 58,
-                            TextTrimming = TextTrimming.CharacterEllipsis,
-                            VerticalAlignment = VerticalAlignment.Center
-                        });
-                        groupBtn.Content = grpStack;
-                        groupBtn.Click += (gs, ge) =>
-                        {
-                            ge.Handled = true;
-                            ShowChangeTotemGroupDialog(groupEntry);
-                        };
-                        badgesPanel.Children.Add(groupBtn);
-                    }
-                    if (entryTags.Count > maxInlineTags)
-                    {
-                        int extraCount = entryTags.Count - maxInlineTags;
-                        var moreBtn = new Button
-                        {
-                            Height = 20,
-                            Padding = new Thickness(5, 0, 5, 0),
-                            Margin = new Thickness(3, 0, 0, 0),
-                            VerticalAlignment = VerticalAlignment.Center,
-                            Cursor = Cursors.Hand,
-                            Focusable = true,
-                            ToolTip = string.Format("Todas as tags: {0} — Clique para editar", allTagsText),
-                            Style = UiStyles.CreateModernButtonStyle(
-                                Theme.Neutral,
-                                Theme.NeutralHover,
-                                Theme.NeutralPressed,
-                                Theme.AccentLabel,
-                                4,
-                                new Thickness(5, 0, 5, 0),
-                                Theme.Border)
-                        };
-                        moreBtn.Content = new TextBlock
-                        {
-                            Text = "+" + extraCount.ToString(),
-                            FontSize = 9.0,
-                            FontWeight = FontWeights.SemiBold,
-                            Foreground = Theme.AccentLabelBrush,
-                            VerticalAlignment = VerticalAlignment.Center
-                        };
-                        moreBtn.Click += (gs, ge) =>
-                        {
-                            ge.Handled = true;
-                            ShowChangeTotemGroupDialog(groupEntry);
-                        };
-                        badgesPanel.Children.Add(moreBtn);
+                        badgesPanel.Children.Add(editTagBtn);
                     }
 
                     string knownTotemVer = null;
@@ -7740,7 +7720,7 @@ namespace VideoKioskSync.Client
                         {
                             btnRenameRow = UiStyles.CreateIconOnlyButton(
                                 UiStyles.IconEdit,
-                                "Renomear este VKS Player",
+                                "Editar VKS Player (nome, cidade e tags)",
                                 22);
                             btnRenameRow.Margin = new Thickness(4, 0, 2, 0);
                             btnRenameRow.VerticalAlignment = VerticalAlignment.Center;
@@ -7749,7 +7729,7 @@ namespace VideoKioskSync.Client
                             btnRenameRow.Click += (s, ev) =>
                             {
                                 ev.Handled = true;
-                                OnRenameTotemClick(s, ev);
+                                ShowChangeTotemGroupDialog(groupEntry);
                             };
                             badgesPanel.Children.Add(btnRenameRow);
                         }
@@ -9159,6 +9139,8 @@ namespace VideoKioskSync.Client
             return entry.GroupName.Trim();
         }
 
+        private const string UntagFilterLabel = "Sem tag";
+
         private System.Collections.Generic.List<SavedTotemEntry> GetFilteredSavedTotems()
         {
             var result = new System.Collections.Generic.List<SavedTotemEntry>();
@@ -9173,13 +9155,22 @@ namespace VideoKioskSync.Client
                     result.Add(entry);
                     continue;
                 }
+                var parsedTags = ClientConfig.ParseGroupTags(entry.GroupName);
                 var entryTags = new System.Collections.Generic.HashSet<string>(
-                    ClientConfig.ParseGroupTags(entry.GroupName),
+                    parsedTags,
                     StringComparer.OrdinalIgnoreCase);
                 bool matchesAll = true;
                 foreach (string reqTag in _selectedGroupFilters)
                 {
-                    if (!entryTags.Contains(reqTag))
+                    if (string.Equals(reqTag, UntagFilterLabel, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (parsedTags.Count > 0)
+                        {
+                            matchesAll = false;
+                            break;
+                        }
+                    }
+                    else if (!entryTags.Contains(reqTag))
                     {
                         matchesAll = false;
                         break;
@@ -9208,7 +9199,19 @@ namespace VideoKioskSync.Client
             var groups = _config.GetDistinctGroups();
             if (groups == null) groups = new System.Collections.Generic.List<string>();
 
+            bool hasUntagged = false;
+            for (int i = 0; i < _config.SavedTotems.Count; i++)
+            {
+                var e = _config.SavedTotems[i];
+                if (e != null && ClientConfig.ParseGroupTags(e.GroupName).Count == 0)
+                {
+                    hasUntagged = true;
+                    break;
+                }
+            }
+
             var validGroups = new System.Collections.Generic.HashSet<string>(groups, StringComparer.OrdinalIgnoreCase);
+            if (hasUntagged) validGroups.Add(UntagFilterLabel);
             _selectedGroupFilters.RemoveWhere(t => !validGroups.Contains(t));
 
             var pillLabels = new System.Collections.Generic.List<string>();
@@ -9216,16 +9219,23 @@ namespace VideoKioskSync.Client
             for (int i = 0; i < groups.Count; i++)
             {
                 string g = groups[i];
-                if (!string.IsNullOrWhiteSpace(g) && !string.Equals(g, "Todos", StringComparison.OrdinalIgnoreCase))
+                if (!string.IsNullOrWhiteSpace(g) &&
+                    !string.Equals(g, "Todos", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(g, UntagFilterLabel, StringComparison.OrdinalIgnoreCase))
                 {
                     pillLabels.Add(g.Trim());
                 }
+            }
+            if (hasUntagged)
+            {
+                pillLabels.Add(UntagFilterLabel);
             }
 
             for (int i = 0; i < pillLabels.Count; i++)
             {
                 string label = pillLabels[i];
                 bool isAllPill = string.Equals(label, "Todos", StringComparison.OrdinalIgnoreCase);
+                bool isUntagPill = string.Equals(label, UntagFilterLabel, StringComparison.OrdinalIgnoreCase);
                 bool isActive = isAllPill ? (_selectedGroupFilters.Count == 0) : _selectedGroupFilters.Contains(label);
                 var btn = new Button
                 {
@@ -9238,7 +9248,9 @@ namespace VideoKioskSync.Client
                     Focusable = true,
                     ToolTip = isAllPill
                         ? "Mostrar todos os players"
-                        : "Clique para combinar ou remover esta tag do filtro",
+                        : (isUntagPill
+                            ? "Mostrar players sem nenhuma tag"
+                            : "Clique para combinar ou remover esta tag do filtro"),
                     Style = isActive
                         ? UiStyles.CreateModernButtonStyle(
                             Theme.Accent,
@@ -9282,7 +9294,8 @@ namespace VideoKioskSync.Client
         {
             if (entry == null || _config == null || _isClosing) return;
 
-            string displayName = !string.IsNullOrEmpty(entry.TotemName) ? entry.TotemName : entry.LastKnownIp;
+            string originalName = (entry.TotemName ?? string.Empty).Trim();
+            string displayName = !string.IsNullOrEmpty(originalName) ? originalName : entry.LastKnownIp;
             var selectedTags = new System.Collections.Generic.List<string>(ClientConfig.ParseGroupTags(entry.GroupName));
             string originalCity = (entry.CityName ?? string.Empty).Trim();
             string selectedCity = originalCity;
@@ -9292,10 +9305,10 @@ namespace VideoKioskSync.Client
 
             var dlg = new Window
             {
-                Title = "Tags / Grupos do VKS Player",
+                Title = "Editar VKS Player",
                 Width = 460,
-                MinHeight = 320,
-                MaxHeight = 560,
+                MinHeight = 360,
+                MaxHeight = 620,
                 SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this,
@@ -9311,9 +9324,33 @@ namespace VideoKioskSync.Client
             var root = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
             root.Children.Add(new TextBlock
             {
-                Text = string.Format("Combine até {0} tags (incluindo cidade) para \"{1}\":", ClientConfig.MaxTotemTags, displayName),
-                FontSize = 12.5,
+                Text = "NOME DO PLAYER",
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.TextMutedBrush,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+            var txtPlayerName = new TextBox
+            {
+                Height = 30,
+                FontSize = 12,
+                Padding = new Thickness(9, 4, 9, 4),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = Theme.InputBg,
                 Foreground = Theme.TextPrimary,
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CaretBrush = Theme.TextPrimary,
+                Text = originalName,
+                Margin = new Thickness(0, 0, 0, 10)
+            };
+            root.Children.Add(txtPlayerName);
+
+            root.Children.Add(new TextBlock
+            {
+                Text = string.Format("Combine até {0} tags (incluindo cidade) para \"{1}\":", ClientConfig.MaxTotemTags, displayName),
+                FontSize = 12,
+                Foreground = Theme.TextSecondaryBrush,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 8)
             });
@@ -9742,18 +9779,55 @@ namespace VideoKioskSync.Client
                 {
                     tryAddTypedTag();
                 }
+                string newName = (txtPlayerName.Text ?? string.Empty).Trim();
+                bool nameChanged = !string.IsNullOrEmpty(newName) && !string.Equals(newName, originalName, StringComparison.OrdinalIgnoreCase);
+
                 string chosen = ClientConfig.FormatGroupTags(selectedTags);
                 int port = entry.HttpPort > 0 ? entry.HttpPort : AppInfo.DefaultHttpPort;
                 _config.SetTotemGroup(entry.TotemId, entry.LastKnownIp, port, chosen, selectedCity);
 
-                // Se editou o player atualmente conectado e mudou a cidade, atualiza o clima no Player automaticamente
                 string activeId = _config.PairedTotemId;
                 string activeIp = _config.LastKnownIp;
                 int activePort = _config.HttpPort > 0 ? _config.HttpPort : AppInfo.DefaultHttpPort;
+                bool isActiveConnected = IsSameTotemEntry(entry, activeId, activeIp, activePort) &&
+                                         _lastConnectedState && _api != null && !_isObserverMode;
+
+                if (nameChanged)
+                {
+                    entry.TotemName = newName;
+                    if (isActiveConnected)
+                    {
+                        _config.PairedTotemName = newName;
+                        _config.Save();
+                        UpdateTotemTitleDisplay();
+                        var renameApi = _api;
+                        string renameTarget = newName;
+                        Task.Run(() =>
+                        {
+                            string rErr;
+                            bool rOk = renameApi.RenameTotem(renameTarget, out rErr);
+                            if (!rOk)
+                            {
+                                Dispatcher.BeginInvoke(new Action(() =>
+                                {
+                                    if (!_isClosing)
+                                    {
+                                        ShowInlineAlert(rErr ?? "Erro ao alterar identificação no player.", true, false);
+                                    }
+                                }));
+                            }
+                        });
+                    }
+                    else
+                    {
+                        _config.Save();
+                    }
+                }
+
+                // Se editou o player atualmente conectado e mudou a cidade, atualiza o clima no Player automaticamente
                 if (!string.IsNullOrEmpty(selectedCity) &&
                     !string.Equals(selectedCity, originalCity, StringComparison.OrdinalIgnoreCase) &&
-                    IsSameTotemEntry(entry, activeId, activeIp, activePort) &&
-                    _lastConnectedState && _api != null && !_isObserverMode)
+                    isActiveConnected)
                 {
                     var apiSnap = _api;
                     string citySnap = selectedCity;
@@ -9782,16 +9856,18 @@ namespace VideoKioskSync.Client
                     });
                 }
 
+                string finalName = nameChanged ? newName : displayName;
+                string tagsSummary = string.IsNullOrEmpty(chosen) ? "sem tag" : chosen;
                 dlg.DialogResult = true;
                 dlg.Close();
                 RefreshTotemsPlaylist();
-                ShowInlineAlert(string.Format("Tags de \"{0}\" atualizadas: {1}.", displayName, chosen), false, true);
+                ShowInlineAlert(string.Format("VKS Player \"{0}\" atualizado ({1}).", finalName, tagsSummary), false, true);
             };
             btnRow.Children.Add(btnSave);
             root.Children.Add(btnRow);
 
             UiStyles.ApplyNotionChrome(dlg, dlg.Title, root, false, false);
-            dlg.Loaded += (s, e) => { txtNewTag.Focus(); };
+            dlg.Loaded += (s, e) => { txtPlayerName.Focus(); txtPlayerName.SelectAll(); };
             dlg.ShowDialog();
         }
 
