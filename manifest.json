@@ -11,10 +11,10 @@
     "remoteSignature":  "Lw9OwVQldrL/6CkP4EwNeYFyA0S8zsZ+7XBhuDSrUAydEFDVle/VoppaOvCODDXDhyE62nERbOE4NxwzT6bZl9oNMQbMJ5mDw4v3VYiU4uUYr73+5p3sIQO5arTr7LJx/K+pLixVlTT26KeKEdW1lZv/3C1fJ4+dTzVkFf5jlK8Hw8Am77J+QapF+tSHHs7r4YBLRKsQE19pRmnA9Gozn/lyXhZKeILj6jTGeZoWtd3TcfdZ9rb4mnz6QijANkpGGOBFEBaO2mWBEjQtmiZCCq/RqhFESDyVVNV+psqNTFkEWrsTyrBrP1OaUYQwn+UM8Q7Tfq8NmXIMC7tt4vpVew==",
     "remoteSizeBytes":  1250816,
     "notes":  "",
-    "androidTvVersion":  "0.17",
-    "androidTvVersionCode":  17,
-    "androidTvFile":  "Android/APKs/VKS-TV-v0.17.apk",
-    "androidTvSha256":  "c2320a39917487ce478e844673836e075d4cd7c9dbf37848a5a0c3d2d77e9415",
-    "androidTvSignature":  "cTQ4WGj2KCMpEcGhvQo3VGw61TLOscr9IRmVnhh7jFkwVsQykA8tOSetP16iiEfZwdMCRXIg/rg+jmcaJPo8qSuPCWvK5gx0Wuux7VmE12gMTOnd4qfAJ7Gc6gfLDrNq63XQBiwpOK77bZa0PPyGMcdL1ieLeDuFpf745ppv/IcnRuuUAQobd+lCp+IE6bI6yZLz2yoLdQFFwqLQivlU01JOLR1G00+xGUxQKrKgKCtvqoo+H5BsNdIxVr3H4Jz4s5P/DQWvF/0Tl1LaLQPCEY7vj1z/7rSkCjxxMVWK9nEr+g0gkUfQt7/CGmmszpQz1o06HCi3P3gCIWPXqvWoDQ==",
-    "androidTvSizeBytes":  20395732
+    "androidTvVersion":  "0.18",
+    "androidTvVersionCode":  18,
+    "androidTvFile":  "Android/APKs/VKS-TV-v0.18.apk",
+    "androidTvSha256":  "5cc63df6e762b40a1b41a4b1ef1270c75f93e4cd16233e00bfccbaf0fdfe07d2",
+    "androidTvSignature":  "2BP6xbMNogP77xJOzhq3mff2EE2qqXpjr5skt4+4NNQTQD000MALvmYMFl8Rjar6PPGOdH3XLwid+q1os0P7aD7cDUXgurijSamyGNP2HYAv+H0izus0RKkrRCM+N1VM5WnYuqTTsFctaB6lNUPKk0LC8Sl/JDkbszo7zJpLcquUpNdPu2/tZ4OhP70Ml3+ik9XoePaYn5d48RU4YSeZPuhTbiqqPWbNjEIdDZwLZfIuUsWUrHTnvZ0+gcUkFbN4CUMik5+/+5iFdyNlzHfReiCuvYqP3rwgO/enxAvIbemBdSGyvmxd5JdTeeJLNG2QrIn2jve5BPYw9q9t/VbvHA==",
+    "androidTvSizeBytes":  20412116
 }

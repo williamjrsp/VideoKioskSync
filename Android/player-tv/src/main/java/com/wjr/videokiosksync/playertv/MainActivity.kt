@@ -601,14 +601,14 @@ class MainActivity : ComponentActivity(), PlayerController {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_UP -> {
-                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal
+                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal || (stagedOtaFile != null) || (otaStatusMessage != null)
                     if (!anyOverlay && currentMediaPath.isNotBlank()) {
                         showFullscreenMediaControls(5_000L)
                         return true
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_DOWN -> {
-                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal
+                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal || (stagedOtaFile != null) || (otaStatusMessage != null)
                     if (!anyOverlay && currentMediaPath.isNotBlank()) {
                         if (showMediaControls) {
                             hideFullscreenMediaControls()
@@ -619,7 +619,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal
+                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal || (stagedOtaFile != null) || (otaStatusMessage != null)
                     if (!anyOverlay && currentMediaPath.isNotBlank()) {
                         if (showMediaControls) {
                             showFullscreenMediaControls(5_000L)
@@ -630,7 +630,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                     }
                 }
                 KeyEvent.KEYCODE_DPAD_LEFT -> {
-                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal
+                    val anyOverlay = showAdminPanel || showPermissionsModal || showKioskExitModal || (stagedOtaFile != null) || (otaStatusMessage != null)
                     if (!anyOverlay && currentMediaPath.isNotBlank()) {
                         if (showMediaControls) {
                             showFullscreenMediaControls(5_000L)
@@ -2008,8 +2008,16 @@ class MainActivity : ComponentActivity(), PlayerController {
 
             // Banner global de atualização OTA (visível mesmo durante vídeo em tela cheia)
             if (!anyOverlayOpen && (otaStatusMessage != null || stagedOtaFile != null)) {
+                val otaPrimaryFocus = remember { FocusRequester() }
+                val otaCloseFocus = remember { FocusRequester() }
+                LaunchedEffect(stagedOtaFile, otaStatusMessage) {
+                    try {
+                        if (stagedOtaFile != null) otaPrimaryFocus.requestFocus()
+                        else otaCloseFocus.requestFocus()
+                    } catch (_: Exception) {}
+                }
                 Surface(
-                    color = Color(0xE60C4A6E),
+                    color = Color(0xF00C4A6E),
                     shape = RoundedCornerShape(10.dp),
                     border = BorderStroke(1.5.dp, Color(0xFF38BDF8)),
                     modifier = Modifier
@@ -2029,13 +2037,22 @@ class MainActivity : ComponentActivity(), PlayerController {
                             modifier = Modifier.widthIn(max = 520.dp)
                         )
                         stagedOtaFile?.let { apk ->
-                            TvActionButton("Instalar agora", isPrimary = true) {
+                            TvActionButton(
+                                label = "Instalar agora",
+                                isPrimary = true,
+                                modifier = Modifier.focusRequester(otaPrimaryFocus)
+                            ) {
                                 val (ok, err) = otaUpdateManager.installApk(this@MainActivity, apk)
                                 if (!ok) otaStatusMessage = err
                             }
                         }
-                        TvActionButton("Fechar") {
+                        TvActionButton(
+                            label = "Fechar",
+                            modifier = Modifier.focusRequester(otaCloseFocus)
+                        ) {
                             otaStatusMessage = null
+                            stagedOtaFile = null
+                            stagedOtaVersion = null
                         }
                     }
                 }
