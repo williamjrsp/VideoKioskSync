@@ -7688,57 +7688,32 @@ namespace VideoKioskSync.Client
                         };
                         if (_lastConnectedState)
                         {
-                            Brush connBg = Theme.Brush(Theme.SuccessTint);
-                            Brush connBorder = Theme.Brush(Theme.IsDark ? Color.FromRgb(46, 107, 62) : Color.FromRgb(156, 208, 176));
-                            Brush connFg = Theme.SuccessBrush;
-
-                            var connectedLabel = new TextBlock
-                            {
-                                Text = "Conectado",
-                                FontSize = 10.0,
-                                FontWeight = FontWeights.SemiBold,
-                                Foreground = connFg,
-                                HorizontalAlignment = HorizontalAlignment.Center,
-                                VerticalAlignment = VerticalAlignment.Center
-                            };
-                            var connPill = new Border
-                            {
-                                Background = connBg,
-                                BorderBrush = connBorder,
-                                BorderThickness = new Thickness(1),
-                                CornerRadius = new CornerRadius(4),
-                                Child = connectedLabel
-                            };
                             var btnConnectedRow = new Button
                             {
-                                Content = connPill,
-                                Width = 78,
+                                Content = UiStyles.CreateVectorIcon(UiStyles.IconLink, Theme.SuccessBrush, 12.5, 2.0, false),
+                                Width = 22,
                                 Height = 22,
                                 Padding = new Thickness(0),
-                                Margin = new Thickness(6, 0, 0, 0),
+                                Margin = new Thickness(4, 0, 0, 0),
                                 Cursor = System.Windows.Input.Cursors.Hand,
-                                Background = Brushes.Transparent,
-                                BorderThickness = new Thickness(0),
                                 VerticalAlignment = VerticalAlignment.Center,
                                 Focusable = true,
-                                ToolTip = "Clique para desconectar deste VKS Player"
+                                ToolTip = string.Format("Conectado ({0}) — Clique para desconectar", entry.LastKnownIp),
+                                Style = UiStyles.CreateModernButtonStyle(
+                                    Theme.SuccessTint,
+                                    Theme.DangerTint,
+                                    Theme.DangerTint,
+                                    Theme.Danger,
+                                    5,
+                                    new Thickness(0))
                             };
-                            var connTpl = new ControlTemplate(typeof(Button));
-                            connTpl.VisualTree = new FrameworkElementFactory(typeof(ContentPresenter));
-                            btnConnectedRow.Template = connTpl;
                             btnConnectedRow.MouseEnter += delegate
                             {
-                                connectedLabel.Text = "Desconectar";
-                                connectedLabel.Foreground = Theme.DangerBrush;
-                                connPill.Background = Theme.Brush(Theme.DangerTint);
-                                connPill.BorderBrush = Theme.Brush(Theme.IsDark ? Color.FromRgb(117, 61, 64) : Color.FromRgb(220, 169, 169));
+                                btnConnectedRow.Content = UiStyles.CreateVectorIcon(UiStyles.IconLink, Theme.DangerBrush, 12.5, 2.0, false);
                             };
                             btnConnectedRow.MouseLeave += delegate
                             {
-                                connectedLabel.Text = "Conectado";
-                                connectedLabel.Foreground = connFg;
-                                connPill.Background = connBg;
-                                connPill.BorderBrush = connBorder;
+                                btnConnectedRow.Content = UiStyles.CreateVectorIcon(UiStyles.IconLink, Theme.SuccessBrush, 12.5, 2.0, false);
                             };
                             btnConnectedRow.Click += (bs, be) =>
                             {
@@ -7795,63 +7770,32 @@ namespace VideoKioskSync.Client
                         if (isPeerOnline)
                         {
                             var connectEntry = entry;
-                            var lblBadge = new TextBlock
-                            {
-                                Text = "Online",
-                                FontSize = 9.5,
-                                FontWeight = FontWeights.SemiBold,
-                                Foreground = Theme.SuccessBrush,
-                                HorizontalAlignment = HorizontalAlignment.Center,
-                                VerticalAlignment = VerticalAlignment.Center
-                            };
-                            Brush onlineBg = Theme.Brush(Theme.SuccessTint);
-                            Brush onlineBorder = Theme.Brush(Theme.IsDark ? Color.FromRgb(46, 107, 62) : Color.FromRgb(156, 208, 176));
-                            Brush connectHoverBg = Theme.AccentBrush;
-                            Brush connectHoverBorder = Theme.AccentBrush;
-                            Brush connectHoverFg = Theme.AccentTextBrush;
-
-                            var pillBorder = new Border
-                            {
-                                Background = onlineBg,
-                                BorderBrush = onlineBorder,
-                                BorderThickness = new Thickness(1),
-                                CornerRadius = new CornerRadius(4),
-                                Child = lblBadge
-                            };
                             var btnConnectRow = new Button
                             {
-                                Content = pillBorder,
-                                Width = 68,
-                                Height = 20,
+                                Content = UiStyles.CreateVectorIcon(UiStyles.IconLink, Theme.SuccessBrush, 12.0, 2.0, false),
+                                Width = 22,
+                                Height = 22,
                                 Padding = new Thickness(0),
-                                Margin = new Thickness(6, 0, 0, 0),
-                                Opacity = Theme.IsDark ? 0.85 : 0.72,
+                                Margin = new Thickness(4, 0, 0, 0),
                                 Cursor = Cursors.Hand,
-                                Background = Brushes.Transparent,
-                                BorderThickness = new Thickness(0),
                                 VerticalAlignment = VerticalAlignment.Center,
                                 Focusable = true,
-                                ToolTip = "Clique para conectar a este VKS Player"
+                                ToolTip = string.Format("Online ({0}) — Clique para conectar", entry.LastKnownIp),
+                                Style = UiStyles.CreateModernButtonStyle(
+                                    Theme.SuccessTint,
+                                    Theme.Accent,
+                                    Theme.AccentPressed,
+                                    Theme.AccentText,
+                                    5,
+                                    new Thickness(0))
                             };
-                            var tpl = new ControlTemplate(typeof(Button));
-                            var cp = new FrameworkElementFactory(typeof(ContentPresenter));
-                            tpl.VisualTree = cp;
-                            btnConnectRow.Template = tpl;
                             btnConnectRow.MouseEnter += (s, e) =>
                             {
-                                lblBadge.Text = "Conectar";
-                                lblBadge.Foreground = connectHoverFg;
-                                pillBorder.Background = connectHoverBg;
-                                pillBorder.BorderBrush = connectHoverBorder;
-                                btnConnectRow.Opacity = 1.0;
+                                btnConnectRow.Content = UiStyles.CreateVectorIcon(UiStyles.IconLink, Brushes.White, 12.0, 2.0, false);
                             };
                             btnConnectRow.MouseLeave += (s, e) =>
                             {
-                                lblBadge.Text = "Online";
-                                lblBadge.Foreground = Theme.SuccessBrush;
-                                pillBorder.Background = onlineBg;
-                                pillBorder.BorderBrush = onlineBorder;
-                                btnConnectRow.Opacity = Theme.IsDark ? 0.85 : 0.72;
+                                btnConnectRow.Content = UiStyles.CreateVectorIcon(UiStyles.IconLink, Theme.SuccessBrush, 12.0, 2.0, false);
                             };
                             btnConnectRow.Click += (s, e) =>
                             {
@@ -7859,31 +7803,6 @@ namespace VideoKioskSync.Client
                                 RunSafeAsync(() => SwitchActiveTotemAsync(connectEntry), "Conectar Player");
                             };
                             badgesPanel.Children.Add(btnConnectRow);
-                        }
-                        else
-                        {
-                            var availBadge = new Border
-                            {
-                                Width = 68,
-                                Height = 20,
-                                Background = Theme.NeutralBrush(),
-                                BorderBrush = Theme.BorderBrush,
-                                BorderThickness = new Thickness(1),
-                                CornerRadius = new CornerRadius(4),
-                                Margin = new Thickness(6, 0, 0, 0),
-                                VerticalAlignment = VerticalAlignment.Center,
-                                ToolTip = "Player offline ou inacessível no momento."
-                            };
-                            availBadge.Child = new TextBlock
-                            {
-                                Text = "Offline",
-                                FontSize = 9.5,
-                                FontWeight = FontWeights.SemiBold,
-                                Foreground = Theme.TextMutedBrush,
-                                HorizontalAlignment = HorizontalAlignment.Center,
-                                VerticalAlignment = VerticalAlignment.Center
-                            };
-                            badgesPanel.Children.Add(availBadge);
                         }
                     }
 
@@ -7921,6 +7840,7 @@ namespace VideoKioskSync.Client
                     rowGrid.Children.Add(btnDel);
 
                     bool isActiveConnected = isActive && _lastConnectedState;
+                    bool isDimmedOffline = hasPeerAvailability && !isPeerOnline && !isTokenRevoked && !isActiveConnected;
                     Brush rowAccentBorder = Theme.BorderBrush;
                     Brush rowAccentBg = Brushes.Transparent;
                     if (isActiveConnected)
@@ -7933,19 +7853,15 @@ namespace VideoKioskSync.Client
                         rowAccentBorder = Theme.WarningBrush;
                         rowAccentBg = Theme.Brush(Color.FromArgb(18, 245, 158, 11));
                     }
-                    else if (isActiveOffline)
+                    else if (isActiveOffline && isManualDisconnect)
                     {
-                        rowAccentBorder = isManualDisconnect ? Theme.WarningBrush : Theme.DangerBrush;
-                        rowAccentBg = isManualDisconnect
-                            ? Theme.Brush(Color.FromArgb(18, Theme.Warning.R, Theme.Warning.G, Theme.Warning.B))
-                            : Brushes.Transparent;
+                        rowAccentBorder = Theme.WarningBrush;
+                        rowAccentBg = Theme.Brush(Color.FromArgb(18, Theme.Warning.R, Theme.Warning.G, Theme.Warning.B));
                     }
-                    else if (hasPeerAvailability)
+                    else if (hasPeerAvailability && isPeerOnline)
                     {
-                        rowAccentBorder = isPeerOnline ? Theme.SuccessBrush : Theme.DangerBrush;
-                        rowAccentBg = isPeerOnline
-                            ? Theme.Brush(Color.FromArgb(14, Theme.Success.R, Theme.Success.G, Theme.Success.B))
-                            : Brushes.Transparent;
+                        rowAccentBorder = Theme.SuccessBrush;
+                        rowAccentBg = Theme.Brush(Color.FromArgb(14, Theme.Success.R, Theme.Success.G, Theme.Success.B));
                     }
 
                     UIElement rowContent = new Border
@@ -7953,6 +7869,8 @@ namespace VideoKioskSync.Client
                         Background = rowAccentBg,
                         BorderBrush = rowAccentBorder,
                         BorderThickness = new Thickness(3, 0, 0, 0),
+                        Opacity = isDimmedOffline ? 0.56 : 1.0,
+                        ToolTip = isDimmedOffline ? string.Format("Offline — {0} ({1}) inacessível no momento", name, entry.LastKnownIp) : null,
                         CornerRadius = new CornerRadius(3),
                         Padding = new Thickness(5, 1, 2, 1),
                         Child = rowGrid
