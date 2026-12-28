@@ -12,8 +12,8 @@ namespace VideoKioskSync {
         public const string AppTitle = "VideoKioskSync";
         public const string PlayerTitle = "VideoKioskSync Player";
         public const string ClientTitle = "VideoKioskSync Remote";
-        public const string Version = "1.1.8.281226";
-        public const string DisplayVersion = "v1.1.8.1226";
+        public const string Version = "1.1.9.281226";
+        public const string DisplayVersion = "v1.1.9.1226";
 
         public const int DefaultHttpPort = 48899;
         public const int DefaultDiscoveryPort = 48898;
