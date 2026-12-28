@@ -367,6 +367,10 @@ class ApiRouter(
                     put("RssAlertPasses", config.rssAlertPasses)
                     put("RssHeadlinesPerCycle", config.rssHeadlinesPerCycle)
                     put("RssFeeds", JSONArray().apply { config.rssFeeds.forEach { put(it.toJson()) } })
+                    put("ScreenLayout", config.screenLayout)
+                    put("RssShowQrCode", config.rssShowQrCode)
+                    put("LayoutExtraText", config.layoutExtraText)
+                    put("LayoutAlwaysShowWeather", config.layoutAlwaysShowWeather)
                 }
                 respond(200, obj.toString())
                 return
@@ -390,6 +394,10 @@ class ApiRouter(
                     put("RssAlertPasses", config.rssAlertPasses)
                     put("RssHeadlinesPerCycle", config.rssHeadlinesPerCycle)
                     put("RssFeeds", JSONArray().apply { config.rssFeeds.forEach { put(it.toJson()) } })
+                    put("ScreenLayout", config.screenLayout)
+                    put("RssShowQrCode", config.rssShowQrCode)
+                    put("LayoutExtraText", config.layoutExtraText)
+                    put("LayoutAlwaysShowWeather", config.layoutAlwaysShowWeather)
                 }.toString())
                 return
             }
@@ -612,6 +620,25 @@ class ApiRouter(
                         put("RssMaxItemsPerFeed", config.rssMaxItemsPerFeed)
                         put("RssAlertPasses", config.rssAlertPasses)
                         put("RssHeadlinesPerCycle", config.rssHeadlinesPerCycle)
+                    }.toString())
+                }
+
+                path == "/api/config/layout" && req.method == "POST" -> {
+                    val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
+                    config.screenLayout = com.wjr.videokiosksync.playertv.data.normalizeScreenLayout(
+                        body.optString("ScreenLayout", config.screenLayout)
+                    )
+                    config.rssShowQrCode = body.optBoolean("RssShowQrCode", config.rssShowQrCode)
+                    config.layoutExtraText = body.optString("LayoutExtraText", config.layoutExtraText).trim().take(140)
+                    config.layoutAlwaysShowWeather = body.optBoolean("LayoutAlwaysShowWeather", config.layoutAlwaysShowWeather)
+                    config.save()
+                    player.onLayoutConfigChanged()
+                    respond(200, JSONObject().apply {
+                        put("Success", true)
+                        put("ScreenLayout", config.screenLayout)
+                        put("RssShowQrCode", config.rssShowQrCode)
+                        put("LayoutExtraText", config.layoutExtraText)
+                        put("LayoutAlwaysShowWeather", config.layoutAlwaysShowWeather)
                     }.toString())
                 }
 

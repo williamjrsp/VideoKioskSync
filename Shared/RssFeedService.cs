@@ -26,7 +26,17 @@ namespace VideoKioskSync
     {
         public string FeedName { get; set; }
         public string Title { get; set; }
+        public string Description { get; set; }
+        public string Link { get; set; }
         public DateTime FetchedAtUtc { get; set; }
+
+        public RssHeadline()
+        {
+            FeedName = string.Empty;
+            Title = string.Empty;
+            Description = string.Empty;
+            Link = string.Empty;
+        }
     }
 
     public static class RssFeedService
@@ -49,15 +59,13 @@ namespace VideoKioskSync
                 string feedName = string.IsNullOrWhiteSpace(feed.Name) ? "NOTÍCIAS" : feed.Name.Trim().ToUpperInvariant();
                 try
                 {
-                    var titles = FetchFeedTitles(feed.Url.Trim(), limit);
-                    for (int j = 0; j < titles.Count; j++)
+                    var entries = FetchFeedEntries(feed.Url.Trim(), limit, feedName);
+                    for (int j = 0; j < entries.Count; j++)
                     {
-                        result.Add(new RssHeadline
-                        {
-                            FeedName = feedName,
-                            Title = titles[j],
-                            FetchedAtUtc = now
-                        });
+                        var h = entries[j];
+                        h.FeedName = feedName;
+                        h.FetchedAtUtc = now;
+                        result.Add(h);
                     }
                 }
                 catch
@@ -239,6 +247,134 @@ namespace VideoKioskSync
             return true;
         }
 
+        public static List<RssHeadline> FetchFeedEntries(string url, int maxItems, string feedName)
+        {
+            var items = new List<RssHeadline>();
+            if (string.IsNullOrWhiteSpace(url)) return items;
+            if (!url.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                !url.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+            {
+                return items;
+            }
+
+            try
+            {
+                ServicePointManager.SecurityProtocol |= (SecurityProtocolType)3072; // TLS 1.2
+            }
+            catch { }
+
+            var req = (HttpWebRequest)WebRequest.Create(url);
+            req.Method = "GET";
+            req.Timeout = 8000;
+            req.ReadWriteTimeout = 10000;
+            req.AllowAutoRedirect = true;
+            req.UserAgent = "Mozilla/5.0 VKS-Player/1.1.8";
+            req.Accept = "application/rss+xml, application/atom+xml, application/xml, text/xml, */*";
+
+            string xml;
+            using (var resp = (HttpWebResponse)req.GetResponse())
+            {
+                if ((int)resp.StatusCode < 200 || (int)resp.StatusCode >= 300) return items;
+                using (var stream = resp.GetResponseStream())
+                using (var reader = new StreamReader(stream, Encoding.UTF8))
+                {
+                    xml = reader.ReadToEnd();
+                }
+            }
+
+            return ParseXmlEntries(xml, maxItems, feedName);
+        }
+
+        public static List<RssHeadline> ParseXmlEntries(string xml, int maxItems, string feedName)
+        {
+            var items = new List<RssHeadline>();
+            if (string.IsNullOrWhiteSpace(xml)) return items;
+
+            var doc = new XmlDocument();
+            doc.XmlResolver = null;
+            doc.LoadXml(xml.TrimStart('\uFEFF', ' ', '\t', '\r', '\n'));
+
+            var nodes = doc.SelectNodes("//*[local-name()='item'] | //*[local-name()='entry']");
+            if (nodes == null) return items;
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (XmlNode entry in nodes)
+            {
+                if (items.Count >= maxItems) break;
+                string rawTitle = string.Empty;
+                string rawDesc = string.Empty;
+                string rawLink = string.Empty;
+                string fallbackGuid = string.Empty;
+                string altAtomLink = string.Empty;
+
+                foreach (XmlNode child in entry.ChildNodes)
+                {
+                    string ln = child.LocalName != null ? child.LocalName.ToLowerInvariant() : string.Empty;
+                    if (ln == "title" && rawTitle.Length == 0)
+                    {
+                        rawTitle = child.InnerText ?? string.Empty;
+                    }
+                    else if ((ln == "description" || ln == "summary") && rawDesc.Length == 0)
+                    {
+                        rawDesc = child.InnerText ?? string.Empty;
+                    }
+                    else if (ln == "link")
+                    {
+                        string href = child.Attributes != null && child.Attributes["href"] != null
+                            ? child.Attributes["href"].Value
+                            : string.Empty;
+                        if (!string.IsNullOrWhiteSpace(href))
+                        {
+                            string rel = child.Attributes != null && child.Attributes["rel"] != null
+                                ? child.Attributes["rel"].Value
+                                : string.Empty;
+                            if (string.IsNullOrWhiteSpace(rel) || string.Equals(rel, "alternate", StringComparison.OrdinalIgnoreCase))
+                            {
+                                altAtomLink = href.Trim();
+                            }
+                            else if (rawLink.Length == 0)
+                            {
+                                rawLink = href.Trim();
+                            }
+                        }
+                        else if (!string.IsNullOrWhiteSpace(child.InnerText))
+                        {
+                            rawLink = child.InnerText.Trim();
+                        }
+                    }
+                    else if (ln == "guid" && !string.IsNullOrWhiteSpace(child.InnerText))
+                    {
+                        string g = child.InnerText.Trim();
+                        if (g.StartsWith("http://", StringComparison.OrdinalIgnoreCase) || g.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                        {
+                            fallbackGuid = g;
+                        }
+                    }
+                }
+
+                string cleanTitle = CleanText(rawTitle, 210);
+                if (cleanTitle.Length < 4 || !seen.Add(cleanTitle)) continue;
+
+                string chosenLink = !string.IsNullOrWhiteSpace(altAtomLink) ? altAtomLink : (!string.IsNullOrWhiteSpace(rawLink) ? rawLink : fallbackGuid);
+                if (!chosenLink.StartsWith("http://", StringComparison.OrdinalIgnoreCase) &&
+                    !chosenLink.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                {
+                    chosenLink = string.Empty;
+                }
+
+                string cleanDesc = CleanDescription(rawDesc, cleanTitle, feedName);
+
+                items.Add(new RssHeadline
+                {
+                    FeedName = feedName ?? string.Empty,
+                    Title = cleanTitle,
+                    Description = cleanDesc,
+                    Link = chosenLink
+                });
+            }
+            return items;
+        }
+
         public static List<string> FetchFeedTitles(string url, int maxItems)
         {
             var titles = new List<string>();
@@ -303,11 +439,41 @@ namespace VideoKioskSync
 
         private static string CleanText(string raw)
         {
+            return CleanText(raw, 220);
+        }
+
+        private static string CleanText(string raw, int maxLen)
+        {
             if (string.IsNullOrWhiteSpace(raw)) return string.Empty;
             string s = WebUtility.HtmlDecode(raw);
             s = HtmlTagRegex.Replace(s, " ");
             s = MultiSpaceRegex.Replace(s, " ").Trim();
-            if (s.Length > 220) s = s.Substring(0, 217).TrimEnd() + "...";
+            if (s.Length > maxLen)
+            {
+                int cut = s.LastIndexOf(' ', Math.Max(0, maxLen - 3));
+                if (cut < maxLen / 2) cut = maxLen - 3;
+                s = s.Substring(0, cut).TrimEnd() + "...";
+            }
+            return s;
+        }
+
+        private static string CleanDescription(string rawDesc, string title, string feedName)
+        {
+            string s = CleanText(rawDesc, 400);
+            if (s.Length == 0) return string.Empty;
+            if (!string.IsNullOrEmpty(title) && s.StartsWith(title, StringComparison.OrdinalIgnoreCase))
+            {
+                s = s.Substring(title.Length).TrimStart(' ', '-', '–', '—', '|', '·', ':', '\u00A0');
+            }
+            if (s.Length < 18) return string.Empty;
+            if (string.Equals(s, title, StringComparison.OrdinalIgnoreCase)) return string.Empty;
+            if (!string.IsNullOrWhiteSpace(feedName) && string.Equals(s, feedName.Trim(), StringComparison.OrdinalIgnoreCase)) return string.Empty;
+            if (s.Length > 180)
+            {
+                int cut = s.LastIndexOf(' ', 177);
+                if (cut < 90) cut = 177;
+                s = s.Substring(0, cut).TrimEnd() + "...";
+            }
             return s;
         }
     }

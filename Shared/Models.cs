@@ -253,6 +253,10 @@ namespace VideoKioskSync {
         public int RssAlertPasses { get; set; }
         public int RssHeadlinesPerCycle { get; set; }
         public System.Collections.Generic.List<RssFeedItem> RssFeeds { get; set; }
+        public string ScreenLayout { get; set; }
+        public bool RssShowQrCode { get; set; }
+        public string LayoutExtraText { get; set; }
+        public bool LayoutAlwaysShowWeather { get; set; }
 
         public TotemConfigResponse() {
             TargetDisplayIndex = -1;
@@ -269,6 +273,41 @@ namespace VideoKioskSync {
             RssAlertPasses = 1;
             RssHeadlinesPerCycle = 3;
             RssFeeds = new System.Collections.Generic.List<RssFeedItem>();
+            ScreenLayout = "compact";
+            RssShowQrCode = true;
+            LayoutExtraText = string.Empty;
+            LayoutAlwaysShowWeather = false;
+        }
+    }
+
+    public static class ScreenLayoutHelper {
+        public const string Compact = "compact";
+        public const string LBarRight = "lbar_right";
+        public const string LBarLeft = "lbar_left";
+        public const string BottomExpanded = "bottom_expanded";
+        public const string TopBottom = "top_bottom";
+
+        public static string Normalize(string raw) {
+            if (string.IsNullOrWhiteSpace(raw)) return Compact;
+            string s = raw.Trim().ToLowerInvariant();
+            if (s == LBarRight || s == LBarLeft || s == BottomExpanded || s == TopBottom) {
+                return s;
+            }
+            return Compact;
+        }
+    }
+
+    public class LayoutConfigRequest {
+        public string ScreenLayout { get; set; }
+        public bool RssShowQrCode { get; set; }
+        public string LayoutExtraText { get; set; }
+        public bool LayoutAlwaysShowWeather { get; set; }
+
+        public LayoutConfigRequest() {
+            ScreenLayout = ScreenLayoutHelper.Compact;
+            RssShowQrCode = true;
+            LayoutExtraText = string.Empty;
+            LayoutAlwaysShowWeather = false;
         }
     }
 

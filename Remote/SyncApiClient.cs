@@ -1239,6 +1239,38 @@ namespace VideoKioskSync {
             }
         }
 
+        public bool SetRssConfig(RssConfigRequest req, out string error) {
+            error = null;
+            try {
+                var serializer = CreateSerializer();
+                string body = serializer.Serialize(req ?? new RssConfigRequest());
+                string json = SendHttp("POST", "/api/config/rss", body, true, true, 5000);
+                var resp = serializer.Deserialize<ApiResponse>(json);
+                if (resp != null && resp.Success) return true;
+                error = resp != null && !string.IsNullOrEmpty(resp.Error) ? resp.Error : "Falha ao salvar configuração de RSS no Player.";
+                return false;
+            } catch (Exception ex) {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public bool SetLayoutConfig(LayoutConfigRequest req, out string error) {
+            error = null;
+            try {
+                var serializer = CreateSerializer();
+                string body = serializer.Serialize(req ?? new LayoutConfigRequest());
+                string json = SendHttp("POST", "/api/config/layout", body, true, true, 5000);
+                var resp = serializer.Deserialize<ApiResponse>(json);
+                if (resp != null && resp.Success) return true;
+                error = resp != null && !string.IsNullOrEmpty(resp.Error) ? resp.Error : "Falha ao salvar layout da tela no Player.";
+                return false;
+            } catch (Exception ex) {
+                error = ex.Message;
+                return false;
+            }
+        }
+
         public bool GetTotemConfig(out TotemConfigResponse cfg, out string error) {
             cfg = null;
             error = null;

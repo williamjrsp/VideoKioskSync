@@ -148,6 +148,59 @@ namespace VideoKioskSync {
         private DateTime _lastRssFetchUtc = DateTime.MinValue;
         private int _rssFetchInFlight;
 
+        // Multi-layout panels (zero sobreposição ao vídeo)
+        private Border _topInfoBar;
+        private Border _topExtraPill;
+        private TextBlock _lblTopExtraText;
+        private StackPanel _topWeatherNowPanel;
+        private Grid _topWeatherIconHost;
+        private TextBlock _lblTopWeatherTemp;
+        private TextBlock _lblTopWeatherCity;
+        private StackPanel _topForecastPanel;
+        private TextBlock _lblTopClock;
+        private TextBlock _lblTopDate;
+
+        private Border _sideInfoBar;
+        private TextBlock _lblSideClock;
+        private TextBlock _lblSideDate;
+        private Border _sideWeatherCard;
+        private TextBlock _lblSideCity;
+        private Grid _sideWeatherIconHost;
+        private TextBlock _lblSideWeatherTemp;
+        private TextBlock _lblSideWeatherCond;
+        private Grid _sideForecastGrid;
+        private Border _sideQrCard;
+        private TextBlock _lblSideQrTitle;
+        private Image _imgSideQr;
+        private TextBlock _lblSideQrCaption;
+        private Border _sideExtraCard;
+        private TextBlock _lblSideExtraText;
+
+        private Border _expandedBottomBar;
+        private Border _expandedTopAccentBar;
+        private Border _expandedBadgeBox;
+        private TextBlock _lblExpandedBadgeText;
+        private TextBlock _lblExpandedMeta;
+        private TextBlock _lblExpandedTitle;
+        private TextBlock _lblExpandedDesc;
+        private StackPanel _expandedWeatherPanel;
+        private Grid _expandedWeatherIconHost;
+        private TextBlock _lblExpandedWeatherTemp;
+        private TextBlock _lblExpandedWeatherCity;
+        private StackPanel _expandedForecastPanel;
+        private Border _expandedQrPanel;
+        private Image _imgExpandedQr;
+        private TextBlock _lblExpandedQrCaption;
+
+        private Grid _tickerClockHost;
+        private StackPanel _tickerQrInlineWrap;
+        private TextBlock _lblTickerQrCaption;
+        private Grid _tickerBarGrid;
+        private DispatcherTimer _expandedCycleTimer;
+        private DispatcherTimer _layoutClockTimer;
+        private Color _lastLayoutAccent = Color.FromRgb(15, 118, 110);
+        private Color _lastLayoutClockColor = Color.FromRgb(153, 246, 228);
+
         public event Action<string, bool> PlaybackStateChanged;
         public event Action<bool> MuteStateChanged;
         public event Action FirstFrameReady;
@@ -697,13 +750,32 @@ namespace VideoKioskSync {
             _fullscreenAlertOverlay.Children.Add(alertScroll);
             rootGrid.Children.Add(_fullscreenAlertOverlay);
 
-            // Layout principal com 2 linhas: Row 0 = palco da mídia/OSD/overlays (1*), Row 1 = Faixa Mix C (Auto)
-            // Garante que a mídia nunca fique atrás do ticker, encaixando-se acima da faixa.
+            // Layout principal 3x3 sem sobreposição ao palco da mídia/OSD/overlays (Row 1, Col 1)
             var outerLayout = new Grid { Background = Brushes.Black };
-            outerLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-            outerLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Grid.SetRow(rootGrid, 0);
-            outerLayout.Children.Add(rootGrid);
+            outerLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 0: Topo
+            outerLayout.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) }); // Row 1: Lateral + Vídeo + Lateral
+            outerLayout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Row 2: Faixa / Rodapé Expandido
+
+            var middleGrid = new Grid { Background = Brushes.Black };
+            middleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Col 0: L-Bar Esquerda
+            middleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) }); // Col 1: Vídeo
+            middleGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto }); // Col 2: L-Bar Direita
+            Grid.SetColumn(rootGrid, 1);
+            middleGrid.Children.Add(rootGrid);
+            Grid.SetRow(middleGrid, 1);
+            outerLayout.Children.Add(middleGrid);
+
+            BuildTopInfoBar();
+            Grid.SetRow(_topInfoBar, 0);
+            outerLayout.Children.Add(_topInfoBar);
+
+            BuildSideInfoBar();
+            Grid.SetColumn(_sideInfoBar, 2);
+            middleGrid.Children.Add(_sideInfoBar);
+
+            var bottomHost = new StackPanel { Orientation = Orientation.Vertical };
+            Grid.SetRow(bottomHost, 2);
+            outerLayout.Children.Add(bottomHost);
 
             // Overlay de Aviso em Faixa Inferior — Estilo Mix C (Fita Executiva)
             _tickerAlertOverlay = new Border {
@@ -719,7 +791,8 @@ namespace VideoKioskSync {
             };
             tickerRoot.Children.Add(_tickerTopAccentBar);
 
-            var tickerBarGrid = new Grid { Height = 50 };
+            _tickerBarGrid = new Grid { Height = 50 };
+            var tickerBarGrid = _tickerBarGrid;
             tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -779,13 +852,17 @@ namespace VideoKioskSync {
             Grid.SetColumn(_tickerCanvas, 1);
             tickerBarGrid.Children.Add(_tickerCanvas);
 
+            _tickerQrInlineWrap = new StackPanel {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 10, 0),
+                Visibility = Visibility.Collapsed
+            };
             _tickerQrCard = new Border {
                 Background = Brushes.White,
                 CornerRadius = new CornerRadius(4),
-                Padding = new Thickness(3),
-                Margin = new Thickness(8, 3, 6, 3),
-                VerticalAlignment = VerticalAlignment.Center,
-                Visibility = Visibility.Collapsed
+                Padding = new Thickness(2.5),
+                VerticalAlignment = VerticalAlignment.Center
             };
             _imgTickerQr = new Image {
                 Width = 38,
@@ -794,11 +871,26 @@ namespace VideoKioskSync {
             };
             RenderOptions.SetBitmapScalingMode(_imgTickerQr, BitmapScalingMode.NearestNeighbor);
             _tickerQrCard.Child = _imgTickerQr;
-            Grid.SetColumn(_tickerQrCard, 2);
-            tickerBarGrid.Children.Add(_tickerQrCard);
+            _tickerQrInlineWrap.Children.Add(_tickerQrCard);
+
+            _lblTickerQrCaption = new TextBlock {
+                Text = "LEIA A\nMATÉRIA",
+                FontSize = 8.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(6, 0, 0, 0),
+                LineHeight = 10,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                Visibility = Visibility.Collapsed
+            };
+            _tickerQrInlineWrap.Children.Add(_lblTickerQrCaption);
+            Grid.SetColumn(_tickerQrInlineWrap, 2);
+            tickerBarGrid.Children.Add(_tickerQrInlineWrap);
 
             // Coluna 3: Bloco diagonal direito com Hora | Data
-            var clockHost = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
+            _tickerClockHost = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
+            var clockHost = _tickerClockHost;
             var clockPoly = new System.Windows.Shapes.Polygon {
                 Points = new PointCollection { new Point(0.10, 0), new Point(1, 0), new Point(1, 1), new Point(0, 1) },
                 Stretch = Stretch.Fill,
@@ -896,8 +988,17 @@ namespace VideoKioskSync {
 
             tickerRoot.Children.Add(tickerBarGrid);
             _tickerAlertOverlay.Child = tickerRoot;
-            Grid.SetRow(_tickerAlertOverlay, 1);
-            outerLayout.Children.Add(_tickerAlertOverlay);
+            bottomHost.Children.Add(_tickerAlertOverlay);
+
+            BuildExpandedBottomBar();
+            bottomHost.Children.Add(_expandedBottomBar);
+
+            _expandedCycleTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(10) };
+            _expandedCycleTimer.Tick += (s, e) => OnTickerCycleCompleted();
+
+            _layoutClockTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(15) };
+            _layoutClockTimer.Tick += (s, e) => UpdateAllLayoutClocks();
+            _layoutClockTimer.Start();
 
             _alertExpiryTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
             _alertExpiryTimer.Tick += (s, e) => OnAlertExpiryTick();
@@ -2474,9 +2575,8 @@ namespace VideoKioskSync {
             string severityLabel = GetAlertSeverityLabel(alert.Severity);
 
             if (string.Equals(alert.Mode, "fullscreen", StringComparison.OrdinalIgnoreCase)) {
-                // Ticker off
-                if (_tickerTransform != null) _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
-                if (_tickerAlertOverlay != null) _tickerAlertOverlay.Visibility = Visibility.Collapsed;
+                // Todos os painéis de layout off para alerta tela cheia ocupar 100%
+                HideAllLayoutPanels();
 
                 // Keep media playing in background, MUTED during fullscreen alert
                 if (!_hasAlertMuteOverride) {
@@ -2536,16 +2636,13 @@ namespace VideoKioskSync {
             Color clockColor = GetTickerClockColor(alert.Severity);
             string shortBadge = GetTickerBadgeLabel(alert.Severity);
 
+            _lastLayoutAccent = accentColor;
+            _lastLayoutClockColor = clockColor;
+
             if (_tickerTopAccentBar != null) _tickerTopAccentBar.Background = new SolidColorBrush(accentColor);
             if (_tickerBadgePoly != null) _tickerBadgePoly.Fill = new SolidColorBrush(accentColor);
             if (_lblTickerBadgeText != null) _lblTickerBadgeText.Text = shortBadge;
-            if (_lblTickerClock != null) {
-                _lblTickerClock.Text = DateTime.Now.ToString("HH:mm");
-                _lblTickerClock.Foreground = new SolidColorBrush(clockColor);
-            }
-            if (_lblTickerDate != null) {
-                _lblTickerDate.Text = DateTime.Now.ToString("dd/MM");
-            }
+            UpdateAllLayoutClocks();
             RefreshWeatherIfDue(false);
             ApplyWeatherToTickerUi();
             StartTickerLiveDotPulse();
@@ -2568,13 +2665,11 @@ namespace VideoKioskSync {
                 });
             }
 
-            _tickerAlertOverlay.Visibility = Visibility.Visible;
-            UpdateQrVisual(_tickerQrCard, _imgTickerQr, alert.QrUrl, 76);
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
-                if (!_isClosingOrClosed && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
-                    StartTickerMarqueeAnimation();
-                }
-            }));
+            string qrUrl = QrCodeGenerator.NormalizeUrlForQr(alert.QrUrl, alert.Title);
+            string primaryTitle = !string.IsNullOrEmpty(alert.Title) ? alert.Title : shortBadge;
+            string secondaryDesc = !string.IsNullOrEmpty(alert.Message) ? alert.Message : string.Empty;
+
+            ApplyScreenLayoutVisuals(accentColor, clockColor, shortBadge, primaryTitle, secondaryDesc, qrUrl, "QR DO AVISO", "ACESSE\nO LINK", true, false);
         }
 
         private void ShowTickerRssVisual(RssHeadline headline) {
@@ -2585,33 +2680,36 @@ namespace VideoKioskSync {
             string feedBadge = string.IsNullOrWhiteSpace(headline.FeedName) ? "NOTÍCIAS" : headline.FeedName.Trim().ToUpperInvariant();
             if (feedBadge.Length > 18) feedBadge = feedBadge.Substring(0, 18).TrimEnd();
 
+            _lastLayoutAccent = accentColor;
+            _lastLayoutClockColor = clockColor;
+
             if (_tickerTopAccentBar != null) _tickerTopAccentBar.Background = new SolidColorBrush(accentColor);
             if (_tickerBadgePoly != null) _tickerBadgePoly.Fill = new SolidColorBrush(accentColor);
             if (_lblTickerBadgeText != null) _lblTickerBadgeText.Text = feedBadge;
-            if (_lblTickerClock != null) {
-                _lblTickerClock.Text = DateTime.Now.ToString("HH:mm");
-                _lblTickerClock.Foreground = new SolidColorBrush(clockColor);
-            }
-            if (_lblTickerDate != null) {
-                _lblTickerDate.Text = DateTime.Now.ToString("dd/MM");
-            }
+            UpdateAllLayoutClocks();
             RefreshWeatherIfDue(false);
             ApplyWeatherToTickerUi();
             StartTickerLiveDotPulse();
 
             _lblTickerText.Inlines.Clear();
             _lblTickerText.Inlines.Add(new System.Windows.Documents.Run(headline.Title ?? string.Empty) {
-                FontWeight = FontWeights.Medium,
-                Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249))
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Brushes.White
             });
+            if (!string.IsNullOrWhiteSpace(headline.Description)) {
+                _lblTickerText.Inlines.Add(new System.Windows.Documents.Run("   —   ") {
+                    Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139))
+                });
+                _lblTickerText.Inlines.Add(new System.Windows.Documents.Run(headline.Description) {
+                    FontWeight = FontWeights.Normal,
+                    Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240))
+                });
+            }
 
-            _tickerAlertOverlay.Visibility = Visibility.Visible;
-            if (_tickerQrCard != null) _tickerQrCard.Visibility = Visibility.Collapsed;
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
-                if (!_isClosingOrClosed && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
-                    StartTickerMarqueeAnimation();
-                }
-            }));
+            bool showRssQr = _config == null || _config.RssShowQrCode;
+            string qrUrl = showRssQr ? QrCodeGenerator.NormalizeUrlForQr(headline.Link, headline.Title) : string.Empty;
+
+            ApplyScreenLayoutVisuals(accentColor, clockColor, feedBadge, headline.Title ?? string.Empty, headline.Description ?? string.Empty, qrUrl, "QR DA NOTÍCIA", "LEIA A\nMATÉRIA", true, false);
         }
 
         private void StartTickerLiveDotPulse() {
@@ -2648,9 +2746,11 @@ namespace VideoKioskSync {
                 ShowTickerRssVisual(list[_rssHeadlineIndex]);
             } else {
                 _tickerShowingRss = false;
-                if (_tickerTransform != null) _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
-                if (_tickerLiveDot != null) _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, null);
-                if (_tickerAlertOverlay != null) _tickerAlertOverlay.Visibility = Visibility.Collapsed;
+                if (_config != null && _config.LayoutAlwaysShowWeather) {
+                    ShowIdleLayoutVisual();
+                } else {
+                    HideAllLayoutPanels();
+                }
             }
             RefreshCachedStatus();
         }
@@ -2712,7 +2812,10 @@ namespace VideoKioskSync {
         }
 
         private void OnTickerCycleCompleted() {
-            if (_isClosingOrClosed || _tickerAlertOverlay == null || _tickerAlertOverlay.Visibility != Visibility.Visible) return;
+            if (_isClosingOrClosed) return;
+            bool tickerVis = _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible;
+            bool expandedVis = _expandedBottomBar != null && _expandedBottomBar.Visibility == Visibility.Visible;
+            if (!tickerVis && !expandedVis) return;
             EmergencyAlertRequest curAlert;
             lock (_alertLock) { curAlert = _activeAlert; }
             if (curAlert != null && string.Equals(curAlert.Mode, "fullscreen", StringComparison.OrdinalIgnoreCase)) return;
@@ -2861,17 +2964,15 @@ namespace VideoKioskSync {
                 lock (_alertLock) { curAlert = _activeAlert; }
                 if (curAlert == null) {
                     if (HasFreshRssHeadlines()) {
-                        if (!_tickerShowingRss) {
-                            _rssHeadlineIndex = 0;
-                            ShowTickerRssVisual(_rssHeadlines[0]);
-                        } else {
-                            StartTickerMarqueeAnimation();
-                        }
-                    } else if (_tickerShowingRss) {
-                        ClearAlertVisualsOnUi();
+                        if (_rssHeadlineIndex >= _rssHeadlines.Count) _rssHeadlineIndex = 0;
+                        ShowTickerRssVisual(_rssHeadlines[_rssHeadlineIndex]);
+                    } else if (_config != null && _config.LayoutAlwaysShowWeather) {
+                        ShowIdleLayoutVisual();
+                    } else {
+                        HideAllLayoutPanels();
                     }
-                } else if (_tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
-                    StartTickerMarqueeAnimation();
+                } else if (!string.Equals(curAlert.Mode, "fullscreen", StringComparison.OrdinalIgnoreCase)) {
+                    RenderActiveAlertOnUi(curAlert);
                 }
             }));
         }
@@ -2924,6 +3025,7 @@ namespace VideoKioskSync {
             if (w == null || (DateTime.UtcNow - w.UpdatedAtUtc) > WeatherService.MaxStaleDuration) {
                 _weatherChipPanel.Visibility = Visibility.Collapsed;
                 _weatherDivider.Visibility = Visibility.Collapsed;
+                ApplyWeatherToExtraLayouts(null);
                 return;
             }
             if (!_lastRenderedWeatherKind.HasValue || _lastRenderedWeatherKind.Value != w.IconKind) {
@@ -2939,6 +3041,592 @@ namespace VideoKioskSync {
             }
             _weatherChipPanel.Visibility = Visibility.Visible;
             _weatherDivider.Visibility = Visibility.Visible;
+            ApplyWeatherToExtraLayouts(w);
+        }
+
+        private string GetNormalizedScreenLayout() {
+            return ScreenLayoutHelper.Normalize(_config != null ? _config.ScreenLayout : ScreenLayoutHelper.Compact);
+        }
+
+        private static string GetWeekdayShortPtBr(DateTime dt) {
+            switch (dt.DayOfWeek) {
+                case DayOfWeek.Sunday: return "DOM";
+                case DayOfWeek.Monday: return "SEG";
+                case DayOfWeek.Tuesday: return "TER";
+                case DayOfWeek.Wednesday: return "QUA";
+                case DayOfWeek.Thursday: return "QUI";
+                case DayOfWeek.Friday: return "SEX";
+                case DayOfWeek.Saturday: return "SÁB";
+                default: return string.Empty;
+            }
+        }
+
+        private void UpdateAllLayoutClocks() {
+            DateTime now = DateTime.Now;
+            string timeText = now.ToString("HH:mm");
+            string dateShort = now.ToString("dd/MM");
+            string dateFull = GetWeekdayShortPtBr(now) + " · " + dateShort;
+            var clockBrush = new SolidColorBrush(_lastLayoutClockColor);
+
+            if (_lblTickerClock != null) { _lblTickerClock.Text = timeText; _lblTickerClock.Foreground = clockBrush; }
+            if (_lblTickerDate != null) { _lblTickerDate.Text = dateShort; }
+            if (_lblSideClock != null) { _lblSideClock.Text = timeText; _lblSideClock.Foreground = clockBrush; }
+            if (_lblSideDate != null) { _lblSideDate.Text = dateFull; }
+            if (_lblTopClock != null) { _lblTopClock.Text = timeText; _lblTopClock.Foreground = clockBrush; }
+            if (_lblTopDate != null) { _lblTopDate.Text = dateFull; }
+        }
+
+        private void HideAllLayoutPanels() {
+            if (_expandedCycleTimer != null) _expandedCycleTimer.Stop();
+            if (_tickerTransform != null) _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
+            if (_tickerLiveDot != null) _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, null);
+            if (_topInfoBar != null) _topInfoBar.Visibility = Visibility.Collapsed;
+            if (_sideInfoBar != null) _sideInfoBar.Visibility = Visibility.Collapsed;
+            if (_tickerAlertOverlay != null) _tickerAlertOverlay.Visibility = Visibility.Collapsed;
+            if (_expandedBottomBar != null) _expandedBottomBar.Visibility = Visibility.Collapsed;
+            if (_sideQrCard != null) _sideQrCard.Visibility = Visibility.Collapsed;
+            if (_expandedQrPanel != null) _expandedQrPanel.Visibility = Visibility.Collapsed;
+            if (_tickerQrInlineWrap != null) _tickerQrInlineWrap.Visibility = Visibility.Collapsed;
+        }
+
+        private void ShowIdleLayoutVisual() {
+            Color accent = Color.FromRgb(15, 118, 110);
+            Color clockColor = Color.FromRgb(153, 246, 228);
+            _lastLayoutAccent = accent;
+            _lastLayoutClockColor = clockColor;
+            string extra = (_config != null && !string.IsNullOrWhiteSpace(_config.LayoutExtraText)) ? _config.LayoutExtraText.Trim() : string.Empty;
+            string city = (_cachedWeather != null && !string.IsNullOrWhiteSpace(_cachedWeather.CityName)) ? _cachedWeather.CityName : string.Empty;
+            string title = extra.Length > 0 ? extra : (city.Length > 0 ? city : "INFORMAÇÕES");
+            string desc = extra.Length > 0 && city.Length > 0 ? city : DateTime.Now.ToString("dd/MM/yyyy");
+
+            UpdateAllLayoutClocks();
+            RefreshWeatherIfDue(false);
+            ApplyWeatherToTickerUi();
+
+            if (_lblTickerText != null) {
+                _lblTickerText.Inlines.Clear();
+                _lblTickerText.Inlines.Add(new System.Windows.Documents.Run(title) {
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = Brushes.White
+                });
+            }
+            if (_tickerTopAccentBar != null) _tickerTopAccentBar.Background = new SolidColorBrush(accent);
+            if (_tickerBadgePoly != null) _tickerBadgePoly.Fill = new SolidColorBrush(accent);
+            if (_lblTickerBadgeText != null) _lblTickerBadgeText.Text = "INFORMAÇÕES";
+
+            ApplyScreenLayoutVisuals(accent, clockColor, "INFORMAÇÕES", title, desc, string.Empty, string.Empty, string.Empty, true, true);
+        }
+
+        private void ApplyScreenLayoutVisuals(
+            Color accentColor,
+            Color clockColor,
+            string badgeLabel,
+            string primaryTitle,
+            string secondaryDesc,
+            string qrUrl,
+            string qrTitle,
+            string qrCaption,
+            bool hasAnyPanel,
+            bool isIdleMode)
+        {
+            if (_isClosingOrClosed) return;
+            if (!hasAnyPanel) {
+                HideAllLayoutPanels();
+                return;
+            }
+
+            string layout = GetNormalizedScreenLayout();
+            string extra = (_config != null && !string.IsNullOrWhiteSpace(_config.LayoutExtraText)) ? _config.LayoutExtraText.Trim() : string.Empty;
+            bool hasExtra = extra.Length > 0;
+            bool hasQr = !string.IsNullOrWhiteSpace(qrUrl) && !isIdleMode;
+            var accentBrush = new SolidColorBrush(accentColor);
+
+            // Atualiza textos de Card Extra
+            if (_lblSideExtraText != null) _lblSideExtraText.Text = extra;
+            if (_sideExtraCard != null) _sideExtraCard.Visibility = hasExtra ? Visibility.Visible : Visibility.Collapsed;
+            if (_lblTopExtraText != null) _lblTopExtraText.Text = extra;
+            if (_topExtraPill != null) _topExtraPill.Visibility = hasExtra ? Visibility.Visible : Visibility.Collapsed;
+
+            // Reset
+            if (_expandedCycleTimer != null) _expandedCycleTimer.Stop();
+            if (_topInfoBar != null) _topInfoBar.Visibility = Visibility.Collapsed;
+            if (_sideInfoBar != null) _sideInfoBar.Visibility = Visibility.Collapsed;
+            if (_tickerAlertOverlay != null) _tickerAlertOverlay.Visibility = Visibility.Collapsed;
+            if (_expandedBottomBar != null) _expandedBottomBar.Visibility = Visibility.Collapsed;
+            if (_sideQrCard != null) _sideQrCard.Visibility = Visibility.Collapsed;
+            if (_expandedQrPanel != null) _expandedQrPanel.Visibility = Visibility.Collapsed;
+            if (_tickerQrInlineWrap != null) _tickerQrInlineWrap.Visibility = Visibility.Collapsed;
+
+            if (layout == ScreenLayoutHelper.LBarRight || layout == ScreenLayoutHelper.LBarLeft) {
+                bool isLeft = layout == ScreenLayoutHelper.LBarLeft;
+                if (_sideInfoBar != null) {
+                    Grid.SetColumn(_sideInfoBar, isLeft ? 0 : 2);
+                    _sideInfoBar.BorderThickness = isLeft ? new Thickness(0, 0, 2, 0) : new Thickness(2, 0, 0, 0);
+                    _sideInfoBar.BorderBrush = accentBrush;
+                    _sideInfoBar.Visibility = Visibility.Visible;
+                }
+                if (hasQr && _sideQrCard != null && _imgSideQr != null) {
+                    if (_lblSideQrTitle != null) _lblSideQrTitle.Text = string.IsNullOrEmpty(qrTitle) ? "QR DA NOTÍCIA" : qrTitle;
+                    if (_lblSideQrCaption != null) _lblSideQrCaption.Text = string.IsNullOrEmpty(qrCaption) ? "LEIA A MATÉRIA" : qrCaption.Replace("\n", " ");
+                    UpdateQrVisual(_sideQrCard, _imgSideQr, qrUrl, 160);
+                }
+                if (!isIdleMode && _tickerAlertOverlay != null) {
+                    if (_tickerBarGrid != null) _tickerBarGrid.Height = 50;
+                    if (_tickerClockHost != null) _tickerClockHost.Visibility = Visibility.Collapsed;
+                    if (_tickerCanvas != null) _tickerCanvas.Height = 50;
+                    _tickerAlertOverlay.Visibility = Visibility.Visible;
+                    Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                        if (!_isClosingOrClosed && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                            StartTickerMarqueeAnimation();
+                        }
+                    }));
+                }
+            } else if (layout == ScreenLayoutHelper.TopBottom) {
+                if (_topInfoBar != null) {
+                    _topInfoBar.BorderBrush = accentBrush;
+                    _topInfoBar.Visibility = Visibility.Visible;
+                }
+                if (!isIdleMode && _tickerAlertOverlay != null) {
+                    if (_tickerBarGrid != null) _tickerBarGrid.Height = 56;
+                    if (_tickerClockHost != null) _tickerClockHost.Visibility = Visibility.Collapsed;
+                    if (_tickerCanvas != null) _tickerCanvas.Height = 56;
+                    if (hasQr && _tickerQrInlineWrap != null && _tickerQrCard != null && _imgTickerQr != null) {
+                        _imgTickerQr.Width = 44;
+                        _imgTickerQr.Height = 44;
+                        if (_lblTickerQrCaption != null) {
+                            _lblTickerQrCaption.Text = string.IsNullOrEmpty(qrCaption) ? "LEIA A\nMATÉRIA" : qrCaption;
+                            _lblTickerQrCaption.Visibility = Visibility.Visible;
+                        }
+                        UpdateQrVisual(_tickerQrCard, _imgTickerQr, qrUrl, 96);
+                        _tickerQrInlineWrap.Visibility = _tickerQrCard.Visibility;
+                    }
+                    _tickerAlertOverlay.Visibility = Visibility.Visible;
+                    Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                        if (!_isClosingOrClosed && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                            StartTickerMarqueeAnimation();
+                        }
+                    }));
+                }
+            } else if (layout == ScreenLayoutHelper.BottomExpanded) {
+                if (_expandedBottomBar != null) {
+                    if (_expandedTopAccentBar != null) _expandedTopAccentBar.Background = accentBrush;
+                    if (_expandedBadgeBox != null) _expandedBadgeBox.Background = accentBrush;
+                    if (_lblExpandedBadgeText != null) _lblExpandedBadgeText.Text = badgeLabel;
+                    if (_lblExpandedMeta != null) _lblExpandedMeta.Text = string.Format("Atualizado · {0} · {1}", DateTime.Now.ToString("HH:mm"), GetWeekdayShortPtBr(DateTime.Now) + " " + DateTime.Now.ToString("dd/MM"));
+                    if (_lblExpandedTitle != null) _lblExpandedTitle.Text = primaryTitle ?? string.Empty;
+                    if (_lblExpandedDesc != null) {
+                        _lblExpandedDesc.Text = secondaryDesc ?? string.Empty;
+                        _lblExpandedDesc.Visibility = string.IsNullOrWhiteSpace(secondaryDesc) ? Visibility.Collapsed : Visibility.Visible;
+                    }
+                    if (hasQr && _expandedQrPanel != null && _imgExpandedQr != null) {
+                        if (_lblExpandedQrCaption != null) _lblExpandedQrCaption.Text = string.IsNullOrEmpty(qrCaption) ? "LEIA A\nMATÉRIA" : qrCaption;
+                        UpdateQrVisual(_expandedQrPanel, _imgExpandedQr, qrUrl, 128);
+                    }
+                    _expandedBottomBar.Visibility = Visibility.Visible;
+
+                    if (!isIdleMode && _expandedCycleTimer != null) {
+                        EmergencyAlertRequest curAlert;
+                        lock (_alertLock) { curAlert = _activeAlert; }
+                        bool isCritical = curAlert != null && string.Equals(curAlert.Severity, "critical", StringComparison.OrdinalIgnoreCase);
+                        if (!isCritical && HasFreshRssHeadlines()) {
+                            string spdCfg = (_config != null && !string.IsNullOrWhiteSpace(_config.TickerSpeed)) ? _config.TickerSpeed.Trim().ToLowerInvariant() : "normal";
+                            int sec = spdCfg == "slow" ? 14 : (spdCfg == "fast" ? 7 : 10);
+                            _expandedCycleTimer.Interval = TimeSpan.FromSeconds(sec);
+                            _expandedCycleTimer.Start();
+                        }
+                    }
+                }
+            } else {
+                // Faixa Compacta (Mix C padrão)
+                if (_tickerAlertOverlay != null) {
+                    if (_tickerBarGrid != null) _tickerBarGrid.Height = 50;
+                    if (_tickerClockHost != null) _tickerClockHost.Visibility = Visibility.Visible;
+                    if (_tickerCanvas != null) _tickerCanvas.Height = 50;
+                    if (hasQr && _tickerQrInlineWrap != null && _tickerQrCard != null && _imgTickerQr != null) {
+                        _imgTickerQr.Width = 38;
+                        _imgTickerQr.Height = 38;
+                        if (_lblTickerQrCaption != null) _lblTickerQrCaption.Visibility = Visibility.Collapsed;
+                        UpdateQrVisual(_tickerQrCard, _imgTickerQr, qrUrl, 88);
+                        _tickerQrInlineWrap.Visibility = _tickerQrCard.Visibility;
+                    }
+                    _tickerAlertOverlay.Visibility = Visibility.Visible;
+                    if (!isIdleMode) {
+                        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                            if (!_isClosingOrClosed && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                                StartTickerMarqueeAnimation();
+                            }
+                        }));
+                    }
+                }
+            }
+        }
+
+        private void ApplyWeatherToExtraLayouts(WeatherData w) {
+            bool enabled = _config != null && _config.WeatherEnabled != false && w != null && (DateTime.UtcNow - w.UpdatedAtUtc) <= WeatherService.MaxStaleDuration;
+            if (!enabled) {
+                if (_sideWeatherCard != null) _sideWeatherCard.Visibility = Visibility.Collapsed;
+                if (_topWeatherNowPanel != null) _topWeatherNowPanel.Visibility = Visibility.Collapsed;
+                if (_topForecastPanel != null) _topForecastPanel.Visibility = Visibility.Collapsed;
+                if (_expandedWeatherPanel != null) _expandedWeatherPanel.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            // Sidebar
+            if (_sideWeatherCard != null) {
+                _sideWeatherCard.Visibility = Visibility.Visible;
+                if (_lblSideCity != null) _lblSideCity.Text = w.CityName ?? string.Empty;
+                if (_lblSideWeatherTemp != null) _lblSideWeatherTemp.Text = w.TemperatureC.ToString() + "°C";
+                if (_lblSideWeatherCond != null) _lblSideWeatherCond.Text = w.ConditionLabel;
+                if (_sideWeatherIconHost != null) BuildAnimatedMeteocon(_sideWeatherIconHost, w.IconKind);
+                if (_sideForecastGrid != null) {
+                    _sideForecastGrid.Children.Clear();
+                    _sideForecastGrid.ColumnDefinitions.Clear();
+                    var days = w.ForecastDays ?? new List<WeatherForecastDay>();
+                    int count = Math.Min(3, days.Count);
+                    for (int i = 0; i < count; i++) {
+                        _sideForecastGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        var d = days[i];
+                        var cell = new Border {
+                            Background = new SolidColorBrush(Color.FromArgb(165, 30, 41, 59)),
+                            BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(6),
+                            Padding = new Thickness(2, 5, 2, 5),
+                            Margin = new Thickness(i == 0 ? 0 : 3, 0, 0, 0)
+                        };
+                        var cs = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                        cs.Children.Add(new TextBlock { Text = d.DayLabel, FontSize = 9, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), HorizontalAlignment = HorizontalAlignment.Center });
+                        var iHost = new Grid { Width = 18, Height = 18, Margin = new Thickness(0, 2, 0, 2), HorizontalAlignment = HorizontalAlignment.Center };
+                        BuildAnimatedMeteocon(iHost, d.IconKind);
+                        cs.Children.Add(iHost);
+                        var tBlock = new TextBlock { FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)), HorizontalAlignment = HorizontalAlignment.Center };
+                        tBlock.Inlines.Add(new System.Windows.Documents.Run(d.MaxTempC + "° "));
+                        tBlock.Inlines.Add(new System.Windows.Documents.Run(d.MinTempC + "°") { Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)), FontWeight = FontWeights.Medium });
+                        cs.Children.Add(tBlock);
+                        cell.Child = cs;
+                        Grid.SetColumn(cell, i);
+                        _sideForecastGrid.Children.Add(cell);
+                    }
+                }
+            }
+
+            // Top bar
+            if (_topWeatherNowPanel != null) {
+                _topWeatherNowPanel.Visibility = Visibility.Visible;
+                if (_topWeatherIconHost != null) BuildAnimatedMeteocon(_topWeatherIconHost, w.IconKind);
+                if (_lblTopWeatherTemp != null) _lblTopWeatherTemp.Text = w.TemperatureC + "°C";
+                if (_lblTopWeatherCity != null) _lblTopWeatherCity.Text = w.CityName ?? string.Empty;
+            }
+            if (_topForecastPanel != null) {
+                _topForecastPanel.Children.Clear();
+                var days = w.ForecastDays ?? new List<WeatherForecastDay>();
+                for (int i = 0; i < Math.Min(3, days.Count); i++) {
+                    var d = days[i];
+                    var pill = new Border {
+                        Background = new SolidColorBrush(Color.FromArgb(165, 30, 41, 59)),
+                        BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(5),
+                        Padding = new Thickness(6, 2, 6, 2),
+                        Margin = new Thickness(i == 0 ? 0 : 5, 0, 0, 0)
+                    };
+                    var sp = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    sp.Children.Add(new TextBlock { Text = d.DayLabel, FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 0, 4, 0) });
+                    var ih = new Grid { Width = 14, Height = 14, Margin = new Thickness(0, 0, 4, 0) };
+                    BuildAnimatedMeteocon(ih, d.IconKind);
+                    sp.Children.Add(ih);
+                    var tb = new TextBlock { FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)) };
+                    tb.Inlines.Add(new System.Windows.Documents.Run(d.MaxTempC + "°"));
+                    tb.Inlines.Add(new System.Windows.Documents.Run("/" + d.MinTempC + "°") { Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)), FontWeight = FontWeights.Normal });
+                    sp.Children.Add(tb);
+                    pill.Child = sp;
+                    _topForecastPanel.Children.Add(pill);
+                }
+                _topForecastPanel.Visibility = days.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+            }
+
+            // Expanded bottom bar
+            if (_expandedWeatherPanel != null) {
+                _expandedWeatherPanel.Visibility = Visibility.Visible;
+                if (_expandedWeatherIconHost != null) BuildAnimatedMeteocon(_expandedWeatherIconHost, w.IconKind);
+                if (_lblExpandedWeatherTemp != null) _lblExpandedWeatherTemp.Text = w.TemperatureC + "°C";
+                if (_lblExpandedWeatherCity != null) _lblExpandedWeatherCity.Text = w.CityName ?? string.Empty;
+                if (_expandedForecastPanel != null) {
+                    _expandedForecastPanel.Children.Clear();
+                    var days = w.ForecastDays ?? new List<WeatherForecastDay>();
+                    for (int i = 0; i < Math.Min(3, days.Count); i++) {
+                        var d = days[i];
+                        var dayCard = new Border {
+                            Background = new SolidColorBrush(Color.FromArgb(180, 30, 41, 59)),
+                            BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                            BorderThickness = new Thickness(1),
+                            CornerRadius = new CornerRadius(6),
+                            Padding = new Thickness(6, 4, 6, 4),
+                            MinWidth = 46,
+                            Margin = new Thickness(i == 0 ? 0 : 5, 0, 0, 0)
+                        };
+                        var ds = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                        ds.Children.Add(new TextBlock { Text = d.DayLabel, FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), HorizontalAlignment = HorizontalAlignment.Center });
+                        var ih = new Grid { Width = 16, Height = 16, Margin = new Thickness(0, 1, 0, 1), HorizontalAlignment = HorizontalAlignment.Center };
+                        BuildAnimatedMeteocon(ih, d.IconKind);
+                        ds.Children.Add(ih);
+                        var tb = new TextBlock { FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)), HorizontalAlignment = HorizontalAlignment.Center };
+                        tb.Inlines.Add(new System.Windows.Documents.Run(d.MaxTempC + "°/" + d.MinTempC + "°"));
+                        ds.Children.Add(tb);
+                        dayCard.Child = ds;
+                        _expandedForecastPanel.Children.Add(dayCard);
+                    }
+                }
+            }
+        }
+
+        private void BuildTopInfoBar() {
+            _topInfoBar = new Border {
+                Height = 42,
+                Background = new SolidColorBrush(Color.FromRgb(11, 17, 30)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(15, 118, 110)),
+                BorderThickness = new Thickness(0, 0, 0, 2),
+                Padding = new Thickness(14, 0, 14, 0),
+                Visibility = Visibility.Collapsed
+            };
+            var dock = new DockPanel { LastChildFill = false };
+
+            _topExtraPill = new Border {
+                Background = new SolidColorBrush(Color.FromArgb(36, 20, 184, 166)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(115, 20, 184, 166)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(10, 3, 10, 3),
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            _lblTopExtraText = new TextBlock {
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)),
+                MaxWidth = 360,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            _topExtraPill.Child = _lblTopExtraText;
+            DockPanel.SetDock(_topExtraPill, Dock.Left);
+            dock.Children.Add(_topExtraPill);
+
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(right, Dock.Right);
+
+            _topWeatherNowPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Visibility = Visibility.Collapsed };
+            _topWeatherIconHost = new Grid { Width = 20, Height = 20, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            _topWeatherNowPanel.Children.Add(_topWeatherIconHost);
+            _lblTopWeatherTemp = new TextBlock { FontSize = 13, FontWeight = FontWeights.ExtraBold, Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0) };
+            _topWeatherNowPanel.Children.Add(_lblTopWeatherTemp);
+            _lblTopWeatherCity = new TextBlock { FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), VerticalAlignment = VerticalAlignment.Center, MaxWidth = 110, TextTrimming = TextTrimming.CharacterEllipsis };
+            _topWeatherNowPanel.Children.Add(_lblTopWeatherCity);
+            right.Children.Add(_topWeatherNowPanel);
+
+            _topForecastPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(12, 0, 0, 0), Visibility = Visibility.Collapsed };
+            right.Children.Add(_topForecastPanel);
+
+            var clkDiv = new Border { Width = 1, Height = 20, Background = new SolidColorBrush(Color.FromRgb(30, 41, 59)), Margin = new Thickness(12, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+            right.Children.Add(clkDiv);
+
+            _lblTopClock = new TextBlock { Text = DateTime.Now.ToString("HH:mm"), FontSize = 15, FontWeight = FontWeights.ExtraBold, FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"), Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) };
+            right.Children.Add(_lblTopClock);
+            _lblTopDate = new TextBlock { Text = GetWeekdayShortPtBr(DateTime.Now) + " · " + DateTime.Now.ToString("dd/MM"), FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), VerticalAlignment = VerticalAlignment.Center };
+            right.Children.Add(_lblTopDate);
+
+            dock.Children.Add(right);
+            _topInfoBar.Child = dock;
+        }
+
+        private void BuildSideInfoBar() {
+            _sideInfoBar = new Border {
+                Width = 224,
+                Background = new SolidColorBrush(Color.FromRgb(11, 17, 30)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(15, 118, 110)),
+                BorderThickness = new Thickness(2, 0, 0, 0),
+                Padding = new Thickness(10),
+                Visibility = Visibility.Collapsed
+            };
+            var dock = new DockPanel();
+
+            // Card Extra fixado na base
+            _sideExtraCard = new Border {
+                Background = new SolidColorBrush(Color.FromArgb(36, 15, 118, 110)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(105, 20, 184, 166)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(9, 8, 9, 8),
+                Margin = new Thickness(0, 8, 0, 0),
+                Visibility = Visibility.Collapsed
+            };
+            var es = new StackPanel();
+            es.Children.Add(new TextBlock { Text = "INFORMAÇÃO", FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)), Margin = new Thickness(0, 0, 0, 3) });
+            _lblSideExtraText = new TextBlock { FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)), TextWrapping = TextWrapping.Wrap };
+            es.Children.Add(_lblSideExtraText);
+            _sideExtraCard.Child = es;
+            DockPanel.SetDock(_sideExtraCard, Dock.Bottom);
+            dock.Children.Add(_sideExtraCard);
+
+            var topStack = new StackPanel();
+
+            // Relógio Hero
+            var clockCard = new Border {
+                Background = new SolidColorBrush(Color.FromArgb(224, 15, 23, 42)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(9, 8, 9, 8),
+                Margin = new Thickness(0, 0, 0, 8)
+            };
+            var clkDock = new DockPanel();
+            _lblSideClock = new TextBlock { Text = DateTime.Now.ToString("HH:mm"), FontSize = 23, FontWeight = FontWeights.ExtraBold, FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"), Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)) };
+            DockPanel.SetDock(_lblSideClock, Dock.Left);
+            clkDock.Children.Add(_lblSideClock);
+            _lblSideDate = new TextBlock { Text = GetWeekdayShortPtBr(DateTime.Now) + " · " + DateTime.Now.ToString("dd/MM"), FontSize = 10, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), VerticalAlignment = VerticalAlignment.Bottom, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 0, 0, 2) };
+            clkDock.Children.Add(_lblSideDate);
+            clockCard.Child = clkDock;
+            topStack.Children.Add(clockCard);
+
+            // Clima & 3 Dias
+            _sideWeatherCard = new Border {
+                Background = new SolidColorBrush(Color.FromArgb(224, 15, 23, 42)),
+                BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(9, 8, 9, 8),
+                Margin = new Thickness(0, 0, 0, 8),
+                Visibility = Visibility.Collapsed
+            };
+            var ws = new StackPanel();
+            var wHead = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
+            wHead.Children.Add(new TextBlock { Text = "CLIMA & 3 DIAS", FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)) });
+            _lblSideCity = new TextBlock { FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)), HorizontalAlignment = HorizontalAlignment.Right, MaxWidth = 96, TextTrimming = TextTrimming.CharacterEllipsis };
+            DockPanel.SetDock(_lblSideCity, Dock.Right);
+            wHead.Children.Add(_lblSideCity);
+            ws.Children.Add(wHead);
+
+            var wNow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 0, 7) };
+            _sideWeatherIconHost = new Grid { Width = 32, Height = 32, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center };
+            wNow.Children.Add(_sideWeatherIconHost);
+            var wTxt = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            _lblSideWeatherTemp = new TextBlock { FontSize = 21, FontWeight = FontWeights.ExtraBold, Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)), LineHeight = 22, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+            wTxt.Children.Add(_lblSideWeatherTemp);
+            _lblSideWeatherCond = new TextBlock { FontSize = 9.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)) };
+            wTxt.Children.Add(_lblSideWeatherCond);
+            wNow.Children.Add(wTxt);
+            ws.Children.Add(wNow);
+
+            _sideForecastGrid = new Grid();
+            ws.Children.Add(_sideForecastGrid);
+            _sideWeatherCard.Child = ws;
+            topStack.Children.Add(_sideWeatherCard);
+
+            // QR da Notícia / Aviso
+            _sideQrCard = new Border {
+                Background = new SolidColorBrush(Color.FromArgb(224, 15, 23, 42)),
+                BorderBrush = new SolidColorBrush(Color.FromArgb(120, 20, 184, 166)),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(9, 8, 9, 8),
+                Visibility = Visibility.Collapsed
+            };
+            var qrs = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+            _lblSideQrTitle = new TextBlock { Text = "QR DA NOTÍCIA", FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139)), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 0, 0, 5) };
+            qrs.Children.Add(_lblSideQrTitle);
+            var qrWhiteBox = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(6), Padding = new Thickness(5), HorizontalAlignment = HorizontalAlignment.Center };
+            _imgSideQr = new Image { Width = 102, Height = 102, Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapScalingMode(_imgSideQr, BitmapScalingMode.NearestNeighbor);
+            qrWhiteBox.Child = _imgSideQr;
+            qrs.Children.Add(qrWhiteBox);
+            _lblSideQrCaption = new TextBlock { Text = "LEIA A MATÉRIA", FontSize = 10, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 5, 0, 1) };
+            qrs.Children.Add(_lblSideQrCaption);
+            qrs.Children.Add(new TextBlock { Text = "Aponte a câmera do celular", FontSize = 8.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), HorizontalAlignment = HorizontalAlignment.Center });
+            _sideQrCard.Child = qrs;
+            topStack.Children.Add(_sideQrCard);
+
+            dock.Children.Add(topStack);
+            _sideInfoBar.Child = dock;
+        }
+
+        private void BuildExpandedBottomBar() {
+            _expandedBottomBar = new Border {
+                Background = new SolidColorBrush(Color.FromRgb(11, 17, 30)),
+                Visibility = Visibility.Collapsed
+            };
+            var root = new StackPanel { Orientation = Orientation.Vertical };
+            _expandedTopAccentBar = new Border { Height = 3, Background = new SolidColorBrush(Color.FromRgb(15, 118, 110)) };
+            root.Children.Add(_expandedTopAccentBar);
+
+            var grid = new Grid { Height = 91 };
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            // Left: badge + meta + 2 lines
+            var left = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(14, 6, 14, 6) };
+            var metaRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 4) };
+            _expandedBadgeBox = new Border { Background = new SolidColorBrush(Color.FromRgb(15, 118, 110)), CornerRadius = new CornerRadius(4), Padding = new Thickness(7, 2, 7, 2), Margin = new Thickness(0, 0, 8, 0) };
+            _lblExpandedBadgeText = new TextBlock { Text = "NOTÍCIAS", FontSize = 9.5, FontWeight = FontWeights.ExtraBold, Foreground = Brushes.White };
+            _expandedBadgeBox.Child = _lblExpandedBadgeText;
+            metaRow.Children.Add(_expandedBadgeBox);
+            _lblExpandedMeta = new TextBlock { FontSize = 10, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), VerticalAlignment = VerticalAlignment.Center };
+            metaRow.Children.Add(_lblExpandedMeta);
+            left.Children.Add(metaRow);
+
+            _lblExpandedTitle = new TextBlock { FontSize = 14.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)), TextTrimming = TextTrimming.CharacterEllipsis, Margin = new Thickness(0, 0, 0, 2) };
+            left.Children.Add(_lblExpandedTitle);
+            _lblExpandedDesc = new TextBlock { FontSize = 12, Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)), TextTrimming = TextTrimming.CharacterEllipsis };
+            left.Children.Add(_lblExpandedDesc);
+            Grid.SetColumn(left, 0);
+            grid.Children.Add(left);
+
+            // Middle: Weather + 3 days
+            _expandedWeatherPanel = new StackPanel {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Stretch,
+                Background = new SolidColorBrush(Color.FromArgb(140, 15, 23, 42)),
+                Margin = new Thickness(0),
+                Visibility = Visibility.Collapsed
+            };
+            var wBorder = new Border { BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)), BorderThickness = new Thickness(1, 0, 0, 0), Padding = new Thickness(12, 0, 12, 0) };
+            var wInner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            _expandedWeatherIconHost = new Grid { Width = 26, Height = 26, Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+            wInner.Children.Add(_expandedWeatherIconHost);
+            var wtStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+            _lblExpandedWeatherTemp = new TextBlock { FontSize = 15, FontWeight = FontWeights.ExtraBold, Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)) };
+            wtStack.Children.Add(_lblExpandedWeatherTemp);
+            _lblExpandedWeatherCity = new TextBlock { FontSize = 9.5, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), MaxWidth = 86, TextTrimming = TextTrimming.CharacterEllipsis };
+            wtStack.Children.Add(_lblExpandedWeatherCity);
+            wInner.Children.Add(wtStack);
+            _expandedForecastPanel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            wInner.Children.Add(_expandedForecastPanel);
+            wBorder.Child = wInner;
+            _expandedWeatherPanel.Children.Add(wBorder);
+            Grid.SetColumn(_expandedWeatherPanel, 1);
+            grid.Children.Add(_expandedWeatherPanel);
+
+            // Right: QR Code
+            _expandedQrPanel = new Border {
+                BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                BorderThickness = new Thickness(1, 0, 0, 0),
+                Background = new SolidColorBrush(Color.FromArgb(224, 15, 23, 42)),
+                Padding = new Thickness(12, 0, 14, 0),
+                Visibility = Visibility.Collapsed
+            };
+            var qrRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var qrBox = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(5), Padding = new Thickness(3) };
+            _imgExpandedQr = new Image { Width = 66, Height = 66, Stretch = Stretch.Uniform };
+            RenderOptions.SetBitmapScalingMode(_imgExpandedQr, BitmapScalingMode.NearestNeighbor);
+            qrBox.Child = _imgExpandedQr;
+            qrRow.Children.Add(qrBox);
+            _lblExpandedQrCaption = new TextBlock { Text = "LEIA A\nMATÉRIA", FontSize = 9, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0), LineHeight = 11, LineStackingStrategy = LineStackingStrategy.BlockLineHeight };
+            qrRow.Children.Add(_lblExpandedQrCaption);
+            _expandedQrPanel.Child = qrRow;
+            Grid.SetColumn(_expandedQrPanel, 2);
+            grid.Children.Add(_expandedQrPanel);
+
+            root.Children.Add(grid);
+            _expandedBottomBar.Child = root;
         }
 
         private void RefreshWeatherIfDue(bool force) {

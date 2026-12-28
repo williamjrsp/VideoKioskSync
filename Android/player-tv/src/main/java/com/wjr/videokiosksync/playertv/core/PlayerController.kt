@@ -42,4 +42,6 @@ interface PlayerController {
     fun onOtaUpdateProgress(message: String?) {}
     fun onOtaUpdateStaged(version: String, apkFile: java.io.File) {}
     fun onWeatherConfigChanged() {}
+    fun onRssConfigChanged() {}
+    fun onLayoutConfigChanged() {}
 }

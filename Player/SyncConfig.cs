@@ -98,6 +98,10 @@ namespace VideoKioskSync {
         public int RssAlertPasses { get; set; }
         public int RssHeadlinesPerCycle { get; set; }
         public List<RssFeedItem> RssFeeds { get; set; }
+        public string ScreenLayout { get; set; }
+        public bool RssShowQrCode { get; set; }
+        public string LayoutExtraText { get; set; }
+        public bool LayoutAlwaysShowWeather { get; set; }
         public List<string> FolderHistory { get; set; }
 
         [ScriptIgnore]
@@ -159,6 +163,10 @@ namespace VideoKioskSync {
             RssAlertPasses = 1;
             RssHeadlinesPerCycle = 3;
             RssFeeds = new List<RssFeedItem>();
+            ScreenLayout = ScreenLayoutHelper.Compact;
+            RssShowQrCode = true;
+            LayoutExtraText = string.Empty;
+            LayoutAlwaysShowWeather = false;
             FolderHistory = new List<string>();
         }
 

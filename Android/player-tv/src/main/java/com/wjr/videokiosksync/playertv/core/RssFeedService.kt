@@ -46,7 +46,9 @@ data class RssFeedItem(
 data class RssHeadline(
     val feedName: String,
     val title: String,
-    val fetchedAtMs: Long = System.currentTimeMillis()
+    val fetchedAtMs: Long = System.currentTimeMillis(),
+    val description: String = "",
+    val link: String = ""
 )
 
 object RssFeedService {
@@ -66,9 +68,9 @@ object RssFeedService {
             if (!feed.enabled || feed.url.isBlank()) continue
             val feedName = feed.name.trim().ifBlank { "NOTÍCIAS" }.uppercase()
             try {
-                val titles = fetchFeedTitles(feed.url.trim(), limit)
-                for (t in titles) {
-                    out.add(RssHeadline(feedName = feedName, title = t, fetchedAtMs = now))
+                val entries = fetchFeedEntries(feed.url.trim(), limit, feedName)
+                for (entry in entries) {
+                    out.add(entry.copy(feedName = feedName, fetchedAtMs = now))
                 }
             } catch (_: Exception) {
                 // Ignora erro individual para não interromper os demais feeds
@@ -77,7 +79,7 @@ object RssFeedService {
         return out
     }
 
-    private fun fetchFeedTitles(urlString: String, maxItems: Int): List<String> {
+    private fun fetchFeedEntries(urlString: String, maxItems: Int, feedName: String): List<RssHeadline> {
         var currentUrl = urlString
         var xml: String? = null
         var redirects = 0
@@ -95,7 +97,7 @@ object RssFeedService {
                     connectTimeout = CONNECT_TIMEOUT_MS
                     readTimeout = READ_TIMEOUT_MS
                     instanceFollowRedirects = false
-                    setRequestProperty("User-Agent", "Mozilla/5.0 VKS-TV/0.15")
+                    setRequestProperty("User-Agent", "Mozilla/5.0 VKS-TV/0.16")
                     setRequestProperty("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml, */*")
                 }
                 val code = conn.responseCode
@@ -128,14 +130,14 @@ object RssFeedService {
             }
         }
         val body = xml ?: return emptyList()
-        val parsed = parseXmlTitles(body, maxItems)
+        val parsed = parseXmlEntries(body, maxItems, feedName)
         Log.i("VksRss", "Feed $currentUrl retornou ${parsed.size} manchete(s)")
         return parsed
     }
 
-    fun parseXmlTitles(xml: String, maxItems: Int): List<String> {
+    fun parseXmlEntries(xml: String, maxItems: Int, feedName: String = ""): List<RssHeadline> {
         if (xml.isBlank()) return emptyList()
-        val titles = mutableListOf<String>()
+        val items = mutableListOf<RssHeadline>()
         val seen = HashSet<String>()
         try {
             val factory = XmlPullParserFactory.newInstance().apply { isNamespaceAware = true }
@@ -143,39 +145,100 @@ object RssFeedService {
             parser.setInput(StringReader(xml.trimStart('\uFEFF', ' ', '\t', '\r', '\n')))
 
             var inEntry = false
-            var inTitle = false
-            val titleBuf = StringBuilder()
+            var activeField: String? = null
+            val fieldBuf = StringBuilder()
+            var rawTitle = ""
+            var rawDesc = ""
+            var rawLink = ""
+            var altAtomLink = ""
+            var fallbackGuid = ""
             var event = parser.eventType
-            while (event != XmlPullParser.END_DOCUMENT && titles.size < maxItems) {
+            while (event != XmlPullParser.END_DOCUMENT && items.size < maxItems) {
                 when (event) {
                     XmlPullParser.START_TAG -> {
                         val tag = parser.name?.lowercase().orEmpty()
                         if (tag == "item" || tag == "entry") {
                             inEntry = true
-                        } else if (inEntry && tag == "title") {
-                            inTitle = true
-                            titleBuf.setLength(0)
+                            activeField = null
+                            rawTitle = ""
+                            rawDesc = ""
+                            rawLink = ""
+                            altAtomLink = ""
+                            fallbackGuid = ""
+                        } else if (inEntry) {
+                            when (tag) {
+                                "title" -> { activeField = "title"; fieldBuf.setLength(0) }
+                                "description", "summary" -> { activeField = "desc"; fieldBuf.setLength(0) }
+                                "link" -> {
+                                    val href = parser.getAttributeValue(null, "href")?.trim().orEmpty()
+                                    if (href.isNotEmpty()) {
+                                        val rel = parser.getAttributeValue(null, "rel")?.trim().orEmpty()
+                                        if (rel.isEmpty() || rel.equals("alternate", ignoreCase = true)) {
+                                            altAtomLink = href
+                                        } else if (rawLink.isEmpty()) {
+                                            rawLink = href
+                                        }
+                                        activeField = null
+                                    } else {
+                                        activeField = "link"; fieldBuf.setLength(0)
+                                    }
+                                }
+                                "guid" -> { activeField = "guid"; fieldBuf.setLength(0) }
+                            }
                         }
                     }
                     XmlPullParser.TEXT, XmlPullParser.CDSECT -> {
-                        if (inEntry && inTitle) {
-                            titleBuf.append(parser.text.orEmpty())
+                        if (inEntry && activeField != null) {
+                            fieldBuf.append(parser.text.orEmpty())
                         }
                     }
                     XmlPullParser.END_TAG -> {
                         val tag = parser.name?.lowercase().orEmpty()
-                        if (inEntry && inTitle && tag == "title") {
-                            val clean = cleanText(titleBuf.toString())
-                            if (clean.length >= 4 && seen.add(clean.lowercase())) {
-                                titles.add(clean)
+                        if (inEntry && activeField != null) {
+                            val value = fieldBuf.toString().trim()
+                            when {
+                                tag == "title" && activeField == "title" -> {
+                                    if (rawTitle.isEmpty()) rawTitle = value
+                                    activeField = null
+                                }
+                                (tag == "description" || tag == "summary") && activeField == "desc" -> {
+                                    if (rawDesc.isEmpty()) rawDesc = value
+                                    activeField = null
+                                }
+                                tag == "link" && activeField == "link" -> {
+                                    if (rawLink.isEmpty() && value.isNotEmpty()) rawLink = value
+                                    activeField = null
+                                }
+                                tag == "guid" && activeField == "guid" -> {
+                                    if (fallbackGuid.isEmpty() && (value.startsWith("http://", true) || value.startsWith("https://", true))) {
+                                        fallbackGuid = value
+                                    }
+                                    activeField = null
+                                }
                             }
-                            inTitle = false
-                            titleBuf.setLength(0)
                         }
                         if (tag == "item" || tag == "entry") {
+                            val cleanTitle = cleanText(rawTitle, 210)
+                            if (cleanTitle.length >= 4 && seen.add(cleanTitle.lowercase())) {
+                                val chosenLink = when {
+                                    altAtomLink.isNotEmpty() -> altAtomLink
+                                    rawLink.isNotEmpty() -> rawLink
+                                    else -> fallbackGuid
+                                }.let { l ->
+                                    if (l.startsWith("http://", true) || l.startsWith("https://", true)) l else ""
+                                }
+                                val cleanDesc = cleanDescription(rawDesc, cleanTitle, feedName)
+                                items.add(
+                                    RssHeadline(
+                                        feedName = feedName,
+                                        title = cleanTitle,
+                                        description = cleanDesc,
+                                        link = chosenLink
+                                    )
+                                )
+                            }
                             inEntry = false
-                            inTitle = false
-                            titleBuf.setLength(0)
+                            activeField = null
                         }
                     }
                 }
@@ -184,10 +247,10 @@ object RssFeedService {
         } catch (e: Exception) {
             Log.w("VksRss", "Erro ao analisar XML RSS: ${e.message}")
         }
-        return titles
+        return items
     }
 
-    private fun cleanText(raw: String): String {
+    private fun cleanText(raw: String, maxLen: Int = 220): String {
         val withEntities = Regex("&#(x?[0-9a-fA-F]+);").replace(raw) { m ->
             val v = m.groupValues[1]
             val code = if (v.startsWith("x", ignoreCase = true)) {
@@ -209,6 +272,26 @@ object RssFeedService {
             .replace(HTML_TAG_REGEX, " ")
             .replace(MULTI_SPACE_REGEX, " ")
             .trim()
-        return if (text.length > 220) text.substring(0, 217).trimEnd() + "..." else text
+        return if (text.length > maxLen) {
+            val cut = text.lastIndexOf(' ', (maxLen - 3).coerceAtLeast(0))
+            val end = if (cut < maxLen / 2) maxLen - 3 else cut
+            text.substring(0, end).trimEnd() + "..."
+        } else text
+    }
+
+    private fun cleanDescription(rawDesc: String, title: String, feedName: String): String {
+        var s = cleanText(rawDesc, 400)
+        if (s.isEmpty()) return ""
+        if (title.isNotEmpty() && s.startsWith(title, ignoreCase = true)) {
+            s = s.substring(title.length).trimStart(' ', '-', '–', '—', '|', '·', ':', '\u00A0')
+        }
+        if (s.length < 18) return ""
+        if (s.equals(title, ignoreCase = true)) return ""
+        if (feedName.isNotBlank() && s.equals(feedName.trim(), ignoreCase = true)) return ""
+        return if (s.length > 180) {
+            val cut = s.lastIndexOf(' ', 177)
+            val end = if (cut < 90) 177 else cut
+            s.substring(0, end).trimEnd() + "..."
+        } else s
     }
 }

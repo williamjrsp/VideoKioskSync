@@ -17,6 +17,19 @@ namespace VideoKioskSync
         Storm
     }
 
+    public class WeatherForecastDay
+    {
+        public string DayLabel { get; set; }
+        public int WeatherCode { get; set; }
+        public int MaxTempC { get; set; }
+        public int MinTempC { get; set; }
+
+        public WeatherIconKind IconKind
+        {
+            get { return WeatherService.GetWeatherKind(WeatherCode, true); }
+        }
+    }
+
     public class WeatherData
     {
         public int TemperatureC { get; set; }
@@ -24,16 +37,54 @@ namespace VideoKioskSync
         public bool IsDay { get; set; }
         public string CityName { get; set; }
         public DateTime UpdatedAtUtc { get; set; }
+        public List<WeatherForecastDay> ForecastDays { get; set; }
+
+        public WeatherData()
+        {
+            ForecastDays = new List<WeatherForecastDay>();
+        }
 
         public WeatherIconKind IconKind
         {
             get { return WeatherService.GetWeatherKind(WeatherCode, IsDay); }
+        }
+
+        public string ConditionLabel
+        {
+            get { return WeatherService.GetConditionLabel(WeatherCode); }
         }
     }
 
     public static class WeatherService
     {
         public static readonly TimeSpan MaxStaleDuration = TimeSpan.FromHours(2);
+
+        public static string GetConditionLabel(int code)
+        {
+            if (code == 0) return "Céu limpo";
+            if (code == 1 || code == 2) return "Parc. nublado";
+            if (code == 3) return "Nublado";
+            if (code == 45 || code == 48) return "Neblina";
+            if ((code >= 51 && code <= 67) || (code >= 80 && code <= 82)) return "Chuva";
+            if ((code >= 71 && code <= 77) || code == 85 || code == 86) return "Granizo/Neve";
+            if (code >= 95 && code <= 99) return "Tempestade";
+            return "Estável";
+        }
+
+        private static string GetDayShortPtBr(DateTime date)
+        {
+            switch (date.DayOfWeek)
+            {
+                case DayOfWeek.Sunday: return "DOM";
+                case DayOfWeek.Monday: return "SEG";
+                case DayOfWeek.Tuesday: return "TER";
+                case DayOfWeek.Wednesday: return "QUA";
+                case DayOfWeek.Thursday: return "QUI";
+                case DayOfWeek.Friday: return "SEX";
+                case DayOfWeek.Saturday: return "SÁB";
+                default: return string.Empty;
+            }
+        }
 
         public static WeatherIconKind GetWeatherKind(int code, bool isDay)
         {
@@ -123,7 +174,7 @@ namespace VideoKioskSync
                 string invLat = lat.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 string invLon = lon.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 string url = string.Format(
-                    "https://api.open-meteo.com/v1/forecast?latitude={0}&longitude={1}&current=temperature_2m,weather_code,is_day",
+                    "https://api.open-meteo.com/v1/forecast?latitude={0}&longitude={1}&current=temperature_2m,weather_code,is_day&daily=weather_code,temperature_2m_max,temperature_2m_min&forecast_days=4&timezone=auto",
                     invLat, invLon);
                 string json = HttpGet(url);
                 if (string.IsNullOrEmpty(json)) return null;
@@ -141,13 +192,50 @@ namespace VideoKioskSync
                 double isDayD = 1;
                 TryGetDouble(current, "is_day", out isDayD);
 
+                var forecast = new List<WeatherForecastDay>();
+                try
+                {
+                    if (root.ContainsKey("daily") && root["daily"] is Dictionary<string, object>)
+                    {
+                        var daily = (Dictionary<string, object>)root["daily"];
+                        var times = daily.ContainsKey("time") ? daily["time"] as System.Collections.ArrayList : null;
+                        var codes = daily.ContainsKey("weather_code") ? daily["weather_code"] as System.Collections.ArrayList : null;
+                        var maxs = daily.ContainsKey("temperature_2m_max") ? daily["temperature_2m_max"] as System.Collections.ArrayList : null;
+                        var mins = daily.ContainsKey("temperature_2m_min") ? daily["temperature_2m_min"] as System.Collections.ArrayList : null;
+                        if (times != null && codes != null && maxs != null && mins != null)
+                        {
+                            int n = Math.Min(Math.Min(times.Count, codes.Count), Math.Min(maxs.Count, mins.Count));
+                            int startIdx = n >= 2 ? 1 : 0;
+                            for (int i = startIdx; i < n && forecast.Count < 3; i++)
+                            {
+                                DateTime dt;
+                                string dayLabel = (times[i] != null && DateTime.TryParseExact(times[i].ToString(), "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out dt))
+                                    ? GetDayShortPtBr(dt)
+                                    : string.Format("D+{0}", i);
+                                double fCode = Convert.ToDouble(codes[i], System.Globalization.CultureInfo.InvariantCulture);
+                                double fMax = Convert.ToDouble(maxs[i], System.Globalization.CultureInfo.InvariantCulture);
+                                double fMin = Convert.ToDouble(mins[i], System.Globalization.CultureInfo.InvariantCulture);
+                                forecast.Add(new WeatherForecastDay
+                                {
+                                    DayLabel = dayLabel,
+                                    WeatherCode = (int)Math.Round(fCode),
+                                    MaxTempC = (int)Math.Round(fMax),
+                                    MinTempC = (int)Math.Round(fMin)
+                                });
+                            }
+                        }
+                    }
+                }
+                catch { }
+
                 return new WeatherData
                 {
                     TemperatureC = (int)Math.Round(temp),
                     WeatherCode = (int)Math.Round(codeD),
                     IsDay = Math.Round(isDayD) != 0,
                     CityName = (cityLabel ?? string.Empty).Trim(),
-                    UpdatedAtUtc = DateTime.UtcNow
+                    UpdatedAtUtc = DateTime.UtcNow,
+                    ForecastDays = forecast
                 };
             }
             catch

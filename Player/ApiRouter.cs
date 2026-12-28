@@ -269,6 +269,8 @@ namespace VideoKioskSync {
                     HandleSetWeatherConfig(req, res);
                 } else if (string.Equals(path, "/api/config/rss", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleSetRssConfig(req, res);
+                } else if (string.Equals(path, "/api/config/layout", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
+                    HandleSetLayoutConfig(req, res);
                 } else if (string.Equals(path, "/api/folder", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleSetFolder(req, res);
                 } else if (string.Equals(path, "/api/media/upload", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
@@ -702,7 +704,11 @@ namespace VideoKioskSync {
                 RssMaxItemsPerFeed = _config.RssMaxItemsPerFeed >= 1 ? _config.RssMaxItemsPerFeed : 8,
                 RssAlertPasses = _config.RssAlertPasses >= 1 ? Math.Min(10, _config.RssAlertPasses) : 1,
                 RssHeadlinesPerCycle = _config.RssHeadlinesPerCycle >= 1 ? Math.Min(10, _config.RssHeadlinesPerCycle) : 3,
-                RssFeeds = _config.RssFeeds ?? new List<RssFeedItem>()
+                RssFeeds = _config.RssFeeds ?? new List<RssFeedItem>(),
+                ScreenLayout = ScreenLayoutHelper.Normalize(_config.ScreenLayout),
+                RssShowQrCode = _config.RssShowQrCode,
+                LayoutExtraText = _config.LayoutExtraText ?? string.Empty,
+                LayoutAlwaysShowWeather = _config.LayoutAlwaysShowWeather
             };
             SendJson(res, 200, cfg);
         }
@@ -771,6 +777,29 @@ namespace VideoKioskSync {
             }
 
             SendJson(res, 200, new ApiResponse { Success = true, Message = "Configuração de RSS atualizada." });
+        }
+
+        private void HandleSetLayoutConfig(SimpleHttpRequest req, SimpleHttpResponse res) {
+            string body = ReadBody(req);
+            LayoutConfigRequest lReq;
+            if (!TryDeserialize<LayoutConfigRequest>(body, out lReq) || lReq == null) {
+                SendJson(res, 400, new ApiResponse { Success = false, Error = "Configuração de layout inválida." });
+                return;
+            }
+            string extra = (lReq.LayoutExtraText ?? string.Empty).Trim();
+            if (extra.Length > 140) extra = extra.Substring(0, 140).TrimEnd();
+            _config.ScreenLayout = ScreenLayoutHelper.Normalize(lReq.ScreenLayout);
+            _config.RssShowQrCode = lReq.RssShowQrCode;
+            _config.LayoutExtraText = extra;
+            _config.LayoutAlwaysShowWeather = lReq.LayoutAlwaysShowWeather;
+            _config.Save();
+
+            var cfgHandler = RemoteConfigChanged;
+            if (cfgHandler != null) {
+                try { cfgHandler(); } catch { }
+            }
+
+            SendJson(res, 200, new ApiResponse { Success = true, Message = "Layout da tela atualizado." });
         }
 
         private void HandleSetUpdateConfig(SimpleHttpRequest req, SimpleHttpResponse res) {

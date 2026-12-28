@@ -50,6 +50,10 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
     @Volatile var rssAlertPasses: Int = 1
     @Volatile var rssHeadlinesPerCycle: Int = 3
     @Volatile var rssFeeds: List<com.wjr.videokiosksync.playertv.core.RssFeedItem> = emptyList()
+    @Volatile var screenLayout: String = "compact"
+    @Volatile var rssShowQrCode: Boolean = true
+    @Volatile var layoutExtraText: String = ""
+    @Volatile var layoutAlwaysShowWeather: Boolean = false
     @Volatile var runtimeHttpPort: Int = 0
     @Volatile var runtimeCertFingerprint: String = ""
 
@@ -204,6 +208,10 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                 rssAlertPasses = obj.optInt("RssAlertPasses", 1).coerceIn(1, 10)
                 rssHeadlinesPerCycle = obj.optInt("RssHeadlinesPerCycle", 3).coerceIn(1, 10)
                 rssFeeds = com.wjr.videokiosksync.playertv.core.RssFeedItem.listFromJsonArray(obj.optJSONArray("RssFeeds"))
+                screenLayout = normalizeScreenLayout(optNonNullString(obj, "ScreenLayout", "compact"))
+                rssShowQrCode = obj.optBoolean("RssShowQrCode", true)
+                layoutExtraText = optNonNullString(obj, "LayoutExtraText").trim().take(140)
+                layoutAlwaysShowWeather = obj.optBoolean("LayoutAlwaysShowWeather", false)
             } catch (_: Exception) {
                 save()
             }
@@ -253,6 +261,10 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                     put("RssAlertPasses", rssAlertPasses)
                     put("RssHeadlinesPerCycle", rssHeadlinesPerCycle)
                     put("RssFeeds", JSONArray().apply { rssFeeds.forEach { put(it.toJson()) } })
+                    put("ScreenLayout", normalizeScreenLayout(screenLayout))
+                    put("RssShowQrCode", rssShowQrCode)
+                    put("LayoutExtraText", layoutExtraText.trim().take(140))
+                    put("LayoutAlwaysShowWeather", layoutAlwaysShowWeather)
                 }
                 writeAtomic(settingsFile, obj.toString(2))
             } catch (_: Exception) {
@@ -368,5 +380,13 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
             val model = Build.MODEL?.trim().orEmpty()
             return if (model.isNotEmpty()) "VKS TV ($model)" else "VKS TV 1"
         }
+    }
+}
+
+fun normalizeScreenLayout(raw: String?): String {
+    val s = raw?.trim()?.lowercase().orEmpty()
+    return when (s) {
+        "lbar_right", "lbar_left", "bottom_expanded", "top_bottom" -> s
+        else -> "compact"
     }
 }

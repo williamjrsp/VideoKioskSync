@@ -161,6 +161,7 @@ import com.wjr.videokiosksync.playertv.core.WeatherIconKind
 import com.wjr.videokiosksync.playertv.core.WeatherService
 import com.wjr.videokiosksync.playertv.core.UpdateCheckResult
 import com.wjr.videokiosksync.playertv.data.PlayerConfig
+import com.wjr.videokiosksync.playertv.data.normalizeScreenLayout
 import com.wjr.videokiosksync.playertv.model.EmergencyAlertRequest
 import com.wjr.videokiosksync.playertv.network.ApiRouter
 import com.wjr.videokiosksync.playertv.network.DiscoveryService
@@ -259,6 +260,10 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var rssHeadlinesState by mutableStateOf<List<RssHeadline>>(emptyList())
     private var lastRssFetchMs = 0L
     @Volatile private var rssFetchInFlight = false
+    private var screenLayoutState by mutableStateOf("compact")
+    private var rssShowQrCodeState by mutableStateOf(true)
+    private var layoutExtraTextState by mutableStateOf("")
+    private var layoutAlwaysShowWeatherState by mutableStateOf(false)
 
     private val storagePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -298,6 +303,10 @@ class MainActivity : ComponentActivity(), PlayerController {
         rssEnabledState = config.rssEnabled
         rssAlertPassesState = config.rssAlertPasses.coerceIn(1, 10)
         rssHeadlinesPerCycleState = config.rssHeadlinesPerCycle.coerceIn(1, 10)
+        screenLayoutState = normalizeScreenLayout(config.screenLayout)
+        rssShowQrCodeState = config.rssShowQrCode
+        layoutExtraTextState = config.layoutExtraText
+        layoutAlwaysShowWeatherState = config.layoutAlwaysShowWeather
 
         pairingService.addPinChangedListener { newPin ->
             mainHandler.post {
@@ -1242,12 +1251,25 @@ class MainActivity : ComponentActivity(), PlayerController {
             rssEnabledState = config.rssEnabled
             rssAlertPassesState = config.rssAlertPasses.coerceIn(1, 10)
             rssHeadlinesPerCycleState = config.rssHeadlinesPerCycle.coerceIn(1, 10)
+        screenLayoutState = normalizeScreenLayout(config.screenLayout)
+        rssShowQrCodeState = config.rssShowQrCode
+        layoutExtraTextState = config.layoutExtraText
+        layoutAlwaysShowWeatherState = config.layoutAlwaysShowWeather
             if (!config.rssEnabled || config.rssFeeds.isEmpty()) {
                 rssHeadlinesState = emptyList()
             }
         }
         if (config.rssEnabled && config.rssFeeds.isNotEmpty()) {
             refreshRssIfDue(force = true)
+        }
+    }
+
+    override fun onLayoutConfigChanged() {
+        mainHandler.post {
+            screenLayoutState = normalizeScreenLayout(config.screenLayout)
+            rssShowQrCodeState = config.rssShowQrCode
+            layoutExtraTextState = config.layoutExtraText
+            layoutAlwaysShowWeatherState = config.layoutAlwaysShowWeather
         }
     }
 
@@ -1661,44 +1683,129 @@ class MainActivity : ComponentActivity(), PlayerController {
                     )
                 }
         ) {
-            // Garante que a mídia nunca fique atrás da faixa de informações (encaixa acima do ticker)
+            // Garante que a mídia nunca fique atrás dos painéis de layout (zero sobreposição)
+            val activeRss = if (rssEnabledState) rssHeadlinesState else emptyList()
+            val layoutKey = normalizeScreenLayout(screenLayoutState)
+            val hasTickerContent = activeTicker != null || activeRss.isNotEmpty()
+            val showIdleWeather = !hasTickerContent && layoutAlwaysShowWeatherState
+            val showLayoutPanels = (hasTickerContent || showIdleWeather) && activeFullscreenAlert == null
+            val sharedQrUrl = remember(activeTicker?.qrUrl, activeTicker?.title, activeRss, rssShowQrCodeState) {
+                when {
+                    activeTicker != null && activeTicker.qrUrl.isNotBlank() ->
+                        QrCodeGenerator.normalizeUrlForQr(activeTicker.qrUrl, activeTicker.title)
+                    activeTicker == null && rssShowQrCodeState && activeRss.isNotEmpty() ->
+                        QrCodeGenerator.normalizeUrlForQr(activeRss[0].link, activeRss[0].title)
+                    else -> ""
+                }
+            }
+            var activeRssQrUrl by remember { mutableStateOf("") }
+            var activeQrCaption by remember { mutableStateOf("LEIA A\nMATÉRIA") }
+            var activeAccentColor by remember { mutableStateOf(Color(0xFF0F766E)) }
+
+            val effectiveQrUrl = when {
+                !hasTickerContent -> ""
+                activeRssQrUrl.isNotBlank() -> activeRssQrUrl
+                else -> sharedQrUrl
+            }
+
             Column(modifier = Modifier.fillMaxSize()) {
-                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    if (currentMediaPath.isNotBlank()) {
-                        if (currentIsImage) {
-                            AsyncImage(
-                                model = File(currentMediaPath),
-                                contentDescription = File(currentMediaPath).name,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .rotate(rotationDegrees)
-                            )
-                        } else {
-                            AndroidView(
-                                factory = { ctx ->
-                                    PlayerView(ctx).apply {
-                                        this.player = player
-                                        useController = false
-                                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                                        layoutParams = FrameLayout.LayoutParams(
-                                            FrameLayout.LayoutParams.MATCH_PARENT,
-                                            FrameLayout.LayoutParams.MATCH_PARENT
-                                        )
-                                        activePlayerView = this
-                                    }
-                                },
-                                update = { pv -> activePlayerView = pv },
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .rotate(rotationDegrees)
-                            )
+                if (showLayoutPanels && layoutKey == "top_bottom") {
+                    TopLayoutBar(
+                        accent = activeAccentColor,
+                        clockColor = if (activeAccentColor == Color(0xFFDC2626)) Color(0xFFFECACA) else if (activeAccentColor == Color(0xFFD97706)) Color(0xFFFDE68A) else if (activeAccentColor == Color(0xFF0284C7)) Color(0xFF7DD3FC) else Color(0xFF99F6E4),
+                        extraText = layoutExtraTextState,
+                        weather = if (weatherEnabledState) weatherDataState else null
+                    )
+                }
+
+                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    if (showLayoutPanels && layoutKey == "lbar_left") {
+                        SideLayoutBar(
+                            isLeft = true,
+                            accent = activeAccentColor,
+                            clockColor = if (activeAccentColor == Color(0xFFDC2626)) Color(0xFFFECACA) else if (activeAccentColor == Color(0xFFD97706)) Color(0xFFFDE68A) else if (activeAccentColor == Color(0xFF0284C7)) Color(0xFF7DD3FC) else Color(0xFF99F6E4),
+                            extraText = layoutExtraTextState,
+                            weather = if (weatherEnabledState) weatherDataState else null,
+                            qrUrl = effectiveQrUrl,
+                            qrCaption = activeQrCaption
+                        )
+                    }
+
+                    Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        if (currentMediaPath.isNotBlank()) {
+                            if (currentIsImage) {
+                                AsyncImage(
+                                    model = File(currentMediaPath),
+                                    contentDescription = File(currentMediaPath).name,
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .rotate(rotationDegrees)
+                                )
+                            } else {
+                                AndroidView(
+                                    factory = { ctx ->
+                                        PlayerView(ctx).apply {
+                                            this.player = player
+                                            useController = false
+                                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                            layoutParams = FrameLayout.LayoutParams(
+                                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                                FrameLayout.LayoutParams.MATCH_PARENT
+                                            )
+                                            activePlayerView = this
+                                        }
+                                    },
+                                    update = { pv -> activePlayerView = pv },
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .rotate(rotationDegrees)
+                                )
+                            }
                         }
                     }
+
+                    if (showLayoutPanels && layoutKey == "lbar_right") {
+                        SideLayoutBar(
+                            isLeft = false,
+                            accent = activeAccentColor,
+                            clockColor = if (activeAccentColor == Color(0xFFDC2626)) Color(0xFFFECACA) else if (activeAccentColor == Color(0xFFD97706)) Color(0xFFFDE68A) else if (activeAccentColor == Color(0xFF0284C7)) Color(0xFF7DD3FC) else Color(0xFF99F6E4),
+                            extraText = layoutExtraTextState,
+                            weather = if (weatherEnabledState) weatherDataState else null,
+                            qrUrl = effectiveQrUrl,
+                            qrCaption = activeQrCaption
+                        )
+                    }
                 }
-                val activeRss = if (rssEnabledState) rssHeadlinesState else emptyList()
-                if ((activeTicker != null || activeRss.isNotEmpty()) && activeFullscreenAlert == null) {
-                    TickerAlertOverlay(alert = activeTicker, rssHeadlines = activeRss)
+
+                if (showLayoutPanels) {
+                    if (layoutKey == "bottom_expanded") {
+                        ExpandedBottomBar(
+                            alert = activeTicker,
+                            rssHeadlines = activeRss,
+                            isIdle = showIdleWeather,
+                            extraText = layoutExtraTextState,
+                            weather = if (weatherEnabledState) weatherDataState else null,
+                            onMetaChanged = { accent, qr, cap ->
+                                activeAccentColor = accent
+                                activeRssQrUrl = qr
+                                activeQrCaption = cap
+                            }
+                        )
+                    } else if (hasTickerContent || (layoutKey == "compact" && showIdleWeather)) {
+                        TickerAlertOverlay(
+                            alert = activeTicker,
+                            rssHeadlines = activeRss,
+                            layoutKey = layoutKey,
+                            isIdle = showIdleWeather,
+                            extraText = layoutExtraTextState,
+                            onMetaChanged = { accent, qr, cap ->
+                                activeAccentColor = accent
+                                activeRssQrUrl = qr
+                                activeQrCaption = cap
+                            }
+                        )
+                    }
                 }
             }
 
@@ -2570,6 +2677,10 @@ class MainActivity : ComponentActivity(), PlayerController {
     private fun TickerAlertOverlay(
         alert: EmergencyAlertRequest?,
         rssHeadlines: List<RssHeadline> = emptyList(),
+        layoutKey: String = "compact",
+        isIdle: Boolean = false,
+        extraText: String = "",
+        onMetaChanged: (Color, String, String) -> Unit = { _, _, _ -> },
         modifier: Modifier = Modifier
     ) {
         val isCriticalAlert = alert != null && alert.severity.equals("critical", ignoreCase = true)
@@ -2580,6 +2691,7 @@ class MainActivity : ComponentActivity(), PlayerController {
         val rssPerCycle = rssHeadlinesPerCycleState.coerceIn(1, 10)
         val totalCycle = alertPasses + rssPerCycle
         val showRssNow = when {
+            isIdle -> false
             isCriticalAlert -> false
             alert == null && rssHeadlines.isNotEmpty() -> true
             alert != null && rssHeadlines.isNotEmpty() -> (cycleStep % totalCycle) >= alertPasses
@@ -2590,30 +2702,42 @@ class MainActivity : ComponentActivity(), PlayerController {
         } else null
 
         val sev = alert?.severity?.lowercase().orEmpty()
-        val accent = if (activeRssItem != null) {
-            Color(0xFF0F766E) // Teal/slate para RSS Notícias
+        val accent = if (isIdle || activeRssItem != null) {
+            Color(0xFF0F766E) // Teal/slate para RSS Notícias / Info
         } else when (sev) {
             "critical" -> Color(0xFFDC2626)
             "warning" -> Color(0xFFD97706)
             else -> Color(0xFF0284C7)
         }
-        val clockColor = if (activeRssItem != null) {
+        val clockColor = if (isIdle || activeRssItem != null) {
             Color(0xFF99F6E4)
         } else when (sev) {
             "critical" -> Color(0xFFFECACA)
             "warning" -> Color(0xFFFDE68A)
             else -> Color(0xFF7DD3FC)
         }
-        val badgeLabel = if (activeRssItem != null) {
-            activeRssItem.feedName.ifBlank { "NOTÍCIAS" }.uppercase().take(18)
-        } else when (sev) {
-            "critical" -> "URGENTE"
-            "warning" -> "AVISO"
+        val badgeLabel = when {
+            isIdle -> "INFORMAÇÕES"
+            activeRssItem != null -> activeRssItem.feedName.ifBlank { "NOTÍCIAS" }.uppercase().take(18)
+            sev == "critical" -> "URGENTE"
+            sev == "warning" -> "AVISO"
             else -> "INFORMATIVO"
         }
-        val qrBitmap = remember(alert?.qrUrl, activeRssItem) {
-            val url = if (activeRssItem == null) alert?.qrUrl.orEmpty() else ""
-            if (url.isNotBlank()) QrCodeGenerator.createBitmap(url, 120)?.asImageBitmap() else null
+        val rawQrUrl = when {
+            isIdle -> ""
+            activeRssItem != null && rssShowQrCodeState ->
+                QrCodeGenerator.normalizeUrlForQr(activeRssItem.link, activeRssItem.title)
+            activeRssItem == null && alert != null ->
+                QrCodeGenerator.normalizeUrlForQr(alert.qrUrl, alert.title)
+            else -> ""
+        }
+        val qrCaption = if (activeRssItem != null) "LEIA A\nMATÉRIA" else "ACESSE\nO LINK"
+        LaunchedEffect(accent, rawQrUrl, qrCaption) {
+            onMetaChanged(accent, rawQrUrl, qrCaption)
+        }
+        val showInlineQr = (layoutKey == "compact" || layoutKey == "top_bottom") && rawQrUrl.isNotBlank()
+        val qrBitmap = remember(rawQrUrl, showInlineQr) {
+            if (showInlineQr && rawQrUrl.isNotBlank()) QrCodeGenerator.createBitmap(rawQrUrl, 120)?.asImageBitmap() else null
         }
 
         val pulseTransition = rememberInfiniteTransition(label = "ticker_live_dot")
@@ -2627,11 +2751,25 @@ class MainActivity : ComponentActivity(), PlayerController {
             label = "ticker_dot_alpha"
         )
 
-        val tickerText = remember(alert?.title, alert?.message, activeRssItem?.feedName, activeRssItem?.title) {
-            if (activeRssItem != null) {
+        val tickerText = remember(isIdle, extraText, alert?.title, alert?.message, activeRssItem?.feedName, activeRssItem?.title, activeRssItem?.description) {
+            if (isIdle) {
                 buildAnnotatedString {
-                    withStyle(SpanStyle(color = Color(0xFFF1F5F9), fontWeight = FontWeight.Medium)) {
+                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
+                        append(extraText.trim().ifBlank { weatherDataState?.cityName.orEmpty().ifBlank { "VKS TV" } })
+                    }
+                }
+            } else if (activeRssItem != null) {
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.SemiBold)) {
                         append(activeRssItem.title)
+                    }
+                    if (activeRssItem.description.isNotBlank()) {
+                        withStyle(SpanStyle(color = Color(0xFF64748B), fontWeight = FontWeight.Normal)) {
+                            append("   —   ")
+                        }
+                        withStyle(SpanStyle(color = Color(0xFFE2E8F0), fontWeight = FontWeight.Normal)) {
+                            append(activeRssItem.description)
+                        }
                     }
                 }
             } else {
@@ -2711,7 +2849,7 @@ class MainActivity : ComponentActivity(), PlayerController {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
+                    .height(if (layoutKey == "top_bottom") 56.dp else 50.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // Coluna 0: Badge diagonal esquerdo com ponto pulsante
@@ -2772,22 +2910,39 @@ class MainActivity : ComponentActivity(), PlayerController {
                     )
                 }
 
-                // Coluna 2: QR Code opcional
+                // Coluna 2: QR Code opcional (compacto em "compact" e com legenda em "top_bottom")
                 if (qrBitmap != null) {
-                    Surface(
-                        color = Color.White,
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 8.dp)
                     ) {
-                        Image(
-                            bitmap = qrBitmap,
-                            contentDescription = "QR Code do aviso",
-                            modifier = Modifier.size(38.dp).padding(2.dp)
-                        )
+                        Surface(
+                            color = Color.White,
+                            shape = RoundedCornerShape(4.dp)
+                        ) {
+                            Image(
+                                bitmap = qrBitmap,
+                                contentDescription = "QR Code",
+                                modifier = Modifier
+                                    .size(if (layoutKey == "top_bottom") 42.dp else 38.dp)
+                                    .padding(2.dp)
+                            )
+                        }
+                        if (layoutKey == "top_bottom") {
+                            Text(
+                                text = qrCaption,
+                                color = Color(0xFF99F6E4),
+                                fontSize = 8.5.sp,
+                                lineHeight = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(start = 6.dp)
+                            )
+                        }
                     }
                 }
 
-                // Coluna 3: Bloco diagonal direito com Hora | Data
+                // Coluna 3: Bloco diagonal direito com Hora | Data (exibido apenas no layout "compact")
+                if (layoutKey == "compact") {
                 Box(
                     modifier = Modifier.fillMaxHeight(),
                     contentAlignment = Alignment.CenterEnd
@@ -2870,6 +3025,421 @@ class MainActivity : ComponentActivity(), PlayerController {
                                 maxLines = 1
                             )
                         }
+                    }
+                }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun TopLayoutBar(
+        accent: Color,
+        clockColor: Color,
+        extraText: String,
+        weather: WeatherData?
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF0B111E))) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(42.dp)
+                    .padding(horizontal = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (extraText.isNotBlank()) {
+                    Surface(
+                        color = Color(0x2414B8A6),
+                        shape = RoundedCornerShape(999.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x7314B8A6))
+                    ) {
+                        Text(
+                            text = extraText.trim(),
+                            color = Color(0xFF99F6E4),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp).widthIn(max = 280.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.weight(1f))
+                if (weather != null) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        WeatherVectorIcon(kind = weather.iconKind, modifier = Modifier.size(20.dp))
+                        Text(
+                            text = "${weather.temperatureC}°C",
+                            color = Color(0xFFF8FAFC),
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        if (weather.cityName.isNotBlank()) {
+                            Text(
+                                text = weather.cityName,
+                                color = Color(0xFF94A3B8),
+                                fontSize = 10.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.widthIn(max = 96.dp)
+                            )
+                        }
+                    }
+                    if (weather.forecastDays.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+                            weather.forecastDays.take(3).forEach { d ->
+                                Surface(
+                                    color = Color(0xA61E293B),
+                                    shape = RoundedCornerShape(5.dp),
+                                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                    ) {
+                                        Text(d.dayLabel, color = Color(0xFF94A3B8), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                        WeatherVectorIcon(kind = d.iconKind, modifier = Modifier.size(13.dp))
+                                        Text("${d.maxTempC}°/${d.minTempC}°", color = Color(0xFFF8FAFC), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Box(modifier = Modifier.padding(horizontal = 10.dp).width(1.dp).height(18.dp).background(Color(0xFF1E293B)))
+                }
+                Text(
+                    text = clockTextState,
+                    color = clockColor,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = dateTextState.take(5),
+                    color = Color(0xFF94A3B8),
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            Box(modifier = Modifier.fillMaxWidth().height(2.dp).background(accent))
+        }
+    }
+
+    @Composable
+    private fun SideLayoutBar(
+        isLeft: Boolean,
+        accent: Color,
+        clockColor: Color,
+        extraText: String,
+        weather: WeatherData?,
+        qrUrl: String,
+        qrCaption: String
+    ) {
+        val qrBitmap = remember(qrUrl) {
+            if (qrUrl.isNotBlank()) QrCodeGenerator.createBitmap(qrUrl, 160)?.asImageBitmap() else null
+        }
+        Row(modifier = Modifier.width(224.dp).fillMaxHeight().background(Color(0xFF0B111E))) {
+            if (!isLeft) {
+                Box(modifier = Modifier.width(2.dp).fillMaxHeight().background(accent))
+            }
+            Column(
+                modifier = Modifier.weight(1f).fillMaxHeight().padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                // Clock card
+                Surface(
+                    color = Color(0xE00F172A),
+                    shape = RoundedCornerShape(8.dp),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        Text(
+                            text = clockTextState,
+                            color = clockColor,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = dateTextState.take(5),
+                            color = Color(0xFF94A3B8),
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+
+                // Weather + 3 days
+                if (weather != null) {
+                    Surface(
+                        color = Color(0xE00F172A),
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 8.dp)) {
+                            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                Text("CLIMA & 3 DIAS", color = Color(0xFF64748B), fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                                if (weather.cityName.isNotBlank()) {
+                                    Text(
+                                        weather.cityName,
+                                        color = Color(0xFF99F6E4),
+                                        fontSize = 8.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 90.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                WeatherVectorIcon(kind = weather.iconKind, modifier = Modifier.size(30.dp))
+                                Column {
+                                    Text("${weather.temperatureC}°C", color = Color(0xFFF8FAFC), fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
+                                    Text(weather.conditionLabel, color = Color(0xFF94A3B8), fontSize = 9.sp, maxLines = 1)
+                                }
+                            }
+                            if (weather.forecastDays.isNotEmpty()) {
+                                Spacer(modifier = Modifier.height(7.dp))
+                                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    weather.forecastDays.take(3).forEach { d ->
+                                        Surface(
+                                            color = Color(0xA61E293B),
+                                            shape = RoundedCornerShape(6.dp),
+                                            border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B)),
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(vertical = 5.dp, horizontal = 2.dp),
+                                                horizontalAlignment = Alignment.CenterHorizontally
+                                            ) {
+                                                Text(d.dayLabel, color = Color(0xFF94A3B8), fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                                                WeatherVectorIcon(kind = d.iconKind, modifier = Modifier.size(18.dp).padding(vertical = 2.dp))
+                                                Text("${d.maxTempC}°/${d.minTempC}°", color = Color(0xFFF8FAFC), fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // QR Card
+                if (qrBitmap != null) {
+                    Surface(
+                        color = Color(0xE00F172A),
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x7814B8A6)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            Text(
+                                if (qrCaption.contains("MATÉRIA")) "QR DA NOTÍCIA" else "QR DO AVISO",
+                                color = Color(0xFF64748B),
+                                fontSize = 8.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Surface(color = Color.White, shape = RoundedCornerShape(6.dp)) {
+                                Image(
+                                    bitmap = qrBitmap,
+                                    contentDescription = "QR Code",
+                                    modifier = Modifier.size(102.dp).padding(5.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.height(5.dp))
+                            Text(
+                                qrCaption.replace("\n", " "),
+                                color = Color(0xFF99F6E4),
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text("Aponte a câmera do celular", color = Color(0xFF94A3B8), fontSize = 8.sp)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.weight(1f))
+
+                // Extra card
+                if (extraText.isNotBlank()) {
+                    Surface(
+                        color = Color(0x240F766E),
+                        shape = RoundedCornerShape(8.dp),
+                        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x6914B8A6)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 9.dp, vertical = 7.dp)) {
+                            Text("INFORMAÇÃO", color = Color(0xFF64748B), fontSize = 8.sp, fontWeight = FontWeight.Bold)
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(extraText.trim(), color = Color(0xFFE2E8F0), fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                }
+            }
+            if (isLeft) {
+                Box(modifier = Modifier.width(2.dp).fillMaxHeight().background(accent))
+            }
+        }
+    }
+
+    @Composable
+    private fun ExpandedBottomBar(
+        alert: EmergencyAlertRequest?,
+        rssHeadlines: List<RssHeadline>,
+        isIdle: Boolean,
+        extraText: String,
+        weather: WeatherData?,
+        onMetaChanged: (Color, String, String) -> Unit
+    ) {
+        val isCriticalAlert = alert != null && alert.severity.equals("critical", ignoreCase = true)
+        var cycleStep by remember(alert?.title, alert?.message) { mutableIntStateOf(0) }
+        var rssCursor by remember { mutableIntStateOf(0) }
+
+        val alertPasses = rssAlertPassesState.coerceIn(1, 10)
+        val rssPerCycle = rssHeadlinesPerCycleState.coerceIn(1, 10)
+        val totalCycle = alertPasses + rssPerCycle
+        val showRssNow = when {
+            isIdle -> false
+            isCriticalAlert -> false
+            alert == null && rssHeadlines.isNotEmpty() -> true
+            alert != null && rssHeadlines.isNotEmpty() -> (cycleStep % totalCycle) >= alertPasses
+            else -> false
+        }
+        val activeRssItem = if (showRssNow && rssHeadlines.isNotEmpty()) {
+            rssHeadlines[rssCursor % rssHeadlines.size]
+        } else null
+
+        val sev = alert?.severity?.lowercase().orEmpty()
+        val accent = if (isIdle || activeRssItem != null) Color(0xFF0F766E) else when (sev) {
+            "critical" -> Color(0xFFDC2626)
+            "warning" -> Color(0xFFD97706)
+            else -> Color(0xFF0284C7)
+        }
+        val badgeLabel = when {
+            isIdle -> "INFORMAÇÕES"
+            activeRssItem != null -> activeRssItem.feedName.ifBlank { "NOTÍCIAS" }.uppercase().take(18)
+            sev == "critical" -> "URGENTE"
+            sev == "warning" -> "AVISO"
+            else -> "INFORMATIVO"
+        }
+        val titleText = when {
+            isIdle -> extraText.trim().ifBlank { weather?.cityName.orEmpty().ifBlank { "VKS TV" } }
+            activeRssItem != null -> activeRssItem.title
+            else -> alert?.title.orEmpty().ifBlank { badgeLabel }
+        }
+        val descText = when {
+            isIdle -> dateTextState
+            activeRssItem != null -> activeRssItem.description
+            else -> alert?.message.orEmpty()
+        }
+        val rawQrUrl = when {
+            isIdle -> ""
+            activeRssItem != null && rssShowQrCodeState ->
+                QrCodeGenerator.normalizeUrlForQr(activeRssItem.link, activeRssItem.title)
+            activeRssItem == null && alert != null ->
+                QrCodeGenerator.normalizeUrlForQr(alert.qrUrl, alert.title)
+            else -> ""
+        }
+        val qrCaption = if (activeRssItem != null) "LEIA A\nMATÉRIA" else "ACESSE\nO LINK"
+        LaunchedEffect(accent, rawQrUrl, qrCaption) {
+            onMetaChanged(accent, rawQrUrl, qrCaption)
+        }
+        val cycleDelayMs = when (tickerSpeedState.lowercase()) {
+            "slow" -> 14_000L
+            "fast" -> 7_000L
+            else -> 10_000L
+        }
+        LaunchedEffect(isIdle, isCriticalAlert, rssHeadlines.size, cycleDelayMs) {
+            if (!isIdle && !isCriticalAlert && rssHeadlines.isNotEmpty()) {
+                while (true) {
+                    kotlinx.coroutines.delay(cycleDelayMs)
+                    if (showRssNow) {
+                        rssCursor = (rssCursor + 1) % rssHeadlines.size
+                    }
+                    cycleStep++
+                }
+            }
+        }
+        val qrBitmap = remember(rawQrUrl) {
+            if (rawQrUrl.isNotBlank()) QrCodeGenerator.createBitmap(rawQrUrl, 128)?.asImageBitmap() else null
+        }
+
+        Column(modifier = Modifier.fillMaxWidth().background(Color(0xFF0B111E))) {
+            Box(modifier = Modifier.fillMaxWidth().height(3.dp).background(accent))
+            Row(modifier = Modifier.fillMaxWidth().height(91.dp), verticalAlignment = Alignment.CenterVertically) {
+                Column(
+                    modifier = Modifier.weight(1f).padding(horizontal = 14.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(color = accent, shape = RoundedCornerShape(4.dp)) {
+                            Text(badgeLabel, color = Color.White, fontSize = 9.5.sp, fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp))
+                        }
+                        Text("Atualizado · $clockTextState · ${dateTextState.take(5)}", color = Color(0xFF94A3B8), fontSize = 10.sp)
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(titleText, color = Color(0xFFF8FAFC), fontSize = 14.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (descText.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(descText, color = Color(0xFFCBD5E1), fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+
+                if (weather != null) {
+                    Row(
+                        modifier = Modifier.fillMaxHeight().background(Color(0x8C0F172A)).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        WeatherVectorIcon(kind = weather.iconKind, modifier = Modifier.size(26.dp))
+                        Column {
+                            Text("${weather.temperatureC}°C", color = Color(0xFFF8FAFC), fontSize = 15.sp, fontWeight = FontWeight.ExtraBold)
+                            if (weather.cityName.isNotBlank()) {
+                                Text(weather.cityName, color = Color(0xFF94A3B8), fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 80.dp))
+                            }
+                        }
+                        weather.forecastDays.take(3).forEach { d ->
+                            Surface(
+                                color = Color(0xB31E293B),
+                                shape = RoundedCornerShape(6.dp),
+                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFF1E293B))
+                            ) {
+                                Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(d.dayLabel, color = Color(0xFF94A3B8), fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                                    WeatherVectorIcon(kind = d.iconKind, modifier = Modifier.size(16.dp))
+                                    Text("${d.maxTempC}°/${d.minTempC}°", color = Color(0xFFF8FAFC), fontSize = 8.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                if (qrBitmap != null) {
+                    Row(
+                        modifier = Modifier.fillMaxHeight().background(Color(0xE00F172A)).padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(color = Color.White, shape = RoundedCornerShape(5.dp)) {
+                            Image(bitmap = qrBitmap, contentDescription = "QR Code", modifier = Modifier.size(66.dp).padding(3.dp))
+                        }
+                        Text(qrCaption, color = Color(0xFF99F6E4), fontSize = 9.sp, lineHeight = 11.sp, fontWeight = FontWeight.Bold)
                     }
                 }
             }

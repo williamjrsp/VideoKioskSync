@@ -13,36 +13,43 @@ namespace VideoKioskSync
     /// </summary>
     public static class QrCodeGenerator
     {
-        // Capacidade de bytes (modo Byte, ECC M) para versões 1..10
+        // Capacidade de bytes (modo Byte, ECC M) para versões 1..18
         private static readonly int[] ByteCapacityM = new int[] {
-            0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213
+            0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213,
+            251, 287, 331, 362, 412, 450, 504, 560
         };
 
-        // Total de codewords de dados (ECC M) para versões 1..10
+        // Total de codewords de dados (ECC M) para versões 1..18
         private static readonly int[] DataCodewordsM = new int[] {
-            0, 16, 28, 44, 64, 86, 108, 124, 154, 182, 216
+            0, 16, 28, 44, 64, 86, 108, 124, 154, 182, 216,
+            254, 290, 334, 365, 415, 453, 507, 563
         };
 
-        // Codewords de ECC por bloco (ECC M) para versões 1..10
+        // Codewords de ECC por bloco (ECC M) para versões 1..18
         private static readonly int[] EccPerBlockM = new int[] {
-            0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26
+            0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26,
+            30, 22, 22, 24, 24, 28, 28, 26
         };
 
-        // Quantidade de blocos grupo 1 e grupo 2 (ECC M) para versões 1..10
+        // Quantidade de blocos grupo 1 e grupo 2 (ECC M) para versões 1..18
         private static readonly int[] NumBlocks1M = new int[] {
-            0, 1, 1, 1, 2, 2, 4, 4, 2, 3, 4
+            0, 1, 1, 1, 2, 2, 4, 4, 2, 3, 4,
+            1, 6, 8, 4, 5, 7, 10, 9
         };
         private static readonly int[] DataPerBlock1M = new int[] {
-            0, 16, 28, 44, 32, 43, 27, 31, 38, 36, 43
+            0, 16, 28, 44, 32, 43, 27, 31, 38, 36, 43,
+            50, 36, 37, 40, 41, 45, 46, 43
         };
         private static readonly int[] NumBlocks2M = new int[] {
-            0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 1
+            0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 1,
+            4, 2, 1, 5, 5, 3, 1, 4
         };
         private static readonly int[] DataPerBlock2M = new int[] {
-            0, 0, 0, 0, 0, 0, 0, 0, 39, 37, 44
+            0, 0, 0, 0, 0, 0, 0, 0, 39, 37, 44,
+            51, 37, 38, 41, 42, 46, 47, 44
         };
 
-        // Posições de alignment patterns para versões 1..10
+        // Posições de alignment patterns para versões 1..18
         private static readonly int[][] AlignmentPositions = new int[][] {
             new int[0],
             new int[0],
@@ -54,7 +61,15 @@ namespace VideoKioskSync
             new int[] { 6, 22, 38 },
             new int[] { 6, 24, 42 },
             new int[] { 6, 26, 46 },
-            new int[] { 6, 28, 50 }
+            new int[] { 6, 28, 50 },
+            new int[] { 6, 30, 54 },
+            new int[] { 6, 32, 58 },
+            new int[] { 6, 34, 62 },
+            new int[] { 6, 26, 46, 66 },
+            new int[] { 6, 26, 48, 70 },
+            new int[] { 6, 26, 50, 74 },
+            new int[] { 6, 30, 54, 78 },
+            new int[] { 6, 30, 56, 82 }
         };
 
         private static readonly int[] GfExp = new int[512];
@@ -95,12 +110,78 @@ namespace VideoKioskSync
                 return false;
             }
             byte[] utf8 = Encoding.UTF8.GetBytes(trimmed);
-            if (utf8.Length > ByteCapacityM[10])
+            if (utf8.Length > ByteCapacityM[18])
             {
-                error = string.Format("URL muito longa para o QR Code (máximo {0} bytes).", ByteCapacityM[10]);
+                error = string.Format("URL muito longa para o QR Code (máximo {0} bytes).", ByteCapacityM[18]);
                 return false;
             }
             return true;
+        }
+
+        public static string NormalizeUrlForQr(string rawUrl, string fallbackTitle)
+        {
+            if (string.IsNullOrWhiteSpace(rawUrl))
+            {
+                return string.Empty;
+            }
+            string trimmed = rawUrl.Trim();
+            Uri uri;
+            if (!Uri.TryCreate(trimmed, UriKind.Absolute, out uri) ||
+                (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                return string.Empty;
+            }
+
+            string clean = StripTrackingParams(uri);
+            if (Encoding.UTF8.GetByteCount(clean) <= ByteCapacityM[18])
+            {
+                return clean;
+            }
+
+            if (!string.IsNullOrWhiteSpace(fallbackTitle))
+            {
+                string t = fallbackTitle.Trim();
+                if (t.Length > 90) t = t.Substring(0, 90).TrimEnd();
+                return "https://news.google.com/search?q=" + Uri.EscapeDataString(t) + "&hl=pt-BR";
+            }
+            return string.Empty;
+        }
+
+        private static string StripTrackingParams(Uri uri)
+        {
+            try
+            {
+                string q = uri.Query;
+                if (string.IsNullOrEmpty(q) || q == "?")
+                {
+                    return uri.GetLeftPart(UriPartial.Path) + uri.Fragment;
+                }
+                string raw = q.StartsWith("?") ? q.Substring(1) : q;
+                string[] parts = raw.Split(new char[] { '&' }, StringSplitOptions.RemoveEmptyEntries);
+                var kept = new List<string>(parts.Length);
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    string part = parts[i];
+                    int eq = part.IndexOf('=');
+                    string key = (eq >= 0 ? part.Substring(0, eq) : part).ToLowerInvariant();
+                    if (key == "utm_source" || key == "utm_medium" || key == "utm_campaign" ||
+                        key == "utm_term" || key == "utm_content" || key == "fbclid" || key == "gclid")
+                    {
+                        continue;
+                    }
+                    kept.Add(part);
+                }
+                string basePath = uri.GetLeftPart(UriPartial.Path);
+                if (kept.Count == 0)
+                {
+                    return basePath + uri.Fragment;
+                }
+                return basePath + "?" + string.Join("&", kept.ToArray()) + uri.Fragment;
+            }
+            catch
+            {
+                return uri.AbsoluteUri;
+            }
         }
 
         public static bool[,] EncodeMatrix(string text)
@@ -112,7 +193,7 @@ namespace VideoKioskSync
 
             byte[] dataBytes = Encoding.UTF8.GetBytes(text);
             int version = -1;
-            for (int v = 1; v <= 10; v++)
+            for (int v = 1; v <= 18; v++)
             {
                 if (dataBytes.Length <= ByteCapacityM[v])
                 {

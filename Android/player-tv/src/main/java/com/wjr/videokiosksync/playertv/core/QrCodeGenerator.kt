@@ -10,13 +10,34 @@ import java.net.URLEncoder
  * Ported directly from Shared/QrCodeGenerator.cs with zero external dependencies.
  */
 object QrCodeGenerator {
-    private val BYTE_CAPACITY_M = intArrayOf(0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213)
-    private val DATA_CODEWORDS_M = intArrayOf(0, 16, 28, 44, 64, 86, 108, 124, 154, 182, 216)
-    private val ECC_PER_BLOCK_M = intArrayOf(0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26)
-    private val NUM_BLOCKS_1_M = intArrayOf(0, 1, 1, 1, 2, 2, 4, 4, 2, 3, 4)
-    private val DATA_PER_BLOCK_1_M = intArrayOf(0, 16, 28, 44, 32, 43, 27, 31, 38, 36, 43)
-    private val NUM_BLOCKS_2_M = intArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 1)
-    private val DATA_PER_BLOCK_2_M = intArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 39, 37, 44)
+    private val BYTE_CAPACITY_M = intArrayOf(
+        0, 14, 26, 42, 62, 84, 106, 122, 152, 180, 213,
+        251, 287, 331, 362, 412, 450, 504, 560
+    )
+    private val DATA_CODEWORDS_M = intArrayOf(
+        0, 16, 28, 44, 64, 86, 108, 124, 154, 182, 216,
+        254, 290, 334, 365, 415, 453, 507, 563
+    )
+    private val ECC_PER_BLOCK_M = intArrayOf(
+        0, 10, 16, 26, 18, 24, 16, 18, 22, 22, 26,
+        30, 22, 22, 24, 24, 28, 28, 26
+    )
+    private val NUM_BLOCKS_1_M = intArrayOf(
+        0, 1, 1, 1, 2, 2, 4, 4, 2, 3, 4,
+        1, 6, 8, 4, 5, 7, 10, 9
+    )
+    private val DATA_PER_BLOCK_1_M = intArrayOf(
+        0, 16, 28, 44, 32, 43, 27, 31, 38, 36, 43,
+        50, 36, 37, 40, 41, 45, 46, 43
+    )
+    private val NUM_BLOCKS_2_M = intArrayOf(
+        0, 0, 0, 0, 0, 0, 0, 0, 2, 2, 1,
+        4, 2, 1, 5, 5, 3, 1, 4
+    )
+    private val DATA_PER_BLOCK_2_M = intArrayOf(
+        0, 0, 0, 0, 0, 0, 0, 0, 39, 37, 44,
+        51, 37, 38, 41, 42, 46, 47, 44
+    )
 
     private val ALIGNMENT_POSITIONS = arrayOf(
         intArrayOf(),
@@ -29,7 +50,15 @@ object QrCodeGenerator {
         intArrayOf(6, 22, 38),
         intArrayOf(6, 24, 42),
         intArrayOf(6, 26, 46),
-        intArrayOf(6, 28, 50)
+        intArrayOf(6, 28, 50),
+        intArrayOf(6, 30, 54),
+        intArrayOf(6, 32, 58),
+        intArrayOf(6, 34, 62),
+        intArrayOf(6, 26, 46, 66),
+        intArrayOf(6, 26, 48, 70),
+        intArrayOf(6, 26, 50, 74),
+        intArrayOf(6, 30, 54, 78),
+        intArrayOf(6, 30, 56, 82)
     )
 
     private val gfExp = IntArray(512)
@@ -55,10 +84,47 @@ object QrCodeGenerator {
             return false to "Informe uma URL completa iniciando com http:// ou https://."
         }
         val utf8 = trimmed.toByteArray(Charsets.UTF_8)
-        if (utf8.size > BYTE_CAPACITY_M[10]) {
-            return false to "URL muito longa para o QR Code (máximo ${BYTE_CAPACITY_M[10]} bytes)."
+        if (utf8.size > BYTE_CAPACITY_M[18]) {
+            return false to "URL muito longa para o QR Code (máximo ${BYTE_CAPACITY_M[18]} bytes)."
         }
         return true to null
+    }
+
+    fun normalizeUrlForQr(rawUrl: String?, fallbackTitle: String? = null): String {
+        val trimmed = rawUrl?.trim().orEmpty()
+        if (trimmed.isEmpty()) return ""
+        val uri = try { URI(trimmed) } catch (_: Exception) { null }
+        val scheme = uri?.scheme?.lowercase()
+        if (uri == null || !uri.isAbsolute || (scheme != "http" && scheme != "https")) {
+            return ""
+        }
+        val clean = stripTrackingParams(uri)
+        if (clean.toByteArray(Charsets.UTF_8).size <= BYTE_CAPACITY_M[18]) {
+            return clean
+        }
+        val title = fallbackTitle?.trim().orEmpty()
+        if (title.isNotEmpty()) {
+            val truncated = if (title.length > 90) title.substring(0, 90).trimEnd() else title
+            return "https://news.google.com/search?q=${URLEncoder.encode(truncated, "UTF-8")}&hl=pt-BR"
+        }
+        return ""
+    }
+
+    private fun stripTrackingParams(uri: URI): String {
+        return try {
+            val base = uri.toString().substringBefore('#').substringBefore('?')
+            val frag = uri.rawFragment?.let { "#$it" }.orEmpty()
+            val query = uri.rawQuery
+            if (query.isNullOrBlank()) return base + frag
+            val drop = setOf("utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content", "fbclid", "gclid")
+            val kept = query.split('&').filter { part ->
+                val key = part.substringBefore('=').lowercase()
+                part.isNotBlank() && key !in drop
+            }
+            if (kept.isEmpty()) base + frag else "$base?${kept.joinToString("&")}$frag"
+        } catch (_: Exception) {
+            uri.toString()
+        }
     }
 
     fun buildStandbyQrUrl(
@@ -78,7 +144,7 @@ object QrCodeGenerator {
     fun encodeMatrix(text: String): Array<BooleanArray>? {
         if (text.isEmpty()) return null
         val dataBytes = text.toByteArray(Charsets.UTF_8)
-        val version = (1..10).firstOrNull { dataBytes.size <= BYTE_CAPACITY_M[it] } ?: return null
+        val version = (1..18).firstOrNull { dataBytes.size <= BYTE_CAPACITY_M[it] } ?: return null
 
         val totalDataCw = DATA_CODEWORDS_M[version]
         val bits = ArrayList<Int>(totalDataCw * 8)

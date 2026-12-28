@@ -21,7 +21,10 @@ class QrCodeGeneratorTest {
         assertEquals(matrix.size, matrix[0].size)
 
         assertFalse(QrCodeGenerator.isSupportedUrl("ftp://invalid").first)
-        assertFalse(QrCodeGenerator.isSupportedUrl("https://a.com/" + "x".repeat(220)).first)
+        assertTrue(QrCodeGenerator.isSupportedUrl("https://a.com/" + "x".repeat(300)).first)
+        assertFalse(QrCodeGenerator.isSupportedUrl("https://a.com/" + "x".repeat(570)).first)
         assertTrue(QrCodeGenerator.isSupportedUrl("https://example.com").first)
+        val norm = QrCodeGenerator.normalizeUrlForQr("https://example.com/art?utm_source=test&id=1", "Titulo")
+        assertEquals("https://example.com/art?id=1", norm)
     }
 }

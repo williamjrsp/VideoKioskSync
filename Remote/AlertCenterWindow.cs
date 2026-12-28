@@ -116,7 +116,7 @@ namespace VideoKioskSync
                 HorizontalAlignment = HorizontalAlignment.Left
             };
             var navStack = new StackPanel { Orientation = Orientation.Horizontal };
-            bool startInSettings = initialTab == "settings" || initialTab == "weather" || initialTab == "tags" || initialTab == "defaults";
+            bool startInSettings = initialTab == "settings" || initialTab == "weather" || initialTab == "rss" || initialTab == "layout" || initialTab == "tags" || initialTab == "defaults";
             var tabSend = MakeTabRadio("AlertCenter_Tab", "Enviar Agora", !startInSettings && (initialTab == "send" || initialTab == "active"));
             var tabSched = MakeTabRadio("AlertCenter_Tab", "Agendados", initialTab == "scheduled");
             var tabTemplates = MakeTabRadio("AlertCenter_Tab", "Modelos", initialTab == "templates");
@@ -159,7 +159,7 @@ namespace VideoKioskSync
                 Margin = new Thickness(8, 2, 8, 8)
             });
 
-            string initSettingsSec = initialTab == "tags" ? "tags" : (initialTab == "rss" ? "rss" : (initialTab == "defaults" || isBatch ? "defaults" : "weather"));
+            string initSettingsSec = initialTab == "tags" ? "tags" : (initialTab == "layout" ? "layout" : (initialTab == "rss" ? "rss" : (initialTab == "defaults" || isBatch ? "defaults" : "weather")));
             Func<string, bool, RadioButton> makeSideNav = (label, isChecked) =>
             {
                 var rb = MakeTabRadio("AlertCenter_SettingsSec", label, isChecked);
@@ -171,10 +171,12 @@ namespace VideoKioskSync
             };
             var secWeather = makeSideNav("Clima & Cidade", initSettingsSec == "weather");
             var secRss = makeSideNav("RSS / Notícias", initSettingsSec == "rss");
+            var secLayout = makeSideNav("Layout da Tela", initSettingsSec == "layout");
             var secDefaults = makeSideNav("Mensagem Padrão", initSettingsSec == "defaults");
             var secTags = makeSideNav("Tags de Avisos", initSettingsSec == "tags");
             settingsNavStack.Children.Add(secWeather);
             settingsNavStack.Children.Add(secRss);
+            settingsNavStack.Children.Add(secLayout);
             settingsNavStack.Children.Add(secDefaults);
             settingsNavStack.Children.Add(secTags);
             settingsNavCard.Child = settingsNavStack;
@@ -185,10 +187,12 @@ namespace VideoKioskSync
             var settingsRightHost = new Grid();
             var weatherHost = new StackPanel();
             var rssHost = new StackPanel { Visibility = Visibility.Collapsed };
+            var layoutHost = new StackPanel { Visibility = Visibility.Collapsed };
             var defaultsHost = new StackPanel { Visibility = Visibility.Collapsed };
             var tagsHost = new StackPanel { Visibility = Visibility.Collapsed };
             settingsRightHost.Children.Add(weatherHost);
             settingsRightHost.Children.Add(rssHost);
+            settingsRightHost.Children.Add(layoutHost);
             settingsRightHost.Children.Add(defaultsHost);
             settingsRightHost.Children.Add(tagsHost);
             settingsRightScroll.Content = settingsRightHost;
@@ -238,11 +242,13 @@ namespace VideoKioskSync
             {
                 weatherHost.Visibility = secWeather.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                 rssHost.Visibility = secRss.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                layoutHost.Visibility = secLayout.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                 defaultsHost.Visibility = secDefaults.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                 tagsHost.Visibility = secTags.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             };
             secWeather.Checked += (s, e) => switchSettingsSection();
             secRss.Checked += (s, e) => switchSettingsSection();
+            secLayout.Checked += (s, e) => switchSettingsSection();
             secDefaults.Checked += (s, e) => switchSettingsSection();
             secTags.Checked += (s, e) => switchSettingsSection();
 
@@ -2119,9 +2125,16 @@ namespace VideoKioskSync
                 }
                 rStack.Children.Add(shortcutWrap);
 
+                var saveBtnRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 var btnSaveRss = UiStyles.CreatePrimaryButton("Salvar RSS no Player", 30);
                 btnSaveRss.HorizontalAlignment = HorizontalAlignment.Left;
                 btnSaveRss.MinWidth = 175;
+                saveBtnRow.Children.Add(btnSaveRss);
+                var btnGoLayout = UiStyles.CreateGhostButton("Escolher Layout da Tela e QR Code →", 30);
+                btnGoLayout.FontSize = 11;
+                btnGoLayout.Margin = new Thickness(10, 0, 0, 0);
+                btnGoLayout.Click += (s, e) => { secLayout.IsChecked = true; };
+                saveBtnRow.Children.Add(btnGoLayout);
                 btnSaveRss.Click += async (s, e) =>
                 {
                     var libFeeds = AlertLibraryStore.ListRssFeeds();
@@ -2159,7 +2172,7 @@ namespace VideoKioskSync
                         lblStatus.Text = rErr ?? "Falha ao salvar RSS no Player.";
                     }
                 };
-                rStack.Children.Add(btnSaveRss);
+                rStack.Children.Add(saveBtnRow);
 
                 rCard.Child = rStack;
                 rssHost.Children.Add(rCard);
@@ -2212,6 +2225,533 @@ namespace VideoKioskSync
                 });
             };
 
+            Action renderLayoutSettings = () =>
+            {
+                layoutHost.Children.Clear();
+                var lCard = UiStyles.CreateCard(new Thickness(14, 12, 14, 12), 6);
+                var lStack = new StackPanel();
+                lStack.Children.Add(UiStyles.CreateSectionHeader("LAYOUT DA TELA (ZERO SOBREPOSIÇÃO AO VÍDEO)", UiStyles.IconMonitor, Theme.TextSecondaryBrush));
+                lStack.Children.Add(new TextBlock
+                {
+                    Text = "Escolha como as notícias RSS, avisos, previsão de 3 dias, QR Code e o Card Extra ficam posicionados ao redor do vídeo. A pré-visualização 16:9 abaixo reflete suas escolhas em tempo real antes de aplicar.",
+                    FontSize = 11.5,
+                    Foreground = Theme.TextSecondaryBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 6, 0, 10)
+                });
+
+                if (isBatch || api == null)
+                {
+                    lStack.Children.Add(new TextBlock
+                    {
+                        Text = "Abra a Central de Avisos conectada a um Player específico para configurar e pré-visualizar o layout dele.",
+                        FontSize = 12,
+                        Foreground = Theme.TextMutedBrush,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    lCard.Child = lStack;
+                    layoutHost.Children.Add(lCard);
+                    return;
+                }
+
+                string selectedLayout = ScreenLayoutHelper.Compact;
+                string previewScenario = "rss"; // rss | info | critical | idle
+                string previewCity = (activeEntry != null && !string.IsNullOrWhiteSpace(activeEntry.CityName)) ? activeEntry.CityName.Trim() : "Cidade";
+                System.Windows.Media.Imaging.BitmapImage liveSnapshotBmp = null;
+                var sampleQrBmp = QrCodeGenerator.CreateBitmapSource("https://news.google.com", 96);
+
+                // 5 wireframe cards
+                var thumbGrid = new System.Windows.Controls.Primitives.UniformGrid { Columns = 5, Margin = new Thickness(0, 0, 0, 10) };
+                var thumbBorders = new Dictionary<string, Border>(StringComparer.OrdinalIgnoreCase);
+
+                Func<string, UIElement> buildWire = key =>
+                {
+                    var box = new Border
+                    {
+                        Height = 38,
+                        Background = new SolidColorBrush(Color.FromRgb(2, 6, 23)),
+                        BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(3),
+                        Padding = new Thickness(2),
+                        Margin = new Thickness(0, 0, 0, 4)
+                    };
+                    var g = new Grid();
+                    var vidBrush = new SolidColorBrush(Color.FromRgb(30, 58, 95));
+                    var barBrush = new SolidColorBrush(Color.FromRgb(15, 118, 110));
+                    var topBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85));
+
+                    if (key == ScreenLayoutHelper.TopBottom)
+                    {
+                        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+                        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(7) });
+                        var t = new Border { Background = topBrush, CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 0, 0, 1.5) };
+                        var v = new Border { Background = vidBrush, CornerRadius = new CornerRadius(1) };
+                        var b = new Border { Background = barBrush, CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 1.5, 0, 0) };
+                        Grid.SetRow(t, 0); Grid.SetRow(v, 1); Grid.SetRow(b, 2);
+                        g.Children.Add(t); g.Children.Add(v); g.Children.Add(b);
+                    }
+                    else if (key == ScreenLayoutHelper.LBarRight || key == ScreenLayoutHelper.LBarLeft)
+                    {
+                        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+                        var mid = new Grid();
+                        if (key == ScreenLayoutHelper.LBarLeft)
+                        {
+                            mid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+                            mid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                            var sd = new Border { Background = barBrush, CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 0, 1.5, 0) };
+                            var v = new Border { Background = vidBrush, CornerRadius = new CornerRadius(1) };
+                            Grid.SetColumn(sd, 0); Grid.SetColumn(v, 1);
+                            mid.Children.Add(sd); mid.Children.Add(v);
+                        }
+                        else
+                        {
+                            mid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                            mid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+                            var v = new Border { Background = vidBrush, CornerRadius = new CornerRadius(1) };
+                            var sd = new Border { Background = barBrush, CornerRadius = new CornerRadius(1), Margin = new Thickness(1.5, 0, 0, 0) };
+                            Grid.SetColumn(v, 0); Grid.SetColumn(sd, 1);
+                            mid.Children.Add(v); mid.Children.Add(sd);
+                        }
+                        var b = new Border { Background = barBrush, CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 1.5, 0, 0) };
+                        Grid.SetRow(mid, 0); Grid.SetRow(b, 1);
+                        g.Children.Add(mid); g.Children.Add(b);
+                    }
+                    else if (key == ScreenLayoutHelper.BottomExpanded)
+                    {
+                        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(11) });
+                        var v = new Border { Background = vidBrush, CornerRadius = new CornerRadius(1) };
+                        var b = new Border { Background = barBrush, CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 1.5, 0, 0) };
+                        Grid.SetRow(v, 0); Grid.SetRow(b, 1);
+                        g.Children.Add(v); g.Children.Add(b);
+                    }
+                    else
+                    {
+                        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                        g.RowDefinitions.Add(new RowDefinition { Height = new GridLength(6) });
+                        var v = new Border { Background = vidBrush, CornerRadius = new CornerRadius(1) };
+                        var b = new Border { Background = barBrush, CornerRadius = new CornerRadius(1), Margin = new Thickness(0, 1.5, 0, 0) };
+                        Grid.SetRow(v, 0); Grid.SetRow(b, 1);
+                        g.Children.Add(v); g.Children.Add(b);
+                    }
+                    box.Child = g;
+                    return box;
+                };
+
+                var layoutDefs = new[]
+                {
+                    new { Key = ScreenLayoutHelper.Compact, Title = "Faixa Compacta" },
+                    new { Key = ScreenLayoutHelper.LBarRight, Title = "L-Bar Direita" },
+                    new { Key = ScreenLayoutHelper.LBarLeft, Title = "L-Bar Esquerda" },
+                    new { Key = ScreenLayoutHelper.BottomExpanded, Title = "Rodapé Expandido" },
+                    new { Key = ScreenLayoutHelper.TopBottom, Title = "Topo + Rodapé" }
+                };
+
+                Action rebuildPreview = null;
+
+                foreach (var def in layoutDefs)
+                {
+                    string capturedKey = def.Key;
+                    var tb = new Border
+                    {
+                        Background = Theme.PanelAltBrush,
+                        BorderBrush = Theme.BorderBrush,
+                        BorderThickness = new Thickness(1.5),
+                        CornerRadius = new CornerRadius(6),
+                        Padding = new Thickness(6),
+                        Margin = new Thickness(0, 0, 6, 0),
+                        Cursor = System.Windows.Input.Cursors.Hand
+                    };
+                    var ts = new StackPanel();
+                    ts.Children.Add(buildWire(def.Key));
+                    ts.Children.Add(new TextBlock
+                    {
+                        Text = def.Title,
+                        FontSize = 10,
+                        FontWeight = FontWeights.SemiBold,
+                        Foreground = Theme.TextPrimary,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        TextTrimming = TextTrimming.CharacterEllipsis
+                    });
+                    tb.Child = ts;
+                    tb.MouseLeftButtonDown += (s, ev) =>
+                    {
+                        selectedLayout = capturedKey;
+                        if (rebuildPreview != null) rebuildPreview();
+                    };
+                    thumbBorders[capturedKey] = tb;
+                    thumbGrid.Children.Add(tb);
+                }
+                lStack.Children.Add(thumbGrid);
+
+                // Scenario + Refresh Snapshot bar
+                var previewToolbar = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+                var btnGrabSnap = UiStyles.CreateGhostButton("Atualizar captura", 24, UiStyles.IconRefresh);
+                btnGrabSnap.FontSize = 10.5;
+                btnGrabSnap.Padding = new Thickness(8, 0, 8, 0);
+                DockPanel.SetDock(btnGrabSnap, Dock.Right);
+                previewToolbar.Children.Add(btnGrabSnap);
+
+                var scenRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                scenRow.Children.Add(new TextBlock { Text = "CENÁRIO:", FontSize = 9.5, FontWeight = FontWeights.Bold, Foreground = Theme.TextMutedBrush, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0) });
+                var radScRss = MakeTabRadio("Layout_PrevScen", "Notícia RSS", true);
+                var radScInfo = MakeTabRadio("Layout_PrevScen", "Aviso", false);
+                var radScCrit = MakeTabRadio("Layout_PrevScen", "Urgente", false);
+                var radScIdle = MakeTabRadio("Layout_PrevScen", "Sem RSS/Aviso", false);
+                radScRss.Height = 22; radScInfo.Height = 22; radScCrit.Height = 22; radScIdle.Height = 22;
+                radScRss.FontSize = 10; radScInfo.FontSize = 10; radScCrit.FontSize = 10; radScIdle.FontSize = 10;
+                radScRss.Checked += (s, e) => { previewScenario = "rss"; if (rebuildPreview != null) rebuildPreview(); };
+                radScInfo.Checked += (s, e) => { previewScenario = "info"; if (rebuildPreview != null) rebuildPreview(); };
+                radScCrit.Checked += (s, e) => { previewScenario = "critical"; if (rebuildPreview != null) rebuildPreview(); };
+                radScIdle.Checked += (s, e) => { previewScenario = "idle"; if (rebuildPreview != null) rebuildPreview(); };
+                scenRow.Children.Add(radScRss);
+                scenRow.Children.Add(radScInfo);
+                scenRow.Children.Add(radScCrit);
+                scenRow.Children.Add(radScIdle);
+                previewToolbar.Children.Add(scenRow);
+                lStack.Children.Add(previewToolbar);
+
+                // Live 16:9 preview frame
+                var previewHost = new Border
+                {
+                    Width = 533,
+                    Height = 300,
+                    Background = new SolidColorBrush(Color.FromRgb(2, 6, 23)),
+                    BorderBrush = new SolidColorBrush(Color.FromRgb(51, 65, 85)),
+                    BorderThickness = new Thickness(1.5),
+                    CornerRadius = new CornerRadius(8),
+                    ClipToBounds = true,
+                    HorizontalAlignment = HorizontalAlignment.Center,
+                    Margin = new Thickness(0, 0, 0, 12)
+                };
+                lStack.Children.Add(previewHost);
+
+                // Options below preview
+                var chkShowQr = new CheckBox
+                {
+                    Content = "Exibir QR Code com o link da notícia (e de avisos com link)",
+                    IsChecked = true,
+                    Style = UiStyles.CreateNotionCheckBoxStyle(),
+                    Margin = new Thickness(0, 0, 0, 6)
+                };
+                var chkAlwaysWeather = new CheckBox
+                {
+                    Content = "Manter Clima/Relógio sempre visível mesmo sem RSS ou avisos",
+                    IsChecked = false,
+                    Style = UiStyles.CreateNotionCheckBoxStyle(),
+                    Margin = new Thickness(0, 0, 0, 10)
+                };
+                lStack.Children.Add(chkShowQr);
+                lStack.Children.Add(chkAlwaysWeather);
+
+                lStack.Children.Add(MakeFieldLabel("TEXTO DO CARD EXTRA (OPCIONAL — EX.: WI-FI, BOAS-VINDAS, SETOR — OCULTA SE VAZIO)"));
+                var txtExtraCard = new TextBox
+                {
+                    Height = 28,
+                    MaxLength = 140,
+                    Style = UiStyles.CreateModernTextBoxStyle(),
+                    Margin = new Thickness(0, 0, 0, 10),
+                    ToolTip = "Aparece nos layouts L-Bar e Topo+Rodapé. Deixe vazio para ocultar."
+                };
+                lStack.Children.Add(txtExtraCard);
+
+                chkShowQr.Checked += (s, e) => { if (rebuildPreview != null) rebuildPreview(); };
+                chkShowQr.Unchecked += (s, e) => { if (rebuildPreview != null) rebuildPreview(); };
+                chkAlwaysWeather.Checked += (s, e) => { if (rebuildPreview != null) rebuildPreview(); };
+                chkAlwaysWeather.Unchecked += (s, e) => { if (rebuildPreview != null) rebuildPreview(); };
+                txtExtraCard.TextChanged += (s, e) => { if (rebuildPreview != null) rebuildPreview(); };
+
+                rebuildPreview = () =>
+                {
+                    foreach (var kv in thumbBorders)
+                    {
+                        bool active = string.Equals(kv.Key, selectedLayout, StringComparison.OrdinalIgnoreCase);
+                        kv.Value.BorderBrush = active
+                            ? new SolidColorBrush(Color.FromRgb(20, 184, 166))
+                            : Theme.BorderBrush;
+                        kv.Value.Background = active
+                            ? new SolidColorBrush(Color.FromArgb(40, 15, 118, 110))
+                            : Theme.PanelAltBrush;
+                    }
+
+                    bool isIdle = previewScenario == "idle";
+                    bool alwaysW = chkAlwaysWeather.IsChecked == true;
+                    bool showPanels = !isIdle || alwaysW;
+                    string extra = (txtExtraCard.Text ?? string.Empty).Trim();
+                    bool hasExtra = extra.Length > 0;
+                    bool showQr = !isIdle && chkShowQr.IsChecked == true && (previewScenario == "rss" || previewScenario == "info" || previewScenario == "critical");
+
+                    Color accentColor = previewScenario == "critical"
+                        ? Color.FromRgb(220, 38, 38)
+                        : (previewScenario == "info" ? Color.FromRgb(2, 132, 199) : Color.FromRgb(15, 118, 110));
+                    string badgeTxt = previewScenario == "critical" ? "URGENTE" : (previewScenario == "info" ? "INFORMATIVO" : (isIdle ? "INFORMAÇÕES" : "TECNOLOGIA"));
+                    string titleTxt = previewScenario == "critical"
+                        ? "Atenção: treinamento de segurança no bloco B"
+                        : (previewScenario == "info" ? "Aviso interno: manutenção de rede às 22h" : (isIdle ? (hasExtra ? extra : previewCity) : "Nova atualização traz QR Code e previsão de 3 dias"));
+                    string descTxt = previewScenario == "critical"
+                        ? "Dirija-se ao ponto de encontro sinalizado."
+                        : (previewScenario == "info" ? "Serviços essenciais seguem operando normalmente." : (isIdle ? DateTime.Now.ToString("dd/MM/yyyy") : "Aponte a câmera do celular para ler a matéria completa sem pausar o vídeo."));
+                    var accentBrush = new SolidColorBrush(accentColor);
+                    var darkBg = new SolidColorBrush(Color.FromRgb(11, 17, 30));
+
+                    var outer = new Grid { Background = new SolidColorBrush(Color.FromRgb(2, 6, 23)) };
+                    outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                    outer.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+                    outer.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+
+                    // Top bar (top_bottom)
+                    if (showPanels && selectedLayout == ScreenLayoutHelper.TopBottom)
+                    {
+                        var top = new Border { Height = 26, Background = darkBg, BorderBrush = accentBrush, BorderThickness = new Thickness(0, 0, 0, 1.5), Padding = new Thickness(8, 0, 8, 0) };
+                        var td = new DockPanel { LastChildFill = false };
+                        if (hasExtra)
+                        {
+                            var ep = new Border { Background = new SolidColorBrush(Color.FromArgb(40, 20, 184, 166)), BorderBrush = new SolidColorBrush(Color.FromArgb(120, 20, 184, 166)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(8), Padding = new Thickness(6, 1, 6, 1), VerticalAlignment = VerticalAlignment.Center };
+                            ep.Child = new TextBlock { Text = extra, FontSize = 7.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)), MaxWidth = 170, TextTrimming = TextTrimming.CharacterEllipsis };
+                            DockPanel.SetDock(ep, Dock.Left);
+                            td.Children.Add(ep);
+                        }
+                        var tr = new TextBlock { Text = string.Format("26°C {0}  ·  TER 29°  QUA 24°  QUI 27°  |  {1}", previewCity, DateTime.Now.ToString("HH:mm")), FontSize = 7.5, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)), VerticalAlignment = VerticalAlignment.Center };
+                        DockPanel.SetDock(tr, Dock.Right);
+                        td.Children.Add(tr);
+                        top.Child = td;
+                        Grid.SetRow(top, 0);
+                        outer.Children.Add(top);
+                    }
+
+                    // Middle row (Sidebar + Video)
+                    var mid = new Grid();
+                    mid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                    mid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                    mid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                    var videoCell = new Border
+                    {
+                        Background = new LinearGradientBrush(Color.FromRgb(30, 58, 95), Color.FromRgb(2, 6, 23), 45)
+                    };
+                    if (liveSnapshotBmp != null)
+                    {
+                        videoCell.Child = new Image { Source = liveSnapshotBmp, Stretch = Stretch.Uniform };
+                    }
+                    else
+                    {
+                        var vMsg = new StackPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Center };
+                        vMsg.Children.Add(new TextBlock { Text = "VÍDEO / TELA DO PLAYER (16:9)", FontSize = 11, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromArgb(110, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Center });
+                        vMsg.Children.Add(new TextBlock { Text = showPanels ? "Zero sobreposição à mídia" : "Tela cheia 100%", FontSize = 8.5, Foreground = new SolidColorBrush(Color.FromArgb(80, 255, 255, 255)), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 2, 0, 0) });
+                        videoCell.Child = vMsg;
+                    }
+                    Grid.SetColumn(videoCell, 1);
+                    mid.Children.Add(videoCell);
+
+                    if (showPanels && (selectedLayout == ScreenLayoutHelper.LBarRight || selectedLayout == ScreenLayoutHelper.LBarLeft))
+                    {
+                        bool isLeft = selectedLayout == ScreenLayoutHelper.LBarLeft;
+                        var side = new Border
+                        {
+                            Width = 118,
+                            Background = darkBg,
+                            BorderBrush = accentBrush,
+                            BorderThickness = isLeft ? new Thickness(0, 0, 1.5, 0) : new Thickness(1.5, 0, 0, 0),
+                            Padding = new Thickness(6)
+                        };
+                        var sdock = new DockPanel();
+                        if (hasExtra)
+                        {
+                            var exc = new Border { Background = new SolidColorBrush(Color.FromArgb(36, 15, 118, 110)), BorderBrush = new SolidColorBrush(Color.FromArgb(110, 20, 184, 166)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 4, 5, 4), Margin = new Thickness(0, 5, 0, 0) };
+                            exc.Child = new TextBlock { Text = extra, FontSize = 7, FontWeight = FontWeights.SemiBold, Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)), TextWrapping = TextWrapping.Wrap, MaxHeight = 28 };
+                            DockPanel.SetDock(exc, Dock.Bottom);
+                            sdock.Children.Add(exc);
+                        }
+                        var sstack = new StackPanel();
+                        var clkC = new Border { Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Padding = new Thickness(6, 4, 6, 4), Margin = new Thickness(0, 0, 0, 5) };
+                        clkC.Child = new TextBlock { Text = DateTime.Now.ToString("HH:mm") + "  ·  " + DateTime.Now.ToString("dd/MM"), FontSize = 9.5, FontWeight = FontWeights.ExtraBold, Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)), HorizontalAlignment = HorizontalAlignment.Center };
+                        sstack.Children.Add(clkC);
+
+                        var wc = new Border { Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), BorderBrush = new SolidColorBrush(Color.FromRgb(30, 41, 59)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Padding = new Thickness(5, 4, 5, 4), Margin = new Thickness(0, 0, 0, 5) };
+                        var ws = new StackPanel();
+                        ws.Children.Add(new TextBlock { Text = "26°C  " + previewCity, FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis });
+                        ws.Children.Add(new TextBlock { Text = "TER 29°/18° · QUA 24°/17°\nQUI 27°/18°", FontSize = 6.8, Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)), Margin = new Thickness(0, 2, 0, 0) });
+                        wc.Child = ws;
+                        sstack.Children.Add(wc);
+
+                        if (showQr && sampleQrBmp != null)
+                        {
+                            var qrc = new Border { Background = new SolidColorBrush(Color.FromRgb(15, 23, 42)), BorderBrush = new SolidColorBrush(Color.FromArgb(120, 20, 184, 166)), BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5), Padding = new Thickness(5), HorizontalAlignment = HorizontalAlignment.Stretch };
+                            var qst = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+                            var qb = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(3), Padding = new Thickness(3) };
+                            qb.Child = new Image { Source = sampleQrBmp, Width = 54, Height = 54, Stretch = Stretch.Uniform };
+                            qst.Children.Add(qb);
+                            qst.Children.Add(new TextBlock { Text = previewScenario == "rss" ? "LEIA A MATÉRIA" : "ACESSE O LINK", FontSize = 6.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)), HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 3, 0, 0) });
+                            qrc.Child = qst;
+                            sstack.Children.Add(qrc);
+                        }
+                        sdock.Children.Add(sstack);
+                        side.Child = sdock;
+                        Grid.SetColumn(side, isLeft ? 0 : 2);
+                        mid.Children.Add(side);
+                    }
+                    Grid.SetRow(mid, 1);
+                    outer.Children.Add(mid);
+
+                    // Bottom bar
+                    if (showPanels && selectedLayout == ScreenLayoutHelper.BottomExpanded)
+                    {
+                        var eb = new Border { Height = 52, Background = darkBg, BorderBrush = accentBrush, BorderThickness = new Thickness(0, 2, 0, 0), Padding = new Thickness(8, 4, 8, 4) };
+                        var eg = new Grid();
+                        eg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        eg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        eg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        var ls = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                        ls.Children.Add(new TextBlock { Text = badgeTxt + "  ·  " + DateTime.Now.ToString("HH:mm"), FontSize = 6.8, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)) });
+                        ls.Children.Add(new TextBlock { Text = titleTxt, FontSize = 8.5, FontWeight = FontWeights.Bold, Foreground = Brushes.White, TextTrimming = TextTrimming.CharacterEllipsis });
+                        ls.Children.Add(new TextBlock { Text = descTxt, FontSize = 7, Foreground = new SolidColorBrush(Color.FromRgb(203, 213, 225)), TextTrimming = TextTrimming.CharacterEllipsis });
+                        Grid.SetColumn(ls, 0); eg.Children.Add(ls);
+
+                        var wt = new TextBlock { Text = "26°C " + previewCity + "\nTER 29° QUA 24° QUI 27°", FontSize = 6.8, Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0), TextAlignment = TextAlignment.Center };
+                        Grid.SetColumn(wt, 1); eg.Children.Add(wt);
+
+                        if (showQr && sampleQrBmp != null)
+                        {
+                            var qrb = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(3), Padding = new Thickness(2), VerticalAlignment = VerticalAlignment.Center };
+                            qrb.Child = new Image { Source = sampleQrBmp, Width = 34, Height = 34 };
+                            Grid.SetColumn(qrb, 2); eg.Children.Add(qrb);
+                        }
+                        eb.Child = eg;
+                        Grid.SetRow(eb, 2);
+                        outer.Children.Add(eb);
+                    }
+                    else if (showPanels && (!isIdle || selectedLayout == ScreenLayoutHelper.Compact))
+                    {
+                        var tbH = selectedLayout == ScreenLayoutHelper.TopBottom ? 32 : 28;
+                        var bar = new Border { Height = tbH, Background = darkBg, BorderBrush = accentBrush, BorderThickness = new Thickness(0, 2, 0, 0) };
+                        var bg = new Grid();
+                        bg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        bg.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        bg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        bg.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                        var bd = new Border { Background = accentBrush, Padding = new Thickness(8, 0, 10, 0), VerticalAlignment = VerticalAlignment.Stretch };
+                        bd.Child = new TextBlock { Text = badgeTxt, FontSize = 7.5, FontWeight = FontWeights.ExtraBold, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center };
+                        Grid.SetColumn(bd, 0); bg.Children.Add(bd);
+
+                        var mt = new TextBlock { Text = titleTxt + "  —  " + descTxt, FontSize = 8, Foreground = Brushes.White, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 8, 0), TextTrimming = TextTrimming.CharacterEllipsis };
+                        Grid.SetColumn(mt, 1); bg.Children.Add(mt);
+
+                        if (showQr && (selectedLayout == ScreenLayoutHelper.Compact || selectedLayout == ScreenLayoutHelper.TopBottom) && sampleQrBmp != null)
+                        {
+                            var qrb = new Border { Background = Brushes.White, CornerRadius = new CornerRadius(2), Padding = new Thickness(1.5), Margin = new Thickness(0, 0, 6, 0), VerticalAlignment = VerticalAlignment.Center };
+                            qrb.Child = new Image { Source = sampleQrBmp, Width = selectedLayout == ScreenLayoutHelper.TopBottom ? 22 : 19, Height = selectedLayout == ScreenLayoutHelper.TopBottom ? 22 : 19 };
+                            Grid.SetColumn(qrb, 2); bg.Children.Add(qrb);
+                        }
+
+                        if (selectedLayout == ScreenLayoutHelper.Compact)
+                        {
+                            var clk = new TextBlock { Text = string.Format("26°C {0} | {1}", previewCity, DateTime.Now.ToString("HH:mm")), FontSize = 7.5, FontWeight = FontWeights.Bold, Foreground = new SolidColorBrush(Color.FromRgb(153, 246, 228)), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
+                            Grid.SetColumn(clk, 3); bg.Children.Add(clk);
+                        }
+
+                        bar.Child = bg;
+                        Grid.SetRow(bar, 2);
+                        outer.Children.Add(bar);
+                    }
+
+                    previewHost.Child = outer;
+                };
+
+                Action fetchSnapshotAsync = () =>
+                {
+                    btnGrabSnap.IsEnabled = false;
+                    Task.Run(() =>
+                    {
+                        byte[] jpg;
+                        string sErr;
+                        System.Windows.Media.Imaging.BitmapImage loaded = null;
+                        if (api.GetScreenshotBytes(out jpg, out sErr) && jpg != null && jpg.Length > 0)
+                        {
+                            try
+                            {
+                                var bi = new System.Windows.Media.Imaging.BitmapImage();
+                                using (var ms = new System.IO.MemoryStream(jpg))
+                                {
+                                    bi.BeginInit();
+                                    bi.CacheOption = System.Windows.Media.Imaging.BitmapCacheOption.OnLoad;
+                                    bi.StreamSource = ms;
+                                    bi.EndInit();
+                                }
+                                bi.Freeze();
+                                loaded = bi;
+                            }
+                            catch { }
+                        }
+                        dlg.Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (isClosed) return;
+                            btnGrabSnap.IsEnabled = true;
+                            if (loaded != null) liveSnapshotBmp = loaded;
+                            rebuildPreview();
+                        }));
+                    });
+                };
+                btnGrabSnap.Click += (s, e) => fetchSnapshotAsync();
+
+                var btnSaveLayout = UiStyles.CreatePrimaryButton("Aplicar Layout no Player", 30);
+                btnSaveLayout.HorizontalAlignment = HorizontalAlignment.Left;
+                btnSaveLayout.MinWidth = 195;
+                btnSaveLayout.Click += async (s, e) =>
+                {
+                    var req = new LayoutConfigRequest
+                    {
+                        ScreenLayout = selectedLayout,
+                        RssShowQrCode = chkShowQr.IsChecked == true,
+                        LayoutExtraText = (txtExtraCard.Text ?? string.Empty).Trim(),
+                        LayoutAlwaysShowWeather = chkAlwaysWeather.IsChecked == true
+                    };
+                    btnSaveLayout.IsEnabled = false;
+                    lblStatus.Text = "Aplicando layout no Player...";
+                    string lErr = null;
+                    bool ok = await Task.Run(() => api.SetLayoutConfig(req, out lErr));
+                    if (isClosed) return;
+                    btnSaveLayout.IsEnabled = true;
+                    if (ok)
+                    {
+                        lblStatus.Text = "Layout aplicado no Player com sucesso.";
+                        if (onNotify != null) onNotify("Layout da tela atualizado no Player.", false, true);
+                    }
+                    else
+                    {
+                        lblStatus.Text = lErr ?? "Falha ao aplicar layout no Player.";
+                    }
+                };
+                lStack.Children.Add(btnSaveLayout);
+
+                lCard.Child = lStack;
+                layoutHost.Children.Add(lCard);
+                rebuildPreview();
+                fetchSnapshotAsync();
+
+                Task.Run(() =>
+                {
+                    TotemConfigResponse cfg;
+                    string gErr;
+                    if (api.GetTotemConfig(out cfg, out gErr) && cfg != null)
+                    {
+                        dlg.Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (isClosed) return;
+                            selectedLayout = ScreenLayoutHelper.Normalize(cfg.ScreenLayout);
+                            chkShowQr.IsChecked = cfg.RssShowQrCode;
+                            chkAlwaysWeather.IsChecked = cfg.LayoutAlwaysShowWeather;
+                            txtExtraCard.Text = cfg.LayoutExtraText ?? string.Empty;
+                            if (!string.IsNullOrWhiteSpace(cfg.WeatherCity)) previewCity = cfg.WeatherCity.Trim();
+                            rebuildPreview();
+                        }));
+                    }
+                });
+            };
+
             loadFromPlayerAsync = async () =>
             {
                 if (isClosed || isBatch || api == null) return;
@@ -2252,6 +2792,7 @@ namespace VideoKioskSync
                 renderDefaults();
                 renderWeatherSettings();
                 renderRssSettings();
+                renderLayoutSettings();
                 if (!isBatch) loadFromPlayerAsync();
             };
 
