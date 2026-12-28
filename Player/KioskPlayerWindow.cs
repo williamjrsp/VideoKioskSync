@@ -3005,7 +3005,10 @@ namespace VideoKioskSync {
                             if (_isClosingOrClosed) return;
                             EmergencyAlertRequest curAlert;
                             lock (_alertLock) { curAlert = _activeAlert; }
-                            if (curAlert == null && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility != Visibility.Visible) {
+                            bool anyRssPanelVisible = _tickerShowingRss && (
+                                (_tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) ||
+                                (_expandedBottomBar != null && _expandedBottomBar.Visibility == Visibility.Visible));
+                            if (curAlert == null && (force || !anyRssPanelVisible)) {
                                 _rssHeadlineIndex = 0;
                                 ShowTickerRssVisual(_rssHeadlines[0]);
                             }
