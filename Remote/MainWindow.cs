@@ -1010,12 +1010,13 @@ namespace VideoKioskSync.Client
             _btnAlertCenter.Padding = new Thickness(8, 0, 8, 0);
             _btnAlertCenter.Margin = new Thickness(0, 0, 6, 0);
             _btnAlertCenter.IsEnabled = false;
-            _btnAlertCenter.ToolTip = "Enviar avisos imediatos ou agendados, gerenciar fila, modelos, tags e mensagem padrão";
+            _btnAlertCenter.ToolTip = "Enviar avisos imediatos ou agendados, gerenciar fila, modelos e configurações (Clima/Cidade, Padrão e Tags)";
             _btnAlertCenter.Click += (s, e) =>
             {
                 if (_api == null || !_lastConnectedState) return;
                 bool canEdit = !_isObserverMode && _api.HasValidSession;
-                AlertCenterWindow.Show(this, _api, GetConnectedPlayerShortName(), canEdit, ShowInlineAlert, "send");
+                SavedTotemEntry activeEntry = _config != null ? _config.FindSavedTotem(_config.PairedTotemId, _config.LastKnownIp) : null;
+                AlertCenterWindow.Show(this, _api, GetConnectedPlayerShortName(), canEdit, ShowInlineAlert, "send", _config, activeEntry, () => RefreshTotemsPlaylist());
             };
             titleRightCluster.Children.Add(_btnAlertCenter);
 
@@ -7365,7 +7366,9 @@ namespace VideoKioskSync.Client
                     var groupEntry = entry;
                     var entryTags = ClientConfig.ParseGroupTags(entry.GroupName);
                     string allTagsText = string.Join(", ", entryTags.ToArray());
-                    for (int tIdx = 0; tIdx < entryTags.Count; tIdx++)
+                    int maxInlineTags = 3;
+                    int inlineCount = entryTags.Count > maxInlineTags ? maxInlineTags : entryTags.Count;
+                    for (int tIdx = 0; tIdx < inlineCount; tIdx++)
                     {
                         string tagLabel = entryTags[tIdx];
                         var groupBtn = new Button
@@ -7407,6 +7410,42 @@ namespace VideoKioskSync.Client
                             ShowChangeTotemGroupDialog(groupEntry);
                         };
                         badgesPanel.Children.Add(groupBtn);
+                    }
+                    if (entryTags.Count > maxInlineTags)
+                    {
+                        int extraCount = entryTags.Count - maxInlineTags;
+                        var moreBtn = new Button
+                        {
+                            Height = 20,
+                            Padding = new Thickness(5, 0, 5, 0),
+                            Margin = new Thickness(3, 0, 0, 0),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Cursor = Cursors.Hand,
+                            Focusable = true,
+                            ToolTip = string.Format("Todas as tags: {0} — Clique para editar", allTagsText),
+                            Style = UiStyles.CreateModernButtonStyle(
+                                Theme.Neutral,
+                                Theme.NeutralHover,
+                                Theme.NeutralPressed,
+                                Theme.AccentLabel,
+                                4,
+                                new Thickness(5, 0, 5, 0),
+                                Theme.Border)
+                        };
+                        moreBtn.Content = new TextBlock
+                        {
+                            Text = "+" + extraCount.ToString(),
+                            FontSize = 9.0,
+                            FontWeight = FontWeights.SemiBold,
+                            Foreground = Theme.AccentLabelBrush,
+                            VerticalAlignment = VerticalAlignment.Center
+                        };
+                        moreBtn.Click += (gs, ge) =>
+                        {
+                            ge.Handled = true;
+                            ShowChangeTotemGroupDialog(groupEntry);
+                        };
+                        badgesPanel.Children.Add(moreBtn);
                     }
 
                     string knownTotemVer = null;
@@ -9215,13 +9254,18 @@ namespace VideoKioskSync.Client
 
             string displayName = !string.IsNullOrEmpty(entry.TotemName) ? entry.TotemName : entry.LastKnownIp;
             var selectedTags = new System.Collections.Generic.List<string>(ClientConfig.ParseGroupTags(entry.GroupName));
+            string originalCity = (entry.CityName ?? string.Empty).Trim();
+            string selectedCity = originalCity;
+            bool suppressCitySearch = false;
+            int citySearchGen = 0;
+            bool dlgClosed = false;
 
             var dlg = new Window
             {
                 Title = "Tags / Grupos do VKS Player",
-                Width = 440,
-                MinHeight = 250,
-                MaxHeight = 420,
+                Width = 460,
+                MinHeight = 320,
+                MaxHeight = 560,
                 SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this,
@@ -9231,12 +9275,13 @@ namespace VideoKioskSync.Client
                 Icon = UiStyles.GetAppIcon(),
                 ShowInTaskbar = false
             };
+            dlg.Closed += (cs, ce) => { dlgClosed = true; };
             UiStyles.ApplyNotionWindowDefaults(dlg);
 
             var root = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
             root.Children.Add(new TextBlock
             {
-                Text = string.Format("Combine até {0} tags para \"{1}\":", ClientConfig.MaxTotemTags, displayName),
+                Text = string.Format("Combine até {0} tags (incluindo cidade) para \"{1}\":", ClientConfig.MaxTotemTags, displayName),
                 FontSize = 12.5,
                 Foreground = Theme.TextPrimary,
                 TextWrapping = TextWrapping.Wrap,
@@ -9254,6 +9299,65 @@ namespace VideoKioskSync.Client
 
             var selectedWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
             root.Children.Add(selectedWrap);
+
+            // Campo dedicado de busca de cidade (Open-Meteo Geocoding)
+            root.Children.Add(new TextBlock
+            {
+                Text = "CIDADE DO PLAYER (DIGITE PARA BUSCAR E VINCULAR AO CLIMA)",
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.TextMutedBrush,
+                Margin = new Thickness(0, 0, 0, 4)
+            });
+            var txtCitySearch = new TextBox
+            {
+                Height = 30,
+                FontSize = 12,
+                Padding = new Thickness(9, 4, 9, 4),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = Theme.InputBg,
+                Foreground = Theme.TextPrimary,
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CaretBrush = Theme.TextPrimary,
+                Text = originalCity,
+                Margin = new Thickness(0, 0, 0, 3)
+            };
+            root.Children.Add(txtCitySearch);
+
+            var lblCityStatus = new TextBlock
+            {
+                Text = string.IsNullOrEmpty(originalCity)
+                    ? "Digite pelo menos 2 letras para selecionar uma cidade."
+                    : string.Format("Cidade vinculada: {0}", originalCity),
+                FontSize = 10,
+                Foreground = string.IsNullOrEmpty(originalCity) ? Theme.TextMutedBrush : Theme.AccentLabelBrush,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            root.Children.Add(lblCityStatus);
+
+            var citySuggestionsBorder = new Border
+            {
+                Background = Theme.PanelAltBrush,
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(4),
+                Margin = new Thickness(0, 0, 0, 8),
+                Visibility = Visibility.Collapsed
+            };
+            var citySuggestionsHost = new StackPanel();
+            citySuggestionsBorder.Child = citySuggestionsHost;
+            root.Children.Add(citySuggestionsBorder);
+
+            root.Children.Add(new TextBlock
+            {
+                Text = "ADICIONAR OUTRA TAG",
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.TextMutedBrush,
+                Margin = new Thickness(0, 4, 0, 4)
+            });
 
             var addRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
             addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -9448,6 +9552,131 @@ namespace VideoKioskSync.Client
                 }
             };
 
+            var cityDebounce = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMilliseconds(350)
+            };
+            cityDebounce.Tick += (ts, te) =>
+            {
+                cityDebounce.Stop();
+                string q = (txtCitySearch.Text ?? string.Empty).Trim();
+                if (q.Length < 2)
+                {
+                    citySuggestionsBorder.Visibility = Visibility.Collapsed;
+                    return;
+                }
+                int gen = ++citySearchGen;
+                lblCityStatus.Text = "Buscando cidades...";
+                lblCityStatus.Foreground = Theme.TextMutedBrush;
+                Task.Run(() =>
+                {
+                    var found = CityGeocodingService.SearchCities(q, 5);
+                    dlg.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (dlgClosed || gen != citySearchGen) return;
+                        citySuggestionsHost.Children.Clear();
+                        if (found == null || found.Count == 0)
+                        {
+                            citySuggestionsBorder.Visibility = Visibility.Collapsed;
+                            lblCityStatus.Text = "Nenhuma cidade encontrada para \"" + q + "\".";
+                            lblCityStatus.Foreground = Theme.TextMutedBrush;
+                            return;
+                        }
+                        for (int i = 0; i < found.Count; i++)
+                        {
+                            var item = found[i];
+                            var btnItem = UiStyles.CreateGhostButton(item.DisplayLabel, 25, UiStyles.IconTag);
+                            btnItem.HorizontalAlignment = HorizontalAlignment.Stretch;
+                            btnItem.HorizontalContentAlignment = HorizontalAlignment.Left;
+                            btnItem.FontSize = 11;
+                            btnItem.Margin = new Thickness(0, 0, 0, 2);
+                            btnItem.Click += (isnd, ie) =>
+                            {
+                                suppressCitySearch = true;
+                                try
+                                {
+                                    // Substitui a tag da cidade anterior pela nova selecionada
+                                    if (!string.IsNullOrEmpty(selectedCity))
+                                    {
+                                        for (int j = selectedTags.Count - 1; j >= 0; j--)
+                                        {
+                                            if (string.Equals(selectedTags[j], selectedCity, StringComparison.OrdinalIgnoreCase))
+                                            {
+                                                selectedTags.RemoveAt(j);
+                                            }
+                                        }
+                                    }
+                                    if (selectedTags.Count == 1 && string.Equals(selectedTags[0], "Geral", StringComparison.OrdinalIgnoreCase))
+                                    {
+                                        selectedTags.Clear();
+                                    }
+                                    bool existsInSel = false;
+                                    for (int j = 0; j < selectedTags.Count; j++)
+                                    {
+                                        if (string.Equals(selectedTags[j], item.Name, StringComparison.OrdinalIgnoreCase))
+                                        {
+                                            existsInSel = true;
+                                            break;
+                                        }
+                                    }
+                                    if (!existsInSel)
+                                    {
+                                        if (selectedTags.Count >= ClientConfig.MaxTotemTags)
+                                        {
+                                            showLimitWarn(string.Format("Limite de {0} tags atingido. Remova uma tag antes de vincular a cidade.", ClientConfig.MaxTotemTags));
+                                        }
+                                        else
+                                        {
+                                            selectedTags.Insert(0, item.Name);
+                                            if (seenAvail.Add(item.Name)) availableTags.Add(item.Name);
+                                            showLimitWarn(string.Empty);
+                                        }
+                                    }
+                                    selectedCity = item.Name;
+                                    txtCitySearch.Text = item.Name;
+                                    txtCitySearch.CaretIndex = txtCitySearch.Text.Length;
+                                    citySuggestionsBorder.Visibility = Visibility.Collapsed;
+                                    lblCityStatus.Text = string.Format("Cidade selecionada: {0}", item.DisplayLabel);
+                                    lblCityStatus.Foreground = Theme.SuccessBrush;
+                                    rebuildTagUi();
+                                }
+                                finally
+                                {
+                                    suppressCitySearch = false;
+                                }
+                            };
+                            citySuggestionsHost.Children.Add(btnItem);
+                        }
+                        citySuggestionsBorder.Visibility = Visibility.Visible;
+                        lblCityStatus.Text = "Selecione a cidade na lista acima.";
+                        lblCityStatus.Foreground = Theme.TextSecondaryBrush;
+                    }));
+                });
+            };
+
+            txtCitySearch.TextChanged += (ts, te) =>
+            {
+                if (suppressCitySearch) return;
+                string raw = (txtCitySearch.Text ?? string.Empty).Trim();
+                if (raw.Length == 0)
+                {
+                    selectedCity = string.Empty;
+                    citySuggestionsBorder.Visibility = Visibility.Collapsed;
+                    lblCityStatus.Text = "Nenhuma cidade vinculada.";
+                    lblCityStatus.Foreground = Theme.TextMutedBrush;
+                    return;
+                }
+                cityDebounce.Stop();
+                if (raw.Length >= 2)
+                {
+                    cityDebounce.Start();
+                }
+                else
+                {
+                    citySuggestionsBorder.Visibility = Visibility.Collapsed;
+                }
+            };
+
             rebuildTagUi();
 
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
@@ -9470,7 +9699,44 @@ namespace VideoKioskSync.Client
                 }
                 string chosen = ClientConfig.FormatGroupTags(selectedTags);
                 int port = entry.HttpPort > 0 ? entry.HttpPort : AppInfo.DefaultHttpPort;
-                _config.SetTotemGroup(entry.TotemId, entry.LastKnownIp, port, chosen);
+                _config.SetTotemGroup(entry.TotemId, entry.LastKnownIp, port, chosen, selectedCity);
+
+                // Se editou o player atualmente conectado e mudou a cidade, atualiza o clima no Player automaticamente
+                string activeId = _config.PairedTotemId;
+                string activeIp = _config.LastKnownIp;
+                int activePort = _config.HttpPort > 0 ? _config.HttpPort : AppInfo.DefaultHttpPort;
+                if (!string.IsNullOrEmpty(selectedCity) &&
+                    !string.Equals(selectedCity, originalCity, StringComparison.OrdinalIgnoreCase) &&
+                    IsSameTotemEntry(entry, activeId, activeIp, activePort) &&
+                    _lastConnectedState && _api != null && !_isObserverMode)
+                {
+                    var apiSnap = _api;
+                    string citySnap = selectedCity;
+                    Task.Run(() =>
+                    {
+                        TotemConfigResponse curCfg;
+                        string gErr;
+                        bool wEnabled = true;
+                        bool wShowCity = false;
+                        int wRefresh = 30;
+                        if (apiSnap.GetTotemConfig(out curCfg, out gErr) && curCfg != null)
+                        {
+                            wEnabled = curCfg.WeatherEnabled;
+                            wShowCity = curCfg.WeatherShowCity;
+                            wRefresh = curCfg.WeatherRefreshMinutes >= 15 ? curCfg.WeatherRefreshMinutes : 30;
+                        }
+                        string wErr;
+                        apiSnap.SetWeatherConfig(new WeatherConfigRequest
+                        {
+                            WeatherEnabled = wEnabled,
+                            WeatherShowCity = wShowCity,
+                            WeatherMode = "manual",
+                            WeatherCity = citySnap,
+                            WeatherRefreshMinutes = wRefresh
+                        }, out wErr);
+                    });
+                }
+
                 dlg.DialogResult = true;
                 dlg.Close();
                 RefreshTotemsPlaylist();

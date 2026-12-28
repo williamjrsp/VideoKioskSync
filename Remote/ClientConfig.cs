@@ -18,9 +18,11 @@ namespace VideoKioskSync {
         public string LastConnected { get; set; }
         public bool IsFavorite { get; set; }
         public string GroupName { get; set; }
+        public string CityName { get; set; }
 
         public SavedTotemEntry() {
             GroupName = "Geral";
+            CityName = string.Empty;
         }
     }
 
@@ -180,7 +182,8 @@ namespace VideoKioskSync {
                         CertFingerprint = e.CertFingerprint ?? string.Empty,
                         LastConnected = e.LastConnected ?? string.Empty,
                         IsFavorite = e.IsFavorite,
-                        GroupName = NormalizeGroupName(e.GroupName)
+                        GroupName = NormalizeGroupName(e.GroupName),
+                        CityName = (e.CityName ?? string.Empty).Trim()
                     });
                 }
             }
@@ -285,7 +288,7 @@ namespace VideoKioskSync {
             }
         }
 
-        public const int MaxTotemTags = 3;
+        public const int MaxTotemTags = 5;
 
         public static List<string> ParseGroupTags(string rawGroupName) {
             var result = new List<string>();
@@ -467,6 +470,7 @@ namespace VideoKioskSync {
                 var existing = FindSavedTotemUnsafe(totemId, ip);
                 bool wasFav = existing != null && existing.IsFavorite;
                 string effectiveGroup = existing != null ? NormalizeGroupName(existing.GroupName) : "Geral";
+                string effectiveCity = existing != null ? (existing.CityName ?? string.Empty).Trim() : string.Empty;
                 string effectiveProofKey = !string.IsNullOrEmpty(serverProofKey)
                     ? serverProofKey
                     : (existing != null ? existing.ServerProofKey : string.Empty);
@@ -487,7 +491,8 @@ namespace VideoKioskSync {
                     CertFingerprint = effectiveCertFp ?? string.Empty,
                     LastConnected = DateTime.Now.ToString("dd/MM/yyyy HH:mm"),
                     IsFavorite = wasFav,
-                    GroupName = effectiveGroup
+                    GroupName = effectiveGroup,
+                    CityName = effectiveCity
                 };
 
                 SavedTotems.Insert(0, entry);
@@ -521,39 +526,96 @@ namespace VideoKioskSync {
             }
         }
 
-        public void SetTotemGroup(string totemId, string ip, int port, string groupName) {
+        public void SetTotemGroup(string totemId, string ip, int port, string groupName, string cityName = null) {
             lock (_syncLock) {
-                if (SavedTotems == null) return;
-                SavedTotemEntry entry = null;
-                if (string.IsNullOrEmpty(totemId) && !string.IsNullOrEmpty(ip) && port > 0) {
-                    for (int i = 0; i < SavedTotems.Count; i++) {
-                        var candidate = SavedTotems[i];
-                        if (candidate == null) continue;
-                        if (string.Equals(candidate.LastKnownIp, ip, StringComparison.OrdinalIgnoreCase) &&
-                            candidate.HttpPort == port) {
-                            entry = candidate;
-                            break;
-                        }
-                    }
-                }
-                if (entry == null) {
-                    entry = FindSavedTotemUnsafe(totemId, ip);
-                }
-                if (entry == null && !string.IsNullOrEmpty(ip)) {
-                    for (int i = 0; i < SavedTotems.Count; i++) {
-                        var candidate = SavedTotems[i];
-                        if (candidate == null) continue;
-                        if (string.Equals(candidate.LastKnownIp, ip, StringComparison.OrdinalIgnoreCase) &&
-                            (port <= 0 || candidate.HttpPort == port)) {
-                            entry = candidate;
-                            break;
-                        }
-                    }
-                }
+                var entry = FindTotemForGroupUpdateUnsafe(totemId, ip, port);
                 if (entry == null) return;
                 entry.GroupName = NormalizeGroupName(groupName);
+                if (cityName != null) {
+                    entry.CityName = cityName.Trim();
+                }
                 Save();
             }
+        }
+
+        public void SetTotemCityTag(string totemId, string ip, int port, string newCityName) {
+            lock (_syncLock) {
+                var entry = FindTotemForGroupUpdateUnsafe(totemId, ip, port);
+                if (entry == null) return;
+
+                var tags = ParseGroupTags(entry.GroupName);
+                string oldCity = (entry.CityName ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(oldCity)) {
+                    for (int i = tags.Count - 1; i >= 0; i--) {
+                        if (string.Equals(tags[i], oldCity, StringComparison.OrdinalIgnoreCase)) {
+                            tags.RemoveAt(i);
+                        }
+                    }
+                }
+
+                string cleanCity = (newCityName ?? string.Empty).Trim();
+                if (cleanCity.Length > 0) {
+                    if (tags.Count == 1 && string.Equals(tags[0], "Geral", StringComparison.OrdinalIgnoreCase)) {
+                        tags.Clear();
+                    }
+                    bool alreadyExists = false;
+                    for (int i = 0; i < tags.Count; i++) {
+                        if (string.Equals(tags[i], cleanCity, StringComparison.OrdinalIgnoreCase)) {
+                            alreadyExists = true;
+                            break;
+                        }
+                    }
+                    if (!alreadyExists) {
+                        if (tags.Count >= MaxTotemTags) {
+                            int geralIdx = -1;
+                            for (int i = 0; i < tags.Count; i++) {
+                                if (string.Equals(tags[i], "Geral", StringComparison.OrdinalIgnoreCase)) {
+                                    geralIdx = i;
+                                    break;
+                                }
+                            }
+                            if (geralIdx >= 0) tags.RemoveAt(geralIdx);
+                            else tags.RemoveAt(tags.Count - 1);
+                        }
+                        tags.Insert(0, cleanCity);
+                    }
+                }
+
+                entry.CityName = cleanCity;
+                entry.GroupName = FormatGroupTags(tags);
+                Save();
+            }
+        }
+
+        private SavedTotemEntry FindTotemForGroupUpdateUnsafe(string totemId, string ip, int port) {
+            if (SavedTotems == null) return null;
+            SavedTotemEntry entry = null;
+            if (string.IsNullOrEmpty(totemId) && !string.IsNullOrEmpty(ip) && port > 0) {
+                for (int i = 0; i < SavedTotems.Count; i++) {
+                    var candidate = SavedTotems[i];
+                    if (candidate == null) continue;
+                    if (string.Equals(candidate.LastKnownIp, ip, StringComparison.OrdinalIgnoreCase) &&
+                        candidate.HttpPort == port) {
+                        entry = candidate;
+                        break;
+                    }
+                }
+            }
+            if (entry == null) {
+                entry = FindSavedTotemUnsafe(totemId, ip);
+            }
+            if (entry == null && !string.IsNullOrEmpty(ip)) {
+                for (int i = 0; i < SavedTotems.Count; i++) {
+                    var candidate = SavedTotems[i];
+                    if (candidate == null) continue;
+                    if (string.Equals(candidate.LastKnownIp, ip, StringComparison.OrdinalIgnoreCase) &&
+                        (port <= 0 || candidate.HttpPort == port)) {
+                        entry = candidate;
+                        break;
+                    }
+                }
+            }
+            return entry;
         }
 
         public List<string> GetDistinctGroups() {
