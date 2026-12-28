@@ -7996,7 +7996,7 @@ namespace VideoKioskSync.Client
                                 Cursor = Cursors.Hand,
                                 VerticalAlignment = VerticalAlignment.Center,
                                 Focusable = true,
-                                ToolTip = string.Format("Online ({0}) — Clique para conectar", entry.LastKnownIp),
+                                ToolTip = "Conectar",
                                 Style = UiStyles.CreateModernButtonStyle(
                                     Theme.SuccessTint,
                                     Theme.Accent,
