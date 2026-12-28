@@ -12,8 +12,8 @@ android {
         applicationId = "wjr.vkstv"
         minSdk = 26
         targetSdk = 35
-        versionCode = 12
-        versionName = "0.12"
+        versionCode = 13
+        versionName = "0.13"
     }
 
     buildTypes {

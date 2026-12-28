@@ -246,6 +246,9 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var stagedOtaFile by mutableStateOf<File?>(null)
     private var otaStatusMessage by mutableStateOf<String?>(null)
     private var weatherDataState by mutableStateOf<WeatherData?>(null)
+    private var weatherEnabledState by mutableStateOf(true)
+    private var weatherShowCityState by mutableStateOf(false)
+    private var tickerSpeedState by mutableStateOf("normal")
     private var lastWeatherFetchMs = 0L
     @Volatile private var weatherFetchInFlight = false
 
@@ -281,6 +284,9 @@ class MainActivity : ComponentActivity(), PlayerController {
         playlistModeState = config.playlistMode
         startupModeState = config.startupMode
         rotationDegrees = config.rotationDegrees.toFloat()
+        weatherEnabledState = config.weatherEnabled
+        weatherShowCityState = config.weatherShowCity
+        tickerSpeedState = config.tickerSpeed
 
         pairingService.addPinChangedListener { newPin ->
             mainHandler.post {
@@ -1204,9 +1210,15 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     override fun onWeatherConfigChanged() {
         lastWeatherFetchMs = 0L
-        if (!config.weatherEnabled) {
-            mainHandler.post { weatherDataState = null }
-        } else {
+        mainHandler.post {
+            weatherEnabledState = config.weatherEnabled
+            weatherShowCityState = config.weatherShowCity
+            tickerSpeedState = config.tickerSpeed
+            if (!config.weatherEnabled) {
+                weatherDataState = null
+            }
+        }
+        if (config.weatherEnabled) {
             refreshWeatherIfDue(force = true)
         }
     }
@@ -2553,7 +2565,7 @@ class MainActivity : ComponentActivity(), PlayerController {
         var containerWidthPx by remember { mutableIntStateOf(0) }
         var itemWidthPx by remember { mutableIntStateOf(0) }
         val offsetX = remember { Animatable(0f) }
-        val speedDp = when (config.tickerSpeed.lowercase()) {
+        val speedDp = when (tickerSpeedState.lowercase()) {
             "slow" -> 70.dp
             "fast" -> 155.dp
             else -> 105.dp
@@ -2687,7 +2699,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                         modifier = Modifier.padding(start = 22.dp, end = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val wData = if (config.weatherEnabled) weatherDataState else null
+                        val wData = if (weatherEnabledState) weatherDataState else null
                         if (wData != null) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
@@ -2707,7 +2719,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                                         fontFamily = FontFamily.Monospace,
                                         maxLines = 1
                                     )
-                                    if (config.weatherShowCity && wData.cityName.isNotBlank()) {
+                                    if (weatherShowCityState && wData.cityName.isNotBlank()) {
                                         Text(
                                             text = wData.cityName,
                                             color = Color(0xFF94A3B8),

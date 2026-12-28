@@ -364,6 +364,10 @@ namespace VideoKioskSync {
             router.RemoteConfigChanged += () => {
                 var mw = _mainWindow;
                 if (mw != null) mw.RefreshConfigFromRemote();
+                var kw = (mw != null && mw.KioskWindow != null) ? mw.KioskWindow : _kioskWindow;
+                if (kw != null && kw.IsLoaded) {
+                    kw.RefreshWeatherAndTickerFromRemote();
+                }
             };
             router.CloseKioskRequested += () => {
                 if (app != null && !app.Dispatcher.HasShutdownStarted && !app.Dispatcher.HasShutdownFinished) {

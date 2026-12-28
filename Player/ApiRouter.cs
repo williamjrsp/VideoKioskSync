@@ -715,12 +715,15 @@ namespace VideoKioskSync {
                 SendJson(res, 400, new ApiResponse { Success = false, Error = "Configuração de clima inválida." });
                 return;
             }
+            string newMode = string.Equals(wReq.WeatherMode, "manual", StringComparison.OrdinalIgnoreCase) ? "manual" : "ip";
+            string newCity = (wReq.WeatherCity ?? string.Empty).Trim();
+            bool modeChanged = !string.Equals(_config.WeatherMode, newMode, StringComparison.OrdinalIgnoreCase);
+            bool cityChanged = !string.Equals(_config.WeatherCity, newCity, StringComparison.OrdinalIgnoreCase);
             _config.WeatherEnabled = wReq.WeatherEnabled;
             _config.WeatherShowCity = wReq.WeatherShowCity;
-            _config.WeatherMode = string.Equals(wReq.WeatherMode, "manual", StringComparison.OrdinalIgnoreCase) ? "manual" : "ip";
-            string newCity = (wReq.WeatherCity ?? string.Empty).Trim();
-            if (!string.Equals(_config.WeatherCity, newCity, StringComparison.OrdinalIgnoreCase)) {
-                _config.WeatherCity = newCity;
+            _config.WeatherMode = newMode;
+            _config.WeatherCity = newCity;
+            if (modeChanged || cityChanged) {
                 _config.WeatherLat = 0;
                 _config.WeatherLon = 0;
             }

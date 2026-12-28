@@ -2704,6 +2704,16 @@ namespace VideoKioskSync {
             return Color.FromRgb(2, 132, 199);
         }
 
+        public void RefreshWeatherAndTickerFromRemote() {
+            Dispatcher.BeginInvoke(new Action(() => {
+                RefreshWeatherIfDue(true);
+                ApplyWeatherToTickerUi();
+                if (_tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                    StartTickerMarqueeAnimation();
+                }
+            }));
+        }
+
         private void ApplyWeatherToTickerUi() {
             if (_weatherChipPanel == null || _weatherDivider == null) return;
             bool enabled = _config != null && _config.WeatherEnabled != false;
