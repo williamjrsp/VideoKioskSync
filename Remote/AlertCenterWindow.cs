@@ -1456,6 +1456,127 @@ namespace VideoKioskSync
 
                 card.Child = st;
                 defaultsHost.Children.Add(card);
+
+                if (!isBatch && api != null)
+                {
+                    var wCard = UiStyles.CreateCard(new Thickness(14, 12, 14, 12), 6);
+                    wCard.Margin = new Thickness(0, 12, 0, 0);
+                    var wStack = new StackPanel();
+                    wStack.Children.Add(UiStyles.CreateSectionHeader("CLIMA NA FAIXA DE INFORMAÇÕES (OPEN-METEO)", UiStyles.IconMonitor, Theme.TextSecondaryBrush));
+                    wStack.Children.Add(new TextBlock
+                    {
+                        Text = "Exibe ícone dinâmico de tempo e temperatura ao lado da hora/data na faixa Mix C do Player/VKS TV.",
+                        FontSize = 11.5,
+                        Foreground = Theme.TextSecondaryBrush,
+                        Margin = new Thickness(0, 6, 0, 10)
+                    });
+
+                    var chkWEnabled = new CheckBox
+                    {
+                        Content = "Exibir clima na faixa de informações",
+                        IsChecked = true,
+                        Style = UiStyles.CreateNotionCheckBoxStyle(),
+                        Margin = new Thickness(0, 0, 0, 6)
+                    };
+                    wStack.Children.Add(chkWEnabled);
+
+                    var chkWCity = new CheckBox
+                    {
+                        Content = "Exibir nome curto da cidade",
+                        IsChecked = false,
+                        Style = UiStyles.CreateNotionCheckBoxStyle(),
+                        Margin = new Thickness(0, 0, 0, 10)
+                    };
+                    wStack.Children.Add(chkWCity);
+
+                    wStack.Children.Add(MakeFieldLabel("ORIGEM DA LOCALIZAÇÃO"));
+                    var locRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+                    var radLocIp = MakeTabRadio("Weather_Loc", "Automático por IP", true);
+                    var radLocManual = MakeTabRadio("Weather_Loc", "Cidade manual", false);
+                    locRow.Children.Add(radLocIp);
+                    locRow.Children.Add(radLocManual);
+                    wStack.Children.Add(locRow);
+
+                    wStack.Children.Add(MakeFieldLabel("CIDADE (EX.: CURITIBA, SÃO PAULO, RECIFE)"));
+                    var txtWCity = new TextBox
+                    {
+                        Height = 28,
+                        IsEnabled = false,
+                        Style = UiStyles.CreateModernTextBoxStyle(),
+                        Margin = new Thickness(0, 0, 0, 10)
+                    };
+                    wStack.Children.Add(txtWCity);
+
+                    radLocIp.Checked += (ls, le) => txtWCity.IsEnabled = false;
+                    radLocManual.Checked += (ls, le) => txtWCity.IsEnabled = true;
+
+                    wStack.Children.Add(MakeFieldLabel("INTERVALO DE ATUALIZAÇÃO"));
+                    var intRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 12) };
+                    var rad15 = MakeTabRadio("Weather_Int", "15 min", false);
+                    var rad30 = MakeTabRadio("Weather_Int", "30 min", true);
+                    var rad60 = MakeTabRadio("Weather_Int", "60 min", false);
+                    intRow.Children.Add(rad15);
+                    intRow.Children.Add(rad30);
+                    intRow.Children.Add(rad60);
+                    wStack.Children.Add(intRow);
+
+                    var btnSaveWeather = UiStyles.CreatePrimaryButton("Salvar Clima no Player", 30, UiStyles.IconCheck);
+                    btnSaveWeather.HorizontalAlignment = HorizontalAlignment.Left;
+                    btnSaveWeather.IsEnabled = canEdit;
+                    btnSaveWeather.Click += async (ws, we) =>
+                    {
+                        btnSaveWeather.IsEnabled = false;
+                        var wReq = new WeatherConfigRequest
+                        {
+                            WeatherEnabled = chkWEnabled.IsChecked == true,
+                            WeatherShowCity = chkWCity.IsChecked == true,
+                            WeatherMode = radLocManual.IsChecked == true ? "manual" : "ip",
+                            WeatherCity = (txtWCity.Text ?? string.Empty).Trim(),
+                            WeatherRefreshMinutes = rad15.IsChecked == true ? 15 : (rad60.IsChecked == true ? 60 : 30)
+                        };
+                        string wErr = null;
+                        bool wOk = await Task.Run(() => api.SetWeatherConfig(wReq, out wErr));
+                        if (isClosed) return;
+                        btnSaveWeather.IsEnabled = canEdit;
+                        if (wOk)
+                        {
+                            lblStatus.Text = "Configuração de clima salva no Player.";
+                            if (onNotify != null) onNotify("Configuração de clima atualizada no Player.", false, true);
+                        }
+                        else
+                        {
+                            lblStatus.Text = wErr ?? "Falha ao salvar configuração de clima.";
+                        }
+                    };
+                    wStack.Children.Add(btnSaveWeather);
+
+                    wCard.Child = wStack;
+                    defaultsHost.Children.Add(wCard);
+
+                    Task.Run(() =>
+                    {
+                        TotemConfigResponse cfg;
+                        string gErr;
+                        if (api.GetTotemConfig(out cfg, out gErr) && cfg != null)
+                        {
+                            dlg.Dispatcher.BeginInvoke(new Action(() =>
+                            {
+                                if (isClosed) return;
+                                chkWEnabled.IsChecked = cfg.WeatherEnabled;
+                                chkWCity.IsChecked = cfg.WeatherShowCity;
+                                bool isManual = string.Equals(cfg.WeatherMode, "manual", StringComparison.OrdinalIgnoreCase);
+                                radLocManual.IsChecked = isManual;
+                                radLocIp.IsChecked = !isManual;
+                                txtWCity.IsEnabled = isManual;
+                                txtWCity.Text = cfg.WeatherCity ?? string.Empty;
+                                int rMin = cfg.WeatherRefreshMinutes;
+                                rad15.IsChecked = rMin <= 15;
+                                rad60.IsChecked = rMin >= 60;
+                                rad30.IsChecked = rMin > 15 && rMin < 60;
+                            }));
+                        }
+                    });
+                }
             };
 
             loadFromPlayerAsync = async () =>

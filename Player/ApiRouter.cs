@@ -265,6 +265,8 @@ namespace VideoKioskSync {
                     HandleSetDisplay(req, res);
                 } else if (string.Equals(path, "/api/config/updates", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleSetUpdateConfig(req, res);
+                } else if (string.Equals(path, "/api/config/weather", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
+                    HandleSetWeatherConfig(req, res);
                 } else if (string.Equals(path, "/api/folder", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleSetFolder(req, res);
                 } else if (string.Equals(path, "/api/media/upload", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
@@ -686,7 +688,12 @@ namespace VideoKioskSync {
                 TargetDisplayIndex = _config.TargetDisplayIndex,
                 AutoCheckUpdates = _config.AutoCheckUpdates != false,
                 AutoInstallOffHours = _config.AutoInstallOffHours,
-                AutoInstallTime = SharedGitHubUpdateService.NormalizeInstallTime(_config.AutoInstallTime)
+                AutoInstallTime = SharedGitHubUpdateService.NormalizeInstallTime(_config.AutoInstallTime),
+                WeatherEnabled = _config.WeatherEnabled != false,
+                WeatherShowCity = _config.WeatherShowCity,
+                WeatherMode = string.Equals(_config.WeatherMode, "manual", StringComparison.OrdinalIgnoreCase) ? "manual" : "ip",
+                WeatherCity = _config.WeatherCity ?? string.Empty,
+                WeatherRefreshMinutes = _config.WeatherRefreshMinutes >= 15 ? _config.WeatherRefreshMinutes : 30
             };
             SendJson(res, 200, cfg);
         }
@@ -698,6 +705,33 @@ namespace VideoKioskSync {
                 AutoInstallOffHours = _config.AutoInstallOffHours,
                 AutoInstallTime = SharedGitHubUpdateService.NormalizeInstallTime(_config.AutoInstallTime)
             });
+        }
+
+        private void HandleSetWeatherConfig(SimpleHttpRequest req, SimpleHttpResponse res) {
+            string body = ReadBody(req);
+            WeatherConfigRequest wReq;
+            if (!TryDeserialize<WeatherConfigRequest>(body, out wReq) || wReq == null) {
+                SendJson(res, 400, new ApiResponse { Success = false, Error = "Configuração de clima inválida." });
+                return;
+            }
+            _config.WeatherEnabled = wReq.WeatherEnabled;
+            _config.WeatherShowCity = wReq.WeatherShowCity;
+            _config.WeatherMode = string.Equals(wReq.WeatherMode, "manual", StringComparison.OrdinalIgnoreCase) ? "manual" : "ip";
+            string newCity = (wReq.WeatherCity ?? string.Empty).Trim();
+            if (!string.Equals(_config.WeatherCity, newCity, StringComparison.OrdinalIgnoreCase)) {
+                _config.WeatherCity = newCity;
+                _config.WeatherLat = 0;
+                _config.WeatherLon = 0;
+            }
+            _config.WeatherRefreshMinutes = Math.Max(15, Math.Min(180, wReq.WeatherRefreshMinutes > 0 ? wReq.WeatherRefreshMinutes : 30));
+            _config.Save();
+
+            var cfgHandler = RemoteConfigChanged;
+            if (cfgHandler != null) {
+                try { cfgHandler(); } catch { }
+            }
+
+            SendJson(res, 200, new ApiResponse { Success = true, Message = "Configuração de clima atualizada." });
         }
 
         private void HandleSetUpdateConfig(SimpleHttpRequest req, SimpleHttpResponse res) {

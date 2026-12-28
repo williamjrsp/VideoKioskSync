@@ -1223,6 +1223,36 @@ namespace VideoKioskSync {
             }
         }
 
+        public bool SetWeatherConfig(WeatherConfigRequest req, out string error) {
+            error = null;
+            try {
+                var serializer = CreateSerializer();
+                string body = serializer.Serialize(req ?? new WeatherConfigRequest());
+                string json = SendHttp("POST", "/api/config/weather", body, true, true, 4000);
+                var resp = serializer.Deserialize<ApiResponse>(json);
+                if (resp != null && resp.Success) return true;
+                error = resp != null && !string.IsNullOrEmpty(resp.Error) ? resp.Error : "Falha ao salvar configuração de clima no Player.";
+                return false;
+            } catch (Exception ex) {
+                error = ex.Message;
+                return false;
+            }
+        }
+
+        public bool GetTotemConfig(out TotemConfigResponse cfg, out string error) {
+            cfg = null;
+            error = null;
+            try {
+                var serializer = CreateSerializer();
+                string json = SendHttp("GET", "/api/config", null, true, false, 4000);
+                cfg = serializer.Deserialize<TotemConfigResponse>(json);
+                return cfg != null;
+            } catch (Exception ex) {
+                error = ex.Message;
+                return false;
+            }
+        }
+
         public bool SetMediaOrder(List<string> order, out string error) {
             error = null;
             try {

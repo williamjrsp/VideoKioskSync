@@ -131,6 +131,14 @@ namespace VideoKioskSync {
         private TextBlock _lblTickerBadgeText;
         private TextBlock _lblTickerClock;
         private TextBlock _lblTickerDate;
+        private StackPanel _weatherChipPanel;
+        private System.Windows.Shapes.Path _weatherIconPath;
+        private TextBlock _lblWeatherTemp;
+        private TextBlock _lblWeatherCity;
+        private Border _weatherDivider;
+        private WeatherData _cachedWeather;
+        private DateTime _lastWeatherFetchUtc = DateTime.MinValue;
+        private int _weatherFetchInFlight;
 
         public event Action<string, bool> PlaybackStateChanged;
         public event Action<bool> MuteStateChanged;
@@ -795,6 +803,56 @@ namespace VideoKioskSync {
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(20, 0, 16, 0)
             };
+
+            _weatherChipPanel = new StackPanel {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Visibility = Visibility.Collapsed
+            };
+            _weatherIconPath = new System.Windows.Shapes.Path {
+                Width = 18,
+                Height = 18,
+                Stretch = Stretch.Uniform,
+                StrokeThickness = 1.9,
+                StrokeStartLineCap = PenLineCap.Round,
+                StrokeEndLineCap = PenLineCap.Round,
+                StrokeLineJoin = PenLineJoin.Round,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 5, 0)
+            };
+            _weatherChipPanel.Children.Add(_weatherIconPath);
+            _lblWeatherTemp = new TextBlock {
+                Text = "",
+                FontSize = 15.5,
+                FontWeight = FontWeights.Bold,
+                FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
+                Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _weatherChipPanel.Children.Add(_lblWeatherTemp);
+            _lblWeatherCity = new TextBlock {
+                Text = "",
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(5, 0, 0, 0),
+                MaxWidth = 100,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Visibility = Visibility.Collapsed
+            };
+            _weatherChipPanel.Children.Add(_lblWeatherCity);
+            clockStack.Children.Add(_weatherChipPanel);
+
+            _weatherDivider = new Border {
+                Width = 1,
+                Height = 16,
+                Background = new SolidColorBrush(Color.FromArgb(48, 255, 255, 255)),
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 10, 0),
+                Visibility = Visibility.Collapsed
+            };
+            clockStack.Children.Add(_weatherDivider);
+
             _lblTickerClock = new TextBlock {
                 Text = DateTime.Now.ToString("HH:mm"),
                 FontSize = 16.5,
@@ -2453,6 +2511,8 @@ namespace VideoKioskSync {
                     if (_lblTickerDate != null) {
                         _lblTickerDate.Text = DateTime.Now.ToString("dd/MM");
                     }
+                    RefreshWeatherIfDue(false);
+                    ApplyWeatherToTickerUi();
                     if (_tickerLiveDot != null) {
                         _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, null);
                         var pulse = new DoubleAnimation(1.0, 0.35, new Duration(TimeSpan.FromMilliseconds(800))) {
@@ -2574,6 +2634,8 @@ namespace VideoKioskSync {
             if (_lblTickerClock != null && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
                 _lblTickerClock.Text = DateTime.Now.ToString("HH:mm");
                 if (_lblTickerDate != null) _lblTickerDate.Text = DateTime.Now.ToString("dd/MM");
+                RefreshWeatherIfDue(false);
+                ApplyWeatherToTickerUi();
             }
             UpdateAlertCountdownLabel();
         }
@@ -2632,6 +2694,87 @@ namespace VideoKioskSync {
             if (string.Equals(severity, "critical", StringComparison.OrdinalIgnoreCase)) return Color.FromRgb(220, 38, 38);
             if (string.Equals(severity, "warning", StringComparison.OrdinalIgnoreCase)) return Color.FromRgb(217, 119, 6);
             return Color.FromRgb(2, 132, 199);
+        }
+
+        private void ApplyWeatherToTickerUi() {
+            if (_weatherChipPanel == null || _weatherDivider == null) return;
+            bool enabled = _config != null && _config.WeatherEnabled != false;
+            var w = enabled ? _cachedWeather : null;
+            if (w == null || (DateTime.UtcNow - w.UpdatedAtUtc) > WeatherService.MaxStaleDuration) {
+                _weatherChipPanel.Visibility = Visibility.Collapsed;
+                _weatherDivider.Visibility = Visibility.Collapsed;
+                return;
+            }
+            string strokeHex;
+            string pathData = WeatherService.GetSvgIconPath(w.IconKind, out strokeHex);
+            try {
+                _weatherIconPath.Data = Geometry.Parse(pathData);
+                _weatherIconPath.Stroke = new SolidColorBrush((Color)ColorConverter.ConvertFromString(strokeHex));
+            } catch { }
+            _lblWeatherTemp.Text = w.TemperatureC.ToString() + "°";
+            if (_config != null && _config.WeatherShowCity && !string.IsNullOrWhiteSpace(w.CityName)) {
+                _lblWeatherCity.Text = w.CityName;
+                _lblWeatherCity.Visibility = Visibility.Visible;
+            } else {
+                _lblWeatherCity.Visibility = Visibility.Collapsed;
+            }
+            _weatherChipPanel.Visibility = Visibility.Visible;
+            _weatherDivider.Visibility = Visibility.Visible;
+        }
+
+        private void RefreshWeatherIfDue(bool force) {
+            if (_config == null || _config.WeatherEnabled == false) return;
+            int intervalMin = _config.WeatherRefreshMinutes >= 15 ? _config.WeatherRefreshMinutes : 30;
+            if (!force && _lastWeatherFetchUtc != DateTime.MinValue && (DateTime.UtcNow - _lastWeatherFetchUtc).TotalMinutes < intervalMin) {
+                return;
+            }
+            if (System.Threading.Interlocked.Exchange(ref _weatherFetchInFlight, 1) != 0) return;
+            _lastWeatherFetchUtc = DateTime.UtcNow;
+
+            var cfgSnapshot = _config;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                try {
+                    double lat = cfgSnapshot.WeatherLat;
+                    double lon = cfgSnapshot.WeatherLon;
+                    string cityLabel = cfgSnapshot.WeatherCity ?? string.Empty;
+                    bool isManual = string.Equals(cfgSnapshot.WeatherMode, "manual", StringComparison.OrdinalIgnoreCase);
+
+                    if (isManual && !string.IsNullOrWhiteSpace(cityLabel)) {
+                        if (Math.Abs(lat) < 0.0001 && Math.Abs(lon) < 0.0001) {
+                            double rLat, rLon;
+                            string rName;
+                            if (WeatherService.TryResolveCity(cityLabel, out rLat, out rLon, out rName)) {
+                                lat = rLat; lon = rLon; cityLabel = rName;
+                                cfgSnapshot.WeatherLat = lat;
+                                cfgSnapshot.WeatherLon = lon;
+                                cfgSnapshot.WeatherCity = cityLabel;
+                                cfgSnapshot.Save();
+                            }
+                        }
+                    } else if (Math.Abs(lat) < 0.0001 && Math.Abs(lon) < 0.0001) {
+                        double iLat, iLon;
+                        string iCity;
+                        if (WeatherService.TryResolveByIp(out iLat, out iLon, out iCity)) {
+                            lat = iLat; lon = iLon; cityLabel = iCity;
+                            cfgSnapshot.WeatherLat = lat;
+                            cfgSnapshot.WeatherLon = lon;
+                            if (string.IsNullOrWhiteSpace(cfgSnapshot.WeatherCity)) cfgSnapshot.WeatherCity = cityLabel;
+                            cfgSnapshot.Save();
+                        }
+                    }
+
+                    if (Math.Abs(lat) >= 0.0001 || Math.Abs(lon) >= 0.0001) {
+                        var data = WeatherService.FetchCurrentWeather(lat, lon, cityLabel);
+                        if (data != null) {
+                            _cachedWeather = data;
+                            Dispatcher.BeginInvoke(new Action(ApplyWeatherToTickerUi));
+                        }
+                    }
+                } catch {
+                } finally {
+                    System.Threading.Interlocked.Exchange(ref _weatherFetchInFlight, 0);
+                }
+            });
         }
 
         private static Color GetTickerClockColor(string severity) {

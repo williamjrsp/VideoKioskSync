@@ -32,6 +32,8 @@ Shared\GitHubUpdateService.cs
 Shared\UpdateManager.cs
 Shared\ReleaseNotesWindow.cs
 Shared\AlertLibraryStore.cs
+Shared\CityGeocodingService.cs
+Shared\WeatherService.cs
 Remote\App.cs
 Remote\ClientConfig.cs
 Remote\DiscoveryClient.cs

@@ -241,12 +241,29 @@ namespace VideoKioskSync {
         public bool AutoCheckUpdates { get; set; }
         public bool AutoInstallOffHours { get; set; }
         public string AutoInstallTime { get; set; }
+        public bool WeatherEnabled { get; set; }
+        public bool WeatherShowCity { get; set; }
+        public string WeatherMode { get; set; }
+        public string WeatherCity { get; set; }
+        public int WeatherRefreshMinutes { get; set; }
 
         public TotemConfigResponse() {
             TargetDisplayIndex = -1;
             AutoCheckUpdates = true;
             AutoInstallTime = "03:00";
+            WeatherEnabled = true;
+            WeatherMode = "ip";
+            WeatherCity = string.Empty;
+            WeatherRefreshMinutes = 30;
         }
+    }
+
+    public class WeatherConfigRequest {
+        public bool WeatherEnabled { get; set; }
+        public bool WeatherShowCity { get; set; }
+        public string WeatherMode { get; set; }
+        public string WeatherCity { get; set; }
+        public int WeatherRefreshMinutes { get; set; }
     }
 
     public class UpdateConfigRequest {

@@ -84,6 +84,13 @@ namespace VideoKioskSync {
         public bool? AutoCheckUpdates { get; set; }
         public bool AutoInstallOffHours { get; set; }
         public string AutoInstallTime { get; set; }
+        public bool? WeatherEnabled { get; set; }
+        public bool WeatherShowCity { get; set; }
+        public string WeatherMode { get; set; }
+        public string WeatherCity { get; set; }
+        public double WeatherLat { get; set; }
+        public double WeatherLon { get; set; }
+        public int WeatherRefreshMinutes { get; set; }
         public List<string> FolderHistory { get; set; }
 
         [ScriptIgnore]
@@ -133,6 +140,11 @@ namespace VideoKioskSync {
             AutoCheckUpdates = true;
             AutoInstallOffHours = false;
             AutoInstallTime = "03:00";
+            WeatherEnabled = true;
+            WeatherShowCity = false;
+            WeatherMode = "ip";
+            WeatherCity = string.Empty;
+            WeatherRefreshMinutes = 30;
             FolderHistory = new List<string>();
         }
 
@@ -342,6 +354,28 @@ namespace VideoKioskSync {
             string normalizedTime = SharedGitHubUpdateService.NormalizeInstallTime(cfg.AutoInstallTime);
             if (!string.Equals(cfg.AutoInstallTime, normalizedTime, StringComparison.Ordinal)) {
                 cfg.AutoInstallTime = normalizedTime;
+                changed = true;
+            }
+            if (!cfg.WeatherEnabled.HasValue) {
+                cfg.WeatherEnabled = true;
+                changed = true;
+            }
+            string normalizedWeatherMode = string.Equals((cfg.WeatherMode ?? string.Empty).Trim(), "manual", StringComparison.OrdinalIgnoreCase)
+                ? "manual"
+                : "ip";
+            if (!string.Equals(cfg.WeatherMode, normalizedWeatherMode, StringComparison.Ordinal)) {
+                cfg.WeatherMode = normalizedWeatherMode;
+                changed = true;
+            }
+            if (cfg.WeatherCity == null) {
+                cfg.WeatherCity = string.Empty;
+                changed = true;
+            }
+            int clampedRefresh = cfg.WeatherRefreshMinutes;
+            if (clampedRefresh < 15) clampedRefresh = 30;
+            if (clampedRefresh > 180) clampedRefresh = 180;
+            if (cfg.WeatherRefreshMinutes != clampedRefresh) {
+                cfg.WeatherRefreshMinutes = clampedRefresh;
                 changed = true;
             }
             return changed;

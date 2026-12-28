@@ -32,6 +32,7 @@ Shared\GitHubUpdateService.cs
 Shared\UpdateManager.cs
 Shared\ReleaseNotesWindow.cs
 Shared\AlertLibraryStore.cs
+Shared\WeatherService.cs
 Player\App.cs
 Player\SyncConfig.cs
 Player\AuditLogger.cs
