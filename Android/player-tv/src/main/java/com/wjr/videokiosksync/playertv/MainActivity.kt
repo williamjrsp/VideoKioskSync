@@ -102,9 +102,15 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -146,6 +152,9 @@ import com.wjr.videokiosksync.playertv.core.PlaylistRulesStore
 import com.wjr.videokiosksync.playertv.core.QrCodeGenerator
 import com.wjr.videokiosksync.playertv.core.ScheduledAlertStore
 import com.wjr.videokiosksync.playertv.core.SessionManager
+import com.wjr.videokiosksync.playertv.core.WeatherData
+import com.wjr.videokiosksync.playertv.core.WeatherIconKind
+import com.wjr.videokiosksync.playertv.core.WeatherService
 import com.wjr.videokiosksync.playertv.core.UpdateCheckResult
 import com.wjr.videokiosksync.playertv.data.PlayerConfig
 import com.wjr.videokiosksync.playertv.model.EmergencyAlertRequest
@@ -234,6 +243,9 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var stagedOtaVersion by mutableStateOf<String?>(null)
     private var stagedOtaFile by mutableStateOf<File?>(null)
     private var otaStatusMessage by mutableStateOf<String?>(null)
+    private var weatherDataState by mutableStateOf<WeatherData?>(null)
+    private var lastWeatherFetchMs = 0L
+    @Volatile private var weatherFetchInFlight = false
 
     private val storagePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -434,6 +446,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                 PlayerForegroundService.start(this)
             }
             startStatusPollLoop()
+            refreshWeatherIfDue(force = true)
             // Dá tempo da UI aparecer antes de redirecionar para permissão no primeiro boot
             mainHandler.postDelayed({
                 if (!isDestroyed && !isFinishing) ensurePublicDownloadsFolderAccess()
@@ -652,6 +665,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                 val newDate = dateFmt.format(now)
                 if (clockTextState != newClock) clockTextState = newClock
                 if (dateTextState != newDate) dateTextState = newDate
+                refreshWeatherIfDue(force = false)
 
                 val prevAlert = activeAlertState
                 val ticked = alertQueue.tick(nowMs)
@@ -1184,6 +1198,80 @@ class MainActivity : ComponentActivity(), PlayerController {
         } finally {
             frame.recycle()
         }
+    }
+
+    override fun onWeatherConfigChanged() {
+        lastWeatherFetchMs = 0L
+        if (!config.weatherEnabled) {
+            mainHandler.post { weatherDataState = null }
+        } else {
+            refreshWeatherIfDue(force = true)
+        }
+    }
+
+    private fun refreshWeatherIfDue(force: Boolean) {
+        if (!::config.isInitialized || !config.weatherEnabled) {
+            if (weatherDataState != null) mainHandler.post { weatherDataState = null }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val existing = weatherDataState
+        if (existing != null && now - existing.updatedAtMs > WeatherService.MAX_STALE_MS) {
+            mainHandler.post { weatherDataState = null }
+        }
+        val intervalMs = config.weatherRefreshMinutes.coerceIn(15, 180) * 60_000L
+        if (!force && (lastWeatherFetchMs > 0L && now - lastWeatherFetchMs < intervalMs)) return
+        if (weatherFetchInFlight) return
+        weatherFetchInFlight = true
+        lastWeatherFetchMs = now
+
+        Thread({
+            try {
+                var lat = config.weatherLat
+                var lon = config.weatherLon
+                var cityLabel = config.weatherCity
+
+                if (config.weatherMode == "manual" && cityLabel.isNotBlank()) {
+                    if (lat == 0.0 && lon == 0.0) {
+                        val geo = WeatherService.resolveCity(cityLabel)
+                        if (geo != null) {
+                            lat = geo.first
+                            lon = geo.second
+                            cityLabel = geo.third
+                            config.weatherLat = lat
+                            config.weatherLon = lon
+                            config.weatherCity = cityLabel
+                            config.save()
+                        }
+                    }
+                } else if (lat == 0.0 && lon == 0.0) {
+                    val byIp = WeatherService.resolveByIp()
+                    if (byIp != null) {
+                        lat = byIp.first
+                        lon = byIp.second
+                        cityLabel = byIp.third
+                        config.weatherLat = lat
+                        config.weatherLon = lon
+                        if (config.weatherCity.isBlank()) config.weatherCity = cityLabel
+                        config.save()
+                    }
+                }
+
+                if (lat != 0.0 || lon != 0.0) {
+                    val data = WeatherService.fetchCurrentWeather(lat, lon, cityLabel)
+                    if (data != null) {
+                        mainHandler.post {
+                            if (!isDestroyed && !isFinishing && config.weatherEnabled) {
+                                weatherDataState = data
+                            }
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+            } finally {
+                weatherFetchInFlight = false
+            }
+        }, "vks-weather-fetch").apply { isDaemon = true; start() }
     }
 
     override fun onOtaUpdateProgress(message: String?) {
@@ -2589,9 +2677,44 @@ class MainActivity : ComponentActivity(), PlayerController {
                         drawPath(path, color = Color(0xFF111A2E))
                     }
                     Row(
-                        modifier = Modifier.padding(start = 20.dp, end = 16.dp),
+                        modifier = Modifier.padding(start = 24.dp, end = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        val wData = if (config.weatherEnabled) weatherDataState else null
+                        if (wData != null) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                WeatherVectorIcon(kind = wData.iconKind, modifier = Modifier.size(19.dp))
+                                Text(
+                                    text = "${wData.temperatureC}°",
+                                    color = Color(0xFFF8FAFC),
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    maxLines = 1
+                                )
+                                if (config.weatherShowCity && wData.cityName.isNotBlank()) {
+                                    Text(
+                                        text = wData.cityName,
+                                        color = Color(0xFF94A3B8),
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.widthIn(max = 96.dp)
+                                    )
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp)
+                                    .width(1.dp)
+                                    .height(16.dp)
+                                    .background(Color(0x30FFFFFF))
+                            )
+                        }
                         Text(
                             text = clockTextState,
                             color = clockColor,
@@ -2615,6 +2738,84 @@ class MainActivity : ComponentActivity(), PlayerController {
                             maxLines = 1
                         )
                     }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun WeatherVectorIcon(kind: WeatherIconKind, modifier: Modifier = Modifier) {
+        Canvas(modifier = modifier) {
+            val w = size.width
+            val h = size.height
+            val sw = w * 0.09f
+            when (kind) {
+                WeatherIconKind.SUN -> {
+                    val c = Offset(w * 0.5f, h * 0.5f)
+                    val r = w * 0.22f
+                    drawCircle(Color(0x40FBBF24), radius = r, center = c)
+                    drawCircle(Color(0xFFFBBF24), radius = r, center = c, style = Stroke(sw))
+                    val rays = 8
+                    for (i in 0 until rays) {
+                        val a = Math.toRadians((i * 45).toDouble())
+                        val cos = Math.cos(a).toFloat()
+                        val sin = Math.sin(a).toFloat()
+                        drawLine(
+                            color = Color(0xFFFBBF24),
+                            start = Offset(c.x + cos * (w * 0.32f), c.y + sin * (h * 0.32f)),
+                            end = Offset(c.x + cos * (w * 0.45f), c.y + sin * (h * 0.45f)),
+                            strokeWidth = sw,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+                WeatherIconKind.MOON -> {
+                    val c = Offset(w * 0.48f, h * 0.52f)
+                    drawCircle(Color(0xFF93C5FD), radius = w * 0.34f, center = c, style = Stroke(sw))
+                    drawCircle(Color(0xFF111A2E), radius = w * 0.27f, center = Offset(w * 0.62f, h * 0.40f))
+                }
+                WeatherIconKind.CLOUD -> {
+                    drawRoundRect(
+                        color = Color(0xFFCBD5E1),
+                        topLeft = Offset(w * 0.14f, h * 0.44f),
+                        size = Size(w * 0.72f, h * 0.34f),
+                        cornerRadius = CornerRadius(h * 0.18f, h * 0.18f)
+                    )
+                    drawCircle(Color(0xFFCBD5E1), radius = w * 0.20f, center = Offset(w * 0.42f, h * 0.44f))
+                    drawCircle(Color(0xFFCBD5E1), radius = w * 0.15f, center = Offset(w * 0.62f, h * 0.47f))
+                }
+                WeatherIconKind.FOG -> {
+                    drawLine(Color(0xFF94A3B8), Offset(w * 0.16f, h * 0.36f), Offset(w * 0.84f, h * 0.36f), sw, StrokeCap.Round)
+                    drawLine(Color(0xFFCBD5E1), Offset(w * 0.10f, h * 0.54f), Offset(w * 0.90f, h * 0.54f), sw, StrokeCap.Round)
+                    drawLine(Color(0xFF64748B), Offset(w * 0.22f, h * 0.72f), Offset(w * 0.78f, h * 0.72f), sw, StrokeCap.Round)
+                }
+                WeatherIconKind.RAIN -> {
+                    drawRoundRect(
+                        color = Color(0xFFCBD5E1),
+                        topLeft = Offset(w * 0.16f, h * 0.28f),
+                        size = Size(w * 0.68f, h * 0.28f),
+                        cornerRadius = CornerRadius(h * 0.15f, h * 0.15f)
+                    )
+                    drawCircle(Color(0xFFCBD5E1), radius = w * 0.17f, center = Offset(w * 0.44f, h * 0.28f))
+                    drawLine(Color(0xFF38BDF8), Offset(w * 0.30f, h * 0.64f), Offset(w * 0.24f, h * 0.86f), sw, StrokeCap.Round)
+                    drawLine(Color(0xFF38BDF8), Offset(w * 0.52f, h * 0.64f), Offset(w * 0.46f, h * 0.86f), sw, StrokeCap.Round)
+                    drawLine(Color(0xFF38BDF8), Offset(w * 0.74f, h * 0.64f), Offset(w * 0.68f, h * 0.86f), sw, StrokeCap.Round)
+                }
+                WeatherIconKind.STORM -> {
+                    drawRoundRect(
+                        color = Color(0xFF94A3B8),
+                        topLeft = Offset(w * 0.16f, h * 0.24f),
+                        size = Size(w * 0.68f, h * 0.28f),
+                        cornerRadius = CornerRadius(h * 0.15f, h * 0.15f)
+                    )
+                    drawCircle(Color(0xFF94A3B8), radius = w * 0.17f, center = Offset(w * 0.44f, h * 0.24f))
+                    val bolt = Path().apply {
+                        moveTo(w * 0.54f, h * 0.50f)
+                        lineTo(w * 0.38f, h * 0.72f)
+                        lineTo(w * 0.52f, h * 0.72f)
+                        lineTo(w * 0.44f, h * 0.92f)
+                    }
+                    drawPath(bolt, color = Color(0xFFFBBF24), style = Stroke(sw * 1.15f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                 }
             }
         }

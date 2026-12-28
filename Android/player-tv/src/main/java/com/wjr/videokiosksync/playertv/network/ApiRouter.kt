@@ -355,6 +355,11 @@ class ApiRouter(
                     put("AutoCheckUpdates", config.autoCheckUpdates)
                     put("AutoInstallOffHours", config.autoInstallOffHours)
                     put("AutoInstallTime", config.autoInstallTime)
+                    put("WeatherEnabled", config.weatherEnabled)
+                    put("WeatherShowCity", config.weatherShowCity)
+                    put("WeatherMode", config.weatherMode)
+                    put("WeatherCity", config.weatherCity)
+                    put("WeatherRefreshMinutes", config.weatherRefreshMinutes)
                 }
                 respond(200, obj.toString())
                 return
@@ -366,6 +371,11 @@ class ApiRouter(
                     put("AutoCheckUpdates", config.autoCheckUpdates)
                     put("AutoInstallOffHours", config.autoInstallOffHours)
                     put("AutoInstallTime", config.autoInstallTime)
+                    put("WeatherEnabled", config.weatherEnabled)
+                    put("WeatherShowCity", config.weatherShowCity)
+                    put("WeatherMode", config.weatherMode)
+                    put("WeatherCity", config.weatherCity)
+                    put("WeatherRefreshMinutes", config.weatherRefreshMinutes)
                 }.toString())
                 return
             }
@@ -533,6 +543,33 @@ class ApiRouter(
                         put("AutoCheckUpdates", config.autoCheckUpdates)
                         put("AutoInstallOffHours", config.autoInstallOffHours)
                         put("AutoInstallTime", config.autoInstallTime)
+                    }.toString())
+                }
+
+                path == "/api/config/weather" && req.method == "POST" -> {
+                    val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
+                    config.weatherEnabled = body.optBoolean("WeatherEnabled", config.weatherEnabled)
+                    config.weatherShowCity = body.optBoolean("WeatherShowCity", config.weatherShowCity)
+                    val mode = optNonNullString(body, "WeatherMode", "weatherMode", default = config.weatherMode).lowercase()
+                    config.weatherMode = if (mode == "manual") "manual" else "ip"
+                    if (body.has("WeatherCity") || body.has("weatherCity")) {
+                        config.weatherCity = optNonNullString(body, "WeatherCity", "weatherCity").trim()
+                        config.weatherLat = 0.0
+                        config.weatherLon = 0.0
+                    }
+                    if (body.has("WeatherRefreshMinutes") || body.has("weatherRefreshMinutes")) {
+                        config.weatherRefreshMinutes = body.optInt("WeatherRefreshMinutes", config.weatherRefreshMinutes)
+                            .coerceIn(15, 180)
+                    }
+                    config.save()
+                    player.onWeatherConfigChanged()
+                    respond(200, JSONObject().apply {
+                        put("Success", true)
+                        put("WeatherEnabled", config.weatherEnabled)
+                        put("WeatherShowCity", config.weatherShowCity)
+                        put("WeatherMode", config.weatherMode)
+                        put("WeatherCity", config.weatherCity)
+                        put("WeatherRefreshMinutes", config.weatherRefreshMinutes)
                     }.toString())
                 }
 

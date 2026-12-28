@@ -41,4 +41,5 @@ interface PlayerController {
     fun captureScreenshot(): ByteArray? = null
     fun onOtaUpdateProgress(message: String?) {}
     fun onOtaUpdateStaged(version: String, apkFile: java.io.File) {}
+    fun onWeatherConfigChanged() {}
 }

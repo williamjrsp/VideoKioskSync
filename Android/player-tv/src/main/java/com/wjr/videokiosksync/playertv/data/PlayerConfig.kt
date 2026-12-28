@@ -36,6 +36,13 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
     @Volatile var autoCheckUpdates: Boolean = true
     @Volatile var autoInstallOffHours: Boolean = false
     @Volatile var autoInstallTime: String = "03:00"
+    @Volatile var weatherEnabled: Boolean = true
+    @Volatile var weatherShowCity: Boolean = false
+    @Volatile var weatherMode: String = "ip" // "ip" ou "manual"
+    @Volatile var weatherCity: String = ""
+    @Volatile var weatherLat: Double = 0.0
+    @Volatile var weatherLon: Double = 0.0
+    @Volatile var weatherRefreshMinutes: Int = 30
     @Volatile var runtimeHttpPort: Int = 0
     @Volatile var runtimeCertFingerprint: String = ""
 
@@ -173,7 +180,14 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                 rotationDegrees = (obj.optInt("RotationDegrees", 0) % 360 + 360) % 360
                 autoCheckUpdates = obj.optBoolean("AutoCheckUpdates", true)
                 autoInstallOffHours = obj.optBoolean("AutoInstallOffHours", false)
-                autoInstallTime = optNonNullString(obj, "AutoInstallTime", "03:00").ifBlank { "03:00" }
+                autoInstallTime = optNonNullString(obj, "AutoInstallTime", "autoInstallTime").ifBlank { "03:00" }
+                weatherEnabled = obj.optBoolean("WeatherEnabled", true)
+                weatherShowCity = obj.optBoolean("WeatherShowCity", false)
+                weatherMode = optNonNullString(obj, "WeatherMode", "ip").lowercase().let { if (it == "manual") "manual" else "ip" }
+                weatherCity = optNonNullString(obj, "WeatherCity")
+                weatherLat = obj.optDouble("WeatherLat", 0.0).let { if (it.isNaN()) 0.0 else it }
+                weatherLon = obj.optDouble("WeatherLon", 0.0).let { if (it.isNaN()) 0.0 else it }
+                weatherRefreshMinutes = obj.optInt("WeatherRefreshMinutes", 30).coerceIn(15, 180)
             } catch (_: Exception) {
                 save()
             }
@@ -209,6 +223,13 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                     put("AutoCheckUpdates", autoCheckUpdates)
                     put("AutoInstallOffHours", autoInstallOffHours)
                     put("AutoInstallTime", autoInstallTime)
+                    put("WeatherEnabled", weatherEnabled)
+                    put("WeatherShowCity", weatherShowCity)
+                    put("WeatherMode", weatherMode)
+                    put("WeatherCity", weatherCity)
+                    put("WeatherLat", weatherLat)
+                    put("WeatherLon", weatherLon)
+                    put("WeatherRefreshMinutes", weatherRefreshMinutes)
                 }
                 writeAtomic(settingsFile, obj.toString(2))
             } catch (_: Exception) {
