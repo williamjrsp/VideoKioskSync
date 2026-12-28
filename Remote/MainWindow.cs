@@ -129,7 +129,8 @@ namespace VideoKioskSync.Client
         private Button _btnDeleteSelected;
 
         // UI Controls - Totems Playlist & Upload Card
-        private string _selectedGroupFilter = "Todos";
+        private readonly System.Collections.Generic.HashSet<string> _selectedGroupFilters =
+            new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private WrapPanel _groupFilterPanel;
         private Border _batchCommandBar;
         private TextBlock _lblBatchCount;
@@ -7342,46 +7343,51 @@ namespace VideoKioskSync.Client
                     };
 
                     var groupEntry = entry;
-                    string groupLabel = GetNormalizedGroupName(entry);
-                    var groupBtn = new Button
+                    var entryTags = ClientConfig.ParseGroupTags(entry.GroupName);
+                    string allTagsText = string.Join(", ", entryTags.ToArray());
+                    for (int tIdx = 0; tIdx < entryTags.Count; tIdx++)
                     {
-                        Height = 20,
-                        Padding = new Thickness(5, 0, 5, 0),
-                        Margin = new Thickness(4, 0, 0, 0),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Cursor = Cursors.Hand,
-                        Focusable = true,
-                        ToolTip = string.Format("Grupo: {0} — Clique para alterar o grupo deste Player", groupLabel),
-                        Style = UiStyles.CreateModernButtonStyle(
-                            Theme.Neutral,
-                            Theme.NeutralHover,
-                            Theme.NeutralPressed,
-                            Theme.TextSecondary,
-                            4,
-                            new Thickness(5, 0, 5, 0),
-                            Theme.Border)
-                    };
-                    var grpStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                    var grpIcon = UiStyles.CreateVectorIcon(UiStyles.IconTag, Theme.TextMutedBrush, 9.5, 1.7, false);
-                    grpIcon.Margin = new Thickness(0, 0, 3, 0);
-                    grpStack.Children.Add(grpIcon);
-                    grpStack.Children.Add(new TextBlock
-                    {
-                        Text = groupLabel,
-                        FontSize = 9.5,
-                        FontWeight = FontWeights.Medium,
-                        Foreground = Theme.TextSecondaryBrush,
-                        MaxWidth = 64,
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                        VerticalAlignment = VerticalAlignment.Center
-                    });
-                    groupBtn.Content = grpStack;
-                    groupBtn.Click += (gs, ge) =>
-                    {
-                        ge.Handled = true;
-                        ShowChangeTotemGroupDialog(groupEntry);
-                    };
-                    badgesPanel.Children.Add(groupBtn);
+                        string tagLabel = entryTags[tIdx];
+                        var groupBtn = new Button
+                        {
+                            Height = 20,
+                            Padding = new Thickness(5, 0, 5, 0),
+                            Margin = new Thickness(tIdx == 0 ? 4 : 3, 0, 0, 0),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Cursor = Cursors.Hand,
+                            Focusable = true,
+                            ToolTip = string.Format("Tags: {0} — Clique para editar (até {1} tags)", allTagsText, ClientConfig.MaxTotemTags),
+                            Style = UiStyles.CreateModernButtonStyle(
+                                Theme.Neutral,
+                                Theme.NeutralHover,
+                                Theme.NeutralPressed,
+                                Theme.TextSecondary,
+                                4,
+                                new Thickness(5, 0, 5, 0),
+                                Theme.Border)
+                        };
+                        var grpStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                        var grpIcon = UiStyles.CreateVectorIcon(UiStyles.IconTag, Theme.TextMutedBrush, 9.0, 1.7, false);
+                        grpIcon.Margin = new Thickness(0, 0, 2, 0);
+                        grpStack.Children.Add(grpIcon);
+                        grpStack.Children.Add(new TextBlock
+                        {
+                            Text = tagLabel,
+                            FontSize = 9.0,
+                            FontWeight = FontWeights.Medium,
+                            Foreground = Theme.TextSecondaryBrush,
+                            MaxWidth = 58,
+                            TextTrimming = TextTrimming.CharacterEllipsis,
+                            VerticalAlignment = VerticalAlignment.Center
+                        });
+                        groupBtn.Content = grpStack;
+                        groupBtn.Click += (gs, ge) =>
+                        {
+                            ge.Handled = true;
+                            ShowChangeTotemGroupDialog(groupEntry);
+                        };
+                        badgesPanel.Children.Add(groupBtn);
+                    }
 
                     string knownTotemVer = null;
                     string knownPlatform = null;
@@ -9150,13 +9156,29 @@ namespace VideoKioskSync.Client
         {
             var result = new System.Collections.Generic.List<SavedTotemEntry>();
             if (_config == null || _config.SavedTotems == null) return result;
-            bool showAll = string.IsNullOrEmpty(_selectedGroupFilter) ||
-                           string.Equals(_selectedGroupFilter, "Todos", StringComparison.OrdinalIgnoreCase);
+            bool showAll = _selectedGroupFilters.Count == 0;
             for (int i = 0; i < _config.SavedTotems.Count; i++)
             {
                 var entry = _config.SavedTotems[i];
                 if (entry == null) continue;
-                if (showAll || string.Equals(GetNormalizedGroupName(entry), _selectedGroupFilter, StringComparison.OrdinalIgnoreCase))
+                if (showAll)
+                {
+                    result.Add(entry);
+                    continue;
+                }
+                var entryTags = new System.Collections.Generic.HashSet<string>(
+                    ClientConfig.ParseGroupTags(entry.GroupName),
+                    StringComparer.OrdinalIgnoreCase);
+                bool matchesAll = true;
+                foreach (string reqTag in _selectedGroupFilters)
+                {
+                    if (!entryTags.Contains(reqTag))
+                    {
+                        matchesAll = false;
+                        break;
+                    }
+                }
+                if (matchesAll)
                 {
                     result.Add(entry);
                 }
@@ -9171,7 +9193,7 @@ namespace VideoKioskSync.Client
 
             if (_config == null || _config.SavedTotems == null || _config.SavedTotems.Count == 0)
             {
-                _selectedGroupFilter = "Todos";
+                _selectedGroupFilters.Clear();
                 _groupFilterPanel.Visibility = Visibility.Collapsed;
                 return;
             }
@@ -9179,22 +9201,8 @@ namespace VideoKioskSync.Client
             var groups = _config.GetDistinctGroups();
             if (groups == null) groups = new System.Collections.Generic.List<string>();
 
-            if (!string.Equals(_selectedGroupFilter, "Todos", StringComparison.OrdinalIgnoreCase))
-            {
-                bool exists = false;
-                for (int i = 0; i < groups.Count; i++)
-                {
-                    if (string.Equals(groups[i], _selectedGroupFilter, StringComparison.OrdinalIgnoreCase))
-                    {
-                        exists = true;
-                        break;
-                    }
-                }
-                if (!exists)
-                {
-                    _selectedGroupFilter = "Todos";
-                }
-            }
+            var validGroups = new System.Collections.Generic.HashSet<string>(groups, StringComparer.OrdinalIgnoreCase);
+            _selectedGroupFilters.RemoveWhere(t => !validGroups.Contains(t));
 
             var pillLabels = new System.Collections.Generic.List<string>();
             pillLabels.Add("Todos");
@@ -9210,7 +9218,8 @@ namespace VideoKioskSync.Client
             for (int i = 0; i < pillLabels.Count; i++)
             {
                 string label = pillLabels[i];
-                bool isActive = string.Equals(_selectedGroupFilter, label, StringComparison.OrdinalIgnoreCase);
+                bool isAllPill = string.Equals(label, "Todos", StringComparison.OrdinalIgnoreCase);
+                bool isActive = isAllPill ? (_selectedGroupFilters.Count == 0) : _selectedGroupFilters.Contains(label);
                 var btn = new Button
                 {
                     Content = label,
@@ -9220,6 +9229,9 @@ namespace VideoKioskSync.Client
                     Margin = new Thickness(0, 0, 4, 3),
                     Cursor = Cursors.Hand,
                     Focusable = true,
+                    ToolTip = isAllPill
+                        ? "Mostrar todos os players"
+                        : "Clique para combinar ou remover esta tag do filtro",
                     Style = isActive
                         ? UiStyles.CreateModernButtonStyle(
                             Theme.Accent,
@@ -9240,11 +9252,18 @@ namespace VideoKioskSync.Client
                 string capturedLabel = label;
                 btn.Click += (s, e) =>
                 {
-                    if (!string.Equals(_selectedGroupFilter, capturedLabel, StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(capturedLabel, "Todos", StringComparison.OrdinalIgnoreCase))
                     {
-                        _selectedGroupFilter = capturedLabel;
-                        RefreshTotemsPlaylist();
+                        _selectedGroupFilters.Clear();
                     }
+                    else
+                    {
+                        if (!_selectedGroupFilters.Remove(capturedLabel))
+                        {
+                            _selectedGroupFilters.Add(capturedLabel);
+                        }
+                    }
+                    RefreshTotemsPlaylist();
                 };
                 _groupFilterPanel.Children.Add(btn);
             }
@@ -9257,14 +9276,14 @@ namespace VideoKioskSync.Client
             if (entry == null || _config == null || _isClosing) return;
 
             string displayName = !string.IsNullOrEmpty(entry.TotemName) ? entry.TotemName : entry.LastKnownIp;
-            string currentGroup = GetNormalizedGroupName(entry);
+            var selectedTags = new System.Collections.Generic.List<string>(ClientConfig.ParseGroupTags(entry.GroupName));
 
             var dlg = new Window
             {
-                Title = "Grupo do VKS Player",
-                Width = 420,
-                MinHeight = 220,
-                MaxHeight = 360,
+                Title = "Tags / Grupos do VKS Player",
+                Width = 440,
+                MinHeight = 250,
+                MaxHeight = 420,
                 SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this,
@@ -9279,82 +9298,219 @@ namespace VideoKioskSync.Client
             var root = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
             root.Children.Add(new TextBlock
             {
-                Text = string.Format("Selecione um grupo existente ou digite um novo para \"{0}\":", displayName),
+                Text = string.Format("Combine até {0} tags para \"{1}\":", ClientConfig.MaxTotemTags, displayName),
                 FontSize = 12.5,
                 Foreground = Theme.TextPrimary,
                 TextWrapping = TextWrapping.Wrap,
-                Margin = new Thickness(0, 0, 0, 10)
+                Margin = new Thickness(0, 0, 0, 8)
             });
 
-            var txtGroup = new TextBox
+            var lblSelectedHeader = new TextBlock
             {
-                Height = 32,
-                FontSize = 12.5,
-                Padding = new Thickness(10, 5, 10, 5),
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.TextMutedBrush,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            root.Children.Add(lblSelectedHeader);
+
+            var selectedWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+            root.Children.Add(selectedWrap);
+
+            var addRow = new Grid { Margin = new Thickness(0, 0, 0, 4) };
+            addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+            addRow.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var txtNewTag = new TextBox
+            {
+                Height = 30,
+                FontSize = 12,
+                Padding = new Thickness(9, 4, 9, 4),
                 VerticalContentAlignment = VerticalAlignment.Center,
                 Background = Theme.InputBg,
                 Foreground = Theme.TextPrimary,
                 BorderBrush = Theme.BorderBrush,
                 BorderThickness = new Thickness(1),
-                CaretBrush = Theme.TextPrimary,
-                Text = currentGroup,
-                Margin = new Thickness(0, 0, 0, 10)
+                CaretBrush = Theme.TextPrimary
             };
-            root.Children.Add(txtGroup);
+            Grid.SetColumn(txtNewTag, 0);
+            addRow.Children.Add(txtNewTag);
 
-            var groupList = new System.Collections.Generic.List<string>();
-            var added = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (added.Add("Geral")) groupList.Add("Geral");
+            var btnAddTag = UiStyles.CreateGhostButton("+ Adicionar", 30);
+            btnAddTag.Padding = new Thickness(10, 0, 10, 0);
+            btnAddTag.FontSize = 11.5;
+            Grid.SetColumn(btnAddTag, 2);
+            addRow.Children.Add(btnAddTag);
+            root.Children.Add(addRow);
+
+            var lblFeedback = new TextBlock
+            {
+                FontSize = 10.5,
+                Foreground = Theme.WarningBrush,
+                Visibility = Visibility.Collapsed,
+                Margin = new Thickness(0, 2, 0, 6)
+            };
+            root.Children.Add(lblFeedback);
+
+            var availableTags = new System.Collections.Generic.List<string>();
+            var seenAvail = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            if (seenAvail.Add("Geral")) availableTags.Add("Geral");
             var existingGroups = _config.GetDistinctGroups();
             if (existingGroups != null)
             {
                 for (int i = 0; i < existingGroups.Count; i++)
                 {
                     string g = (existingGroups[i] ?? string.Empty).Trim();
-                    if (!string.IsNullOrEmpty(g) && added.Add(g))
-                    {
-                        groupList.Add(g);
-                    }
+                    if (!string.IsNullOrEmpty(g) && seenAvail.Add(g)) availableTags.Add(g);
                 }
             }
-            if (added.Add(currentGroup)) groupList.Add(currentGroup);
+            for (int i = 0; i < selectedTags.Count; i++)
+            {
+                if (seenAvail.Add(selectedTags[i])) availableTags.Add(selectedTags[i]);
+            }
 
             root.Children.Add(new TextBlock
             {
-                Text = "GRUPOS EXISTENTES (CLIQUE PARA SELECIONAR)",
+                Text = "TAGS EXISTENTES (CLIQUE PARA ATIVAR / DESATIVAR)",
                 FontSize = 10,
                 FontWeight = FontWeights.SemiBold,
                 Foreground = Theme.TextMutedBrush,
-                Margin = new Thickness(0, 0, 0, 6)
+                Margin = new Thickness(0, 6, 0, 6)
             });
 
             var pillsWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
-            Action rebuildGroupPills = null;
-            rebuildGroupPills = () =>
+            root.Children.Add(pillsWrap);
+
+            Action rebuildTagUi = null;
+            Action<string> showLimitWarn = msg =>
             {
-                pillsWrap.Children.Clear();
-                string selected = (txtGroup.Text ?? string.Empty).Trim();
-                for (int i = 0; i < groupList.Count; i++)
+                lblFeedback.Text = msg;
+                lblFeedback.Visibility = string.IsNullOrEmpty(msg) ? Visibility.Collapsed : Visibility.Visible;
+            };
+            Action<string> toggleTag = tag =>
+            {
+                string clean = (tag ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(clean)) return;
+                int existingIdx = -1;
+                for (int i = 0; i < selectedTags.Count; i++)
                 {
-                    string grpName = groupList[i];
-                    bool isSelected = string.Equals(selected, grpName, StringComparison.OrdinalIgnoreCase);
+                    if (string.Equals(selectedTags[i], clean, StringComparison.OrdinalIgnoreCase))
+                    {
+                        existingIdx = i;
+                        break;
+                    }
+                }
+                if (existingIdx >= 0)
+                {
+                    selectedTags.RemoveAt(existingIdx);
+                    showLimitWarn(string.Empty);
+                }
+                else
+                {
+                    if (selectedTags.Count >= ClientConfig.MaxTotemTags)
+                    {
+                        showLimitWarn(string.Format("Limite de {0} tags por player atingido. Remova uma antes de adicionar outra.", ClientConfig.MaxTotemTags));
+                        return;
+                    }
+                    selectedTags.Add(clean);
+                    if (seenAvail.Add(clean)) availableTags.Add(clean);
+                    showLimitWarn(string.Empty);
+                }
+                rebuildTagUi();
+            };
+
+            rebuildTagUi = () =>
+            {
+                lblSelectedHeader.Text = string.Format("SELECIONADAS ({0}/{1}):", selectedTags.Count, ClientConfig.MaxTotemTags);
+                selectedWrap.Children.Clear();
+                if (selectedTags.Count == 0)
+                {
+                    selectedWrap.Children.Add(new TextBlock
+                    {
+                        Text = "Nenhuma selecionada (será salvo como \"Geral\").",
+                        FontSize = 11,
+                        Foreground = Theme.TextMutedBrush,
+                        VerticalAlignment = VerticalAlignment.Center
+                    });
+                }
+                else
+                {
+                    for (int i = 0; i < selectedTags.Count; i++)
+                    {
+                        string t = selectedTags[i];
+                        var selBtn = UiStyles.CreatePrimaryButton(t + "  ×", 24, UiStyles.IconTag);
+                        selBtn.FontSize = 11;
+                        selBtn.Margin = new Thickness(0, 0, 6, 4);
+                        selBtn.ToolTip = "Clique para remover esta tag";
+                        string captured = t;
+                        selBtn.Click += (ss, se) => toggleTag(captured);
+                        selectedWrap.Children.Add(selBtn);
+                    }
+                }
+
+                pillsWrap.Children.Clear();
+                for (int i = 0; i < availableTags.Count; i++)
+                {
+                    string grpName = availableTags[i];
+                    bool isSelected = false;
+                    for (int j = 0; j < selectedTags.Count; j++)
+                    {
+                        if (string.Equals(selectedTags[j], grpName, StringComparison.OrdinalIgnoreCase))
+                        {
+                            isSelected = true;
+                            break;
+                        }
+                    }
                     var pillBtn = isSelected
                         ? UiStyles.CreatePrimaryButton(grpName, 26, UiStyles.IconTag)
                         : UiStyles.CreateGhostButton(grpName, 26, UiStyles.IconTag);
                     pillBtn.FontSize = 11.5;
                     pillBtn.Margin = new Thickness(0, 0, 6, 6);
-                    pillBtn.Click += (ps, pe) =>
-                    {
-                        txtGroup.Text = grpName;
-                        txtGroup.CaretIndex = txtGroup.Text.Length;
-                        rebuildGroupPills();
-                    };
+                    string captured = grpName;
+                    pillBtn.Click += (ps, pe) => toggleTag(captured);
                     pillsWrap.Children.Add(pillBtn);
                 }
             };
-            txtGroup.TextChanged += (ts, te) => rebuildGroupPills();
-            rebuildGroupPills();
-            root.Children.Add(pillsWrap);
+
+            Action tryAddTypedTag = () =>
+            {
+                string raw = (txtNewTag.Text ?? string.Empty).Trim();
+                if (string.IsNullOrEmpty(raw)) return;
+                string[] parts = raw.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+                for (int i = 0; i < parts.Length; i++)
+                {
+                    string p = parts[i].Trim();
+                    if (!string.IsNullOrEmpty(p))
+                    {
+                        bool already = false;
+                        for (int j = 0; j < selectedTags.Count; j++)
+                        {
+                            if (string.Equals(selectedTags[j], p, StringComparison.OrdinalIgnoreCase))
+                            {
+                                already = true;
+                                break;
+                            }
+                        }
+                        if (!already) toggleTag(p);
+                        else if (seenAvail.Add(p)) availableTags.Add(p);
+                    }
+                }
+                txtNewTag.Text = string.Empty;
+                txtNewTag.Focus();
+            };
+
+            btnAddTag.Click += (asnd, ae) => tryAddTypedTag();
+            txtNewTag.KeyDown += (ks, ke) =>
+            {
+                if (ke.Key == Key.Enter && !string.IsNullOrWhiteSpace(txtNewTag.Text))
+                {
+                    ke.Handled = true;
+                    tryAddTypedTag();
+                }
+            };
+
+            rebuildTagUi();
 
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var btnCancel = UiStyles.CreateGhostButton("Cancelar", 28);
@@ -9369,20 +9525,24 @@ namespace VideoKioskSync.Client
             btnSave.IsDefault = true;
             btnSave.Click += (s, e) =>
             {
-                string chosen = (txtGroup.Text ?? string.Empty).Trim();
-                if (string.IsNullOrEmpty(chosen)) chosen = "Geral";
+                string typed = (txtNewTag.Text ?? string.Empty).Trim();
+                if (!string.IsNullOrEmpty(typed) && selectedTags.Count < ClientConfig.MaxTotemTags)
+                {
+                    tryAddTypedTag();
+                }
+                string chosen = ClientConfig.FormatGroupTags(selectedTags);
                 int port = entry.HttpPort > 0 ? entry.HttpPort : AppInfo.DefaultHttpPort;
                 _config.SetTotemGroup(entry.TotemId, entry.LastKnownIp, port, chosen);
                 dlg.DialogResult = true;
                 dlg.Close();
                 RefreshTotemsPlaylist();
-                ShowInlineAlert(string.Format("Player \"{0}\" movido para o grupo \"{1}\".", displayName, chosen), false, true);
+                ShowInlineAlert(string.Format("Tags de \"{0}\" atualizadas: {1}.", displayName, chosen), false, true);
             };
             btnRow.Children.Add(btnSave);
             root.Children.Add(btnRow);
 
             UiStyles.ApplyNotionChrome(dlg, dlg.Title, root, false, false);
-            dlg.Loaded += (s, e) => { txtGroup.Focus(); txtGroup.SelectAll(); };
+            dlg.Loaded += (s, e) => { txtNewTag.Focus(); };
             dlg.ShowDialog();
         }
 

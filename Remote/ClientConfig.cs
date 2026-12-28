@@ -285,9 +285,43 @@ namespace VideoKioskSync {
             }
         }
 
+        public const int MaxTotemTags = 3;
+
+        public static List<string> ParseGroupTags(string rawGroupName) {
+            var result = new List<string>();
+            if (string.IsNullOrWhiteSpace(rawGroupName)) {
+                result.Add("Geral");
+                return result;
+            }
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            string[] parts = rawGroupName.Split(new[] { ',', ';' }, StringSplitOptions.RemoveEmptyEntries);
+            for (int i = 0; i < parts.Length && result.Count < MaxTotemTags; i++) {
+                string clean = parts[i].Trim();
+                if (!string.IsNullOrEmpty(clean) && seen.Add(clean)) {
+                    result.Add(clean);
+                }
+            }
+            if (result.Count == 0) result.Add("Geral");
+            return result;
+        }
+
+        public static string FormatGroupTags(IEnumerable<string> tags) {
+            var result = new List<string>();
+            if (tags != null) {
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                foreach (var t in tags) {
+                    if (result.Count >= MaxTotemTags) break;
+                    string clean = (t ?? string.Empty).Trim();
+                    if (!string.IsNullOrEmpty(clean) && seen.Add(clean)) {
+                        result.Add(clean);
+                    }
+                }
+            }
+            return result.Count == 0 ? "Geral" : string.Join(", ", result.ToArray());
+        }
+
         private static string NormalizeGroupName(string groupName) {
-            if (string.IsNullOrWhiteSpace(groupName)) return "Geral";
-            return groupName.Trim();
+            return FormatGroupTags(ParseGroupTags(groupName));
         }
 
         private void NormalizeAfterLoad() {
@@ -530,9 +564,11 @@ namespace VideoKioskSync {
                     for (int i = 0; i < SavedTotems.Count; i++) {
                         var entry = SavedTotems[i];
                         if (entry == null) continue;
-                        string normalized = NormalizeGroupName(entry.GroupName);
-                        if (seen.Add(normalized)) {
-                            result.Add(normalized);
+                        var tags = ParseGroupTags(entry.GroupName);
+                        for (int j = 0; j < tags.Count; j++) {
+                            if (seen.Add(tags[j])) {
+                                result.Add(tags[j]);
+                            }
                         }
                     }
                 }
