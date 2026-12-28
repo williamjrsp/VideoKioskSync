@@ -320,6 +320,8 @@ namespace VideoKioskSync {
                 } else if (string.Equals(path, "/api/control/open-standby", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     _player.OpenStandby();
                     SendJson(res, 200, new ApiResponse { Success = true, Message = "Modo de espera aberto." });
+                } else if (string.Equals(path, "/api/control/restart", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
+                    HandleRestartPlayer(req, res);
                 } else if (string.Equals(path, "/api/system/update", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleSystemUpdate(req, res, sessionId, tokenKey);
                 } else if (string.Equals(path, "/api/system/update/check-github", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
@@ -1329,6 +1331,30 @@ namespace VideoKioskSync {
             } else {
                 SendJson(res, 400, new ApiResponse { Success = false, Error = "Parâmetro muted obrigatório." });
             }
+        }
+
+        private void HandleRestartPlayer(SimpleHttpRequest req, SimpleHttpResponse res) {
+            AuditLogger.Log("APP_RESTART", _sessionManager.ActiveClientName, req.RemoteIpAddress, "Reinício remoto solicitado");
+            SendJson(res, 200, new ApiResponse { Success = true, Message = "Reiniciando VKS Player..." });
+
+            ThreadPool.QueueUserWorkItem(_ => {
+                try {
+                    Thread.Sleep(350);
+                    string exePath = System.Reflection.Assembly.GetExecutingAssembly().Location;
+                    string workDir = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory;
+                    var psi = new ProcessStartInfo {
+                        FileName = "cmd.exe",
+                        Arguments = string.Format("/c ping -n 3 127.0.0.1 >nul & start \"\" /D \"{0}\" \"{1}\" --post-update", workDir, exePath),
+                        UseShellExecute = false,
+                        CreateNoWindow = true,
+                        WindowStyle = ProcessWindowStyle.Hidden
+                    };
+                    Process.Start(psi);
+                } catch { }
+                try {
+                    Environment.Exit(0);
+                } catch { }
+            });
         }
 
         private void HandleCheckGithubUpdate(SimpleHttpResponse res) {
