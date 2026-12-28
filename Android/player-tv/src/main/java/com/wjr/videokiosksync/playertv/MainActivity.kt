@@ -105,12 +105,14 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -2691,7 +2693,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                WeatherVectorIcon(kind = wData.iconKind, modifier = Modifier.size(23.dp))
+                                WeatherVectorIcon(kind = wData.iconKind, modifier = Modifier.size(26.dp))
                                 Column(
                                     verticalArrangement = Arrangement.Center,
                                     horizontalAlignment = Alignment.Start
@@ -2757,77 +2759,206 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     @Composable
     private fun WeatherVectorIcon(kind: WeatherIconKind, modifier: Modifier = Modifier) {
+        val transition = rememberInfiniteTransition(label = "meteocon_${kind.name}")
+        val rot by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 12_000, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "meteocon_rot"
+        )
+        val drift by transition.animateFloat(
+            initialValue = -1f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2_400, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "meteocon_drift"
+        )
+        val fall by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1_100, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "meteocon_fall"
+        )
+        val pulse by transition.animateFloat(
+            initialValue = 0.25f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "meteocon_pulse"
+        )
+
         Canvas(modifier = modifier) {
             val w = size.width
             val h = size.height
-            val sw = w * 0.09f
+            val sw = (w * 0.085f).coerceAtLeast(1.4f)
             when (kind) {
                 WeatherIconKind.SUN -> {
                     val c = Offset(w * 0.5f, h * 0.5f)
-                    val r = w * 0.22f
-                    drawCircle(Color(0x40FBBF24), radius = r, center = c)
-                    drawCircle(Color(0xFFFBBF24), radius = r, center = c, style = Stroke(sw))
-                    val rays = 8
-                    for (i in 0 until rays) {
-                        val a = Math.toRadians((i * 45).toDouble())
-                        val cos = Math.cos(a).toFloat()
-                        val sin = Math.sin(a).toFloat()
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(Color(0x88FDE047), Color(0x00F59E0B)),
+                            center = c,
+                            radius = w * 0.52f
+                        ),
+                        radius = w * 0.52f,
+                        center = c
+                    )
+                    rotate(degrees = rot, pivot = c) {
+                        for (i in 0 until 8) {
+                            val a = Math.toRadians((i * 45).toDouble())
+                            val cos = Math.cos(a).toFloat()
+                            val sin = Math.sin(a).toFloat()
+                            drawLine(
+                                color = Color(0xFFFBBF24),
+                                start = Offset(c.x + cos * (w * 0.30f), c.y + sin * (h * 0.30f)),
+                                end = Offset(c.x + cos * (w * 0.44f), c.y + sin * (h * 0.44f)),
+                                strokeWidth = sw,
+                                cap = StrokeCap.Round
+                            )
+                        }
+                    }
+                    drawCircle(
+                        brush = Brush.linearGradient(
+                            colors = listOf(Color(0xFFFEF08A), Color(0xFFF59E0B)),
+                            start = Offset(w * 0.28f, h * 0.28f),
+                            end = Offset(w * 0.72f, h * 0.72f)
+                        ),
+                        radius = w * 0.22f,
+                        center = c
+                    )
+                    drawCircle(Color(0xFFD97706), radius = w * 0.22f, center = c, style = Stroke(sw * 0.6f))
+                }
+                WeatherIconKind.MOON -> {
+                    val c = Offset(w * 0.46f, h * 0.52f)
+                    rotate(degrees = drift * 6f, pivot = c) {
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(Color(0x6693C5FD), Color(0x00111A2E)),
+                                center = c,
+                                radius = w * 0.48f
+                            ),
+                            radius = w * 0.48f,
+                            center = c
+                        )
+                        drawCircle(
+                            brush = Brush.linearGradient(
+                                colors = listOf(Color(0xFFDBEAFE), Color(0xFF60A5FA)),
+                                start = Offset(w * 0.2f, h * 0.2f),
+                                end = Offset(w * 0.75f, h * 0.85f)
+                            ),
+                            radius = w * 0.30f,
+                            center = c
+                        )
+                        drawCircle(Color(0xFF111A2E), radius = w * 0.25f, center = Offset(w * 0.60f, h * 0.40f))
+                    }
+                    drawCircle(Color(0xFFFEF08A).copy(alpha = pulse), radius = w * 0.06f, center = Offset(w * 0.78f, h * 0.24f))
+                    drawCircle(Color(0xFFBAE6FD).copy(alpha = 1f - pulse * 0.6f), radius = w * 0.04f, center = Offset(w * 0.86f, h * 0.46f))
+                }
+                WeatherIconKind.CLOUD -> {
+                    val dxBack = -drift * (w * 0.04f)
+                    val dxFront = drift * (w * 0.05f)
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(Color(0xFFCBD5E1), Color(0xFF94A3B8))),
+                        topLeft = Offset(w * 0.26f + dxBack, h * 0.34f),
+                        size = Size(w * 0.60f, h * 0.30f),
+                        cornerRadius = CornerRadius(h * 0.16f, h * 0.16f)
+                    )
+                    drawCircle(Color(0xFFCBD5E1), radius = w * 0.15f, center = Offset(w * 0.56f + dxBack, h * 0.34f))
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFCBD5E1))),
+                        topLeft = Offset(w * 0.10f + dxFront, h * 0.48f),
+                        size = Size(w * 0.74f, h * 0.32f),
+                        cornerRadius = CornerRadius(h * 0.17f, h * 0.17f)
+                    )
+                    drawCircle(Color(0xFFF8FAFC), radius = w * 0.20f, center = Offset(w * 0.36f + dxFront, h * 0.46f))
+                    drawCircle(Color(0xFFE2E8F0), radius = w * 0.15f, center = Offset(w * 0.59f + dxFront, h * 0.50f))
+                }
+                WeatherIconKind.FOG -> {
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(Color(0xFFE2E8F0), Color(0xFF94A3B8))),
+                        topLeft = Offset(w * 0.14f, h * 0.26f),
+                        size = Size(w * 0.72f, h * 0.28f),
+                        cornerRadius = CornerRadius(h * 0.14f, h * 0.14f)
+                    )
+                    drawCircle(Color(0xFFE2E8F0), radius = w * 0.16f, center = Offset(w * 0.42f, h * 0.26f))
+                    drawLine(
+                        Color(0xFFCBD5E1),
+                        Offset(w * 0.16f + drift * w * 0.05f, h * 0.64f),
+                        Offset(w * 0.84f + drift * w * 0.05f, h * 0.64f),
+                        sw,
+                        StrokeCap.Round
+                    )
+                    drawLine(
+                        Color(0xFF94A3B8),
+                        Offset(w * 0.12f - drift * w * 0.05f, h * 0.78f),
+                        Offset(w * 0.88f - drift * w * 0.05f, h * 0.78f),
+                        sw,
+                        StrokeCap.Round
+                    )
+                    drawLine(
+                        Color(0xFF64748B),
+                        Offset(w * 0.24f + drift * w * 0.04f, h * 0.90f),
+                        Offset(w * 0.76f + drift * w * 0.04f, h * 0.90f),
+                        sw,
+                        StrokeCap.Round
+                    )
+                }
+                WeatherIconKind.RAIN -> {
+                    val drops = listOf(0.30f to 0f, 0.52f to 0.33f, 0.72f to 0.66f)
+                    for ((bx, phase) in drops) {
+                        val t = (fall + phase) % 1f
+                        val yTop = h * (0.56f + t * 0.26f)
+                        val alpha = (1f - t).coerceIn(0.15f, 1f)
                         drawLine(
-                            color = Color(0xFFFBBF24),
-                            start = Offset(c.x + cos * (w * 0.32f), c.y + sin * (h * 0.32f)),
-                            end = Offset(c.x + cos * (w * 0.45f), c.y + sin * (h * 0.45f)),
+                            color = Color(0xFF38BDF8).copy(alpha = alpha),
+                            start = Offset(w * bx, yTop),
+                            end = Offset(w * (bx - 0.05f), yTop + h * 0.16f),
                             strokeWidth = sw,
                             cap = StrokeCap.Round
                         )
                     }
-                }
-                WeatherIconKind.MOON -> {
-                    val c = Offset(w * 0.48f, h * 0.52f)
-                    drawCircle(Color(0xFF93C5FD), radius = w * 0.34f, center = c, style = Stroke(sw))
-                    drawCircle(Color(0xFF111A2E), radius = w * 0.27f, center = Offset(w * 0.62f, h * 0.40f))
-                }
-                WeatherIconKind.CLOUD -> {
                     drawRoundRect(
-                        color = Color(0xFFCBD5E1),
-                        topLeft = Offset(w * 0.14f, h * 0.44f),
-                        size = Size(w * 0.72f, h * 0.34f),
-                        cornerRadius = CornerRadius(h * 0.18f, h * 0.18f)
-                    )
-                    drawCircle(Color(0xFFCBD5E1), radius = w * 0.20f, center = Offset(w * 0.42f, h * 0.44f))
-                    drawCircle(Color(0xFFCBD5E1), radius = w * 0.15f, center = Offset(w * 0.62f, h * 0.47f))
-                }
-                WeatherIconKind.FOG -> {
-                    drawLine(Color(0xFF94A3B8), Offset(w * 0.16f, h * 0.36f), Offset(w * 0.84f, h * 0.36f), sw, StrokeCap.Round)
-                    drawLine(Color(0xFFCBD5E1), Offset(w * 0.10f, h * 0.54f), Offset(w * 0.90f, h * 0.54f), sw, StrokeCap.Round)
-                    drawLine(Color(0xFF64748B), Offset(w * 0.22f, h * 0.72f), Offset(w * 0.78f, h * 0.72f), sw, StrokeCap.Round)
-                }
-                WeatherIconKind.RAIN -> {
-                    drawRoundRect(
-                        color = Color(0xFFCBD5E1),
-                        topLeft = Offset(w * 0.16f, h * 0.28f),
-                        size = Size(w * 0.68f, h * 0.28f),
+                        brush = Brush.verticalGradient(listOf(Color(0xFFE2E8F0), Color(0xFF64748B))),
+                        topLeft = Offset(w * 0.12f + drift * w * 0.02f, h * 0.28f),
+                        size = Size(w * 0.76f, h * 0.30f),
                         cornerRadius = CornerRadius(h * 0.15f, h * 0.15f)
                     )
-                    drawCircle(Color(0xFFCBD5E1), radius = w * 0.17f, center = Offset(w * 0.44f, h * 0.28f))
-                    drawLine(Color(0xFF38BDF8), Offset(w * 0.30f, h * 0.64f), Offset(w * 0.24f, h * 0.86f), sw, StrokeCap.Round)
-                    drawLine(Color(0xFF38BDF8), Offset(w * 0.52f, h * 0.64f), Offset(w * 0.46f, h * 0.86f), sw, StrokeCap.Round)
-                    drawLine(Color(0xFF38BDF8), Offset(w * 0.74f, h * 0.64f), Offset(w * 0.68f, h * 0.86f), sw, StrokeCap.Round)
+                    drawCircle(Color(0xFFCBD5E1), radius = w * 0.19f, center = Offset(w * 0.38f + drift * w * 0.02f, h * 0.27f))
+                    drawCircle(Color(0xFF94A3B8), radius = w * 0.14f, center = Offset(w * 0.62f + drift * w * 0.02f, h * 0.31f))
                 }
                 WeatherIconKind.STORM -> {
-                    drawRoundRect(
-                        color = Color(0xFF94A3B8),
-                        topLeft = Offset(w * 0.16f, h * 0.24f),
-                        size = Size(w * 0.68f, h * 0.28f),
-                        cornerRadius = CornerRadius(h * 0.15f, h * 0.15f)
-                    )
-                    drawCircle(Color(0xFF94A3B8), radius = w * 0.17f, center = Offset(w * 0.44f, h * 0.24f))
                     val bolt = Path().apply {
-                        moveTo(w * 0.54f, h * 0.50f)
+                        moveTo(w * 0.56f, h * 0.46f)
                         lineTo(w * 0.38f, h * 0.72f)
                         lineTo(w * 0.52f, h * 0.72f)
-                        lineTo(w * 0.44f, h * 0.92f)
+                        lineTo(w * 0.42f, h * 0.96f)
+                        lineTo(w * 0.64f, h * 0.66f)
+                        lineTo(w * 0.50f, h * 0.66f)
+                        close()
                     }
-                    drawPath(bolt, color = Color(0xFFFBBF24), style = Stroke(sw * 1.15f, cap = StrokeCap.Round, join = StrokeJoin.Round))
+                    drawPath(
+                        path = bolt,
+                        brush = Brush.verticalGradient(listOf(Color(0xFFFEF08A), Color(0xFFF59E0B))),
+                        alpha = 0.35f + pulse * 0.65f
+                    )
+                    drawRoundRect(
+                        brush = Brush.verticalGradient(listOf(Color(0xFF94A3B8), Color(0xFF475569))),
+                        topLeft = Offset(w * 0.12f, h * 0.24f),
+                        size = Size(w * 0.76f, h * 0.30f),
+                        cornerRadius = CornerRadius(h * 0.15f, h * 0.15f)
+                    )
+                    drawCircle(Color(0xFF94A3B8), radius = w * 0.19f, center = Offset(w * 0.38f, h * 0.24f))
+                    drawCircle(Color(0xFF64748B), radius = w * 0.14f, center = Offset(w * 0.62f, h * 0.28f))
                 }
             }
         }

@@ -132,7 +132,8 @@ namespace VideoKioskSync {
         private TextBlock _lblTickerClock;
         private TextBlock _lblTickerDate;
         private StackPanel _weatherChipPanel;
-        private System.Windows.Shapes.Path _weatherIconPath;
+        private Grid _weatherIconHost;
+        private WeatherIconKind? _lastRenderedWeatherKind;
         private TextBlock _lblWeatherTemp;
         private TextBlock _lblWeatherCity;
         private Border _weatherDivider;
@@ -809,18 +810,13 @@ namespace VideoKioskSync {
                 VerticalAlignment = VerticalAlignment.Center,
                 Visibility = Visibility.Collapsed
             };
-            _weatherIconPath = new System.Windows.Shapes.Path {
-                Width = 22,
-                Height = 22,
-                Stretch = Stretch.Uniform,
-                StrokeThickness = 1.9,
-                StrokeStartLineCap = PenLineCap.Round,
-                StrokeEndLineCap = PenLineCap.Round,
-                StrokeLineJoin = PenLineJoin.Round,
+            _weatherIconHost = new Grid {
+                Width = 26,
+                Height = 26,
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 7, 0)
             };
-            _weatherChipPanel.Children.Add(_weatherIconPath);
+            _weatherChipPanel.Children.Add(_weatherIconHost);
             var weatherTextStack = new StackPanel {
                 VerticalAlignment = VerticalAlignment.Center
             };
@@ -2717,12 +2713,10 @@ namespace VideoKioskSync {
                 _weatherDivider.Visibility = Visibility.Collapsed;
                 return;
             }
-            string strokeHex;
-            string pathData = WeatherService.GetSvgIconPath(w.IconKind, out strokeHex);
-            try {
-                _weatherIconPath.Data = Geometry.Parse(pathData);
-                _weatherIconPath.Stroke = new SolidColorBrush((Color)ColorConverter.ConvertFromString(strokeHex));
-            } catch { }
+            if (!_lastRenderedWeatherKind.HasValue || _lastRenderedWeatherKind.Value != w.IconKind) {
+                _lastRenderedWeatherKind = w.IconKind;
+                BuildAnimatedMeteocon(_weatherIconHost, w.IconKind);
+            }
             _lblWeatherTemp.Text = w.TemperatureC.ToString() + "°";
             if (_config != null && _config.WeatherShowCity && !string.IsNullOrWhiteSpace(w.CityName)) {
                 _lblWeatherCity.Text = w.CityName;
@@ -2787,6 +2781,151 @@ namespace VideoKioskSync {
                     System.Threading.Interlocked.Exchange(ref _weatherFetchInFlight, 0);
                 }
             });
+        }
+
+        private static void BuildAnimatedMeteocon(Grid host, WeatherIconKind kind) {
+            if (host == null) return;
+            host.Children.Clear();
+            var canvas = new Canvas { Width = 24, Height = 24, ClipToBounds = false };
+            var vb = new Viewbox { Width = 26, Height = 26, Stretch = Stretch.Uniform, Child = canvas };
+            host.Children.Add(vb);
+
+            switch (kind) {
+                case WeatherIconKind.Sun: {
+                    var glow = new System.Windows.Shapes.Ellipse {
+                        Width = 22, Height = 22,
+                        Fill = new RadialGradientBrush(Color.FromArgb(140, 253, 224, 71), Color.FromArgb(0, 245, 158, 11))
+                    };
+                    Canvas.SetLeft(glow, 1); Canvas.SetTop(glow, 1);
+                    canvas.Children.Add(glow);
+
+                    var raysCanvas = new Canvas { Width = 24, Height = 24 };
+                    var rot = new RotateTransform(0, 12, 12);
+                    raysCanvas.RenderTransform = rot;
+                    for (int i = 0; i < 8; i++) {
+                        double rad = i * Math.PI / 4.0;
+                        var line = new System.Windows.Shapes.Line {
+                            X1 = 12 + Math.Cos(rad) * 7.2, Y1 = 12 + Math.Sin(rad) * 7.2,
+                            X2 = 12 + Math.Cos(rad) * 10.6, Y2 = 12 + Math.Sin(rad) * 10.6,
+                            Stroke = new SolidColorBrush(Color.FromRgb(251, 191, 36)),
+                            StrokeThickness = 2.0,
+                            StrokeStartLineCap = PenLineCap.Round,
+                            StrokeEndLineCap = PenLineCap.Round
+                        };
+                        raysCanvas.Children.Add(line);
+                    }
+                    rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(0, 360, TimeSpan.FromSeconds(12)) { RepeatBehavior = RepeatBehavior.Forever });
+                    canvas.Children.Add(raysCanvas);
+
+                    var core = new System.Windows.Shapes.Ellipse {
+                        Width = 10.5, Height = 10.5,
+                        Fill = new LinearGradientBrush(Color.FromRgb(254, 240, 138), Color.FromRgb(245, 158, 11), 45),
+                        Stroke = new SolidColorBrush(Color.FromRgb(217, 119, 6)),
+                        StrokeThickness = 1.0
+                    };
+                    Canvas.SetLeft(core, 6.75); Canvas.SetTop(core, 6.75);
+                    canvas.Children.Add(core);
+                    break;
+                }
+                case WeatherIconKind.Moon: {
+                    var group = new Canvas { Width = 24, Height = 24 };
+                    var rot = new RotateTransform(-6, 11, 12);
+                    group.RenderTransform = rot;
+                    var moon = new System.Windows.Shapes.Path {
+                        Data = Geometry.Parse("M19.5,14 A7.5,7.5 0 1,1 10.5,4 A6.2,6.2 0 0,0 19.5,14 Z"),
+                        Fill = new LinearGradientBrush(Color.FromRgb(219, 234, 254), Color.FromRgb(96, 165, 250), 60),
+                        Stroke = new SolidColorBrush(Color.FromRgb(59, 130, 246)),
+                        StrokeThickness = 0.8
+                    };
+                    group.Children.Add(moon);
+                    rot.BeginAnimation(RotateTransform.AngleProperty, new DoubleAnimation(-6, 6, TimeSpan.FromSeconds(3.2)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                    canvas.Children.Add(group);
+
+                    var star = new System.Windows.Shapes.Ellipse { Width = 3, Height = 3, Fill = new SolidColorBrush(Color.FromRgb(254, 240, 138)) };
+                    Canvas.SetLeft(star, 17.5); Canvas.SetTop(star, 4.5);
+                    star.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.25, 1.0, TimeSpan.FromSeconds(1.0)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                    canvas.Children.Add(star);
+                    break;
+                }
+                case WeatherIconKind.Cloud: {
+                    var back = new System.Windows.Shapes.Path {
+                        Data = Geometry.Parse("M18,14 L10,14 A3,3 0 0,1 10,8 A4,4 0 0,1 17.2,8.8 A2.7,2.7 0 0,1 18,14 Z"),
+                        Fill = new LinearGradientBrush(Color.FromRgb(203, 213, 225), Color.FromRgb(148, 163, 184), 90)
+                    };
+                    var backTx = new TranslateTransform();
+                    back.RenderTransform = backTx;
+                    backTx.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(-1.0, 1.0, TimeSpan.FromSeconds(3.0)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                    canvas.Children.Add(back);
+
+                    var front = new System.Windows.Shapes.Path {
+                        Data = Geometry.Parse("M18.5,19 L6,19 A3.8,3.8 0 0,1 5.8,11.4 A4.8,4.8 0 0,1 15,12.2 A3.4,3.4 0 0,1 18.5,19 Z"),
+                        Fill = new LinearGradientBrush(Color.FromRgb(255, 255, 255), Color.FromRgb(203, 213, 225), 90)
+                    };
+                    var frontTx = new TranslateTransform();
+                    front.RenderTransform = frontTx;
+                    frontTx.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(1.2, -1.2, TimeSpan.FromSeconds(2.6)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                    canvas.Children.Add(front);
+                    break;
+                }
+                case WeatherIconKind.Fog: {
+                    var cloud = new System.Windows.Shapes.Path {
+                        Data = Geometry.Parse("M18,13 L6.5,13 A3.3,3.3 0 0,1 6.3,6.4 A4.2,4.2 0 0,1 14.8,7.2 A2.9,2.9 0 0,1 18,13 Z"),
+                        Fill = new LinearGradientBrush(Color.FromRgb(226, 232, 240), Color.FromRgb(148, 163, 184), 90)
+                    };
+                    canvas.Children.Add(cloud);
+                    double[] ys = { 16.0, 19.0, 22.0 };
+                    Color[] cols = { Color.FromRgb(203, 213, 225), Color.FromRgb(148, 163, 184), Color.FromRgb(100, 116, 139) };
+                    for (int i = 0; i < 3; i++) {
+                        var ln = new System.Windows.Shapes.Line {
+                            X1 = 4 + (i % 2), Y1 = ys[i], X2 = 20 - (i % 2), Y2 = ys[i],
+                            Stroke = new SolidColorBrush(cols[i]), StrokeThickness = 1.9,
+                            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+                        };
+                        var tx = new TranslateTransform();
+                        ln.RenderTransform = tx;
+                        tx.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(i % 2 == 0 ? -1.4 : 1.4, i % 2 == 0 ? 1.4 : -1.4, TimeSpan.FromSeconds(2.2)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                        canvas.Children.Add(ln);
+                    }
+                    break;
+                }
+                case WeatherIconKind.Rain: {
+                    double[] xs = { 7.5, 12.2, 16.8 };
+                    for (int i = 0; i < 3; i++) {
+                        var drop = new System.Windows.Shapes.Line {
+                            X1 = xs[i], Y1 = 13.5, X2 = xs[i] - 1.2, Y2 = 17.5,
+                            Stroke = new SolidColorBrush(Color.FromRgb(56, 189, 248)), StrokeThickness = 2.0,
+                            StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round
+                        };
+                        var ty = new TranslateTransform();
+                        drop.RenderTransform = ty;
+                        var begin = TimeSpan.FromMilliseconds(i * 330);
+                        ty.BeginAnimation(TranslateTransform.YProperty, new DoubleAnimation(0, 5.5, TimeSpan.FromSeconds(1.0)) { BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever });
+                        drop.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(1.0, 0.1, TimeSpan.FromSeconds(1.0)) { BeginTime = begin, RepeatBehavior = RepeatBehavior.Forever });
+                        canvas.Children.Add(drop);
+                    }
+                    var cloud = new System.Windows.Shapes.Path {
+                        Data = Geometry.Parse("M19,14 L5.8,14 A3.8,3.8 0 0,1 5.6,6.4 A4.8,4.8 0 0,1 15.2,7.2 A3.4,3.4 0 0,1 19,14 Z"),
+                        Fill = new LinearGradientBrush(Color.FromRgb(226, 232, 240), Color.FromRgb(100, 116, 139), 90)
+                    };
+                    canvas.Children.Add(cloud);
+                    break;
+                }
+                case WeatherIconKind.Storm: {
+                    var bolt = new System.Windows.Shapes.Path {
+                        Data = Geometry.Parse("M13.5,11.5 L9.2,17.5 L12.4,17.5 L10.2,23 L15.4,15.8 L12.2,15.8 Z"),
+                        Fill = new LinearGradientBrush(Color.FromRgb(254, 240, 138), Color.FromRgb(245, 158, 11), 90)
+                    };
+                    bolt.BeginAnimation(UIElement.OpacityProperty, new DoubleAnimation(0.25, 1.0, TimeSpan.FromSeconds(0.55)) { AutoReverse = true, RepeatBehavior = RepeatBehavior.Forever });
+                    canvas.Children.Add(bolt);
+
+                    var cloud = new System.Windows.Shapes.Path {
+                        Data = Geometry.Parse("M19,13.5 L5.8,13.5 A3.8,3.8 0 0,1 5.6,5.9 A4.8,4.8 0 0,1 15.2,6.7 A3.4,3.4 0 0,1 19,13.5 Z"),
+                        Fill = new LinearGradientBrush(Color.FromRgb(148, 163, 184), Color.FromRgb(71, 85, 105), 90)
+                    };
+                    canvas.Children.Add(cloud);
+                    break;
+                }
+            }
         }
 
         private static Color GetTickerClockColor(string severity) {
