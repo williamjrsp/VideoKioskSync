@@ -1186,15 +1186,27 @@ class MainActivity : ComponentActivity(), PlayerController {
         }
     }
 
+    override fun onOtaUpdateProgress(message: String?) {
+        mainHandler.post {
+            otaStatusMessage = message
+        }
+    }
+
     override fun onOtaUpdateStaged(version: String, apkFile: File) {
         mainHandler.post {
             stagedOtaVersion = version
             stagedOtaFile = apkFile
-            if (OtaUpdateManager.isDeviceOwner(this)) {
+            bringToForeground()
+            val canInstall = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                packageManager.canRequestPackageInstalls()
+            } else {
+                true
+            }
+            if (OtaUpdateManager.isDeviceOwner(this) || canInstall) {
                 val (ok, err) = otaUpdateManager.installApk(this, apkFile)
                 otaStatusMessage = if (ok) "Instalando atualização v$version..." else err
             } else {
-                otaStatusMessage = "Atualização v$version pronta para instalar."
+                otaStatusMessage = "Atualização v$version pronta. Permita 'Instalar apps desconhecidos' e toque em Instalar agora."
             }
         }
     }
@@ -1716,6 +1728,41 @@ class MainActivity : ComponentActivity(), PlayerController {
                         .align(Alignment.BottomCenter)
                         .padding(horizontal = 24.dp, vertical = 24.dp)
                 )
+            }
+
+            // Banner global de atualização OTA (visível mesmo durante vídeo em tela cheia)
+            if (!anyOverlayOpen && (otaStatusMessage != null || stagedOtaFile != null)) {
+                Surface(
+                    color = Color(0xE60C4A6E),
+                    shape = RoundedCornerShape(10.dp),
+                    border = BorderStroke(1.5.dp, Color(0xFF38BDF8)),
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = 20.dp, start = 24.dp, end = 24.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = otaStatusMessage ?: "Atualização v${stagedOtaVersion.orEmpty()} pronta para instalar.",
+                            color = Color.White,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.widthIn(max = 520.dp)
+                        )
+                        stagedOtaFile?.let { apk ->
+                            TvActionButton("Instalar agora", isPrimary = true) {
+                                val (ok, err) = otaUpdateManager.installApk(this@MainActivity, apk)
+                                if (!ok) otaStatusMessage = err
+                            }
+                        }
+                        TvActionButton("Fechar") {
+                            otaStatusMessage = null
+                        }
+                    }
+                }
             }
 
             // Overlay de alerta em tela cheia (ticker já fica abaixo da área do vídeo na Column)

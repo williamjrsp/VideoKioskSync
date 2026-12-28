@@ -7,14 +7,14 @@
     "playerSignature":  "p6zsEoFg2xCVkl1XXJcNt2e2s8tYLy2L4O5Pl+sCCrbkyJf+wRCUwjRGwabfusj+WqoWjcIFQ375I8YhCq8hjDGtLYWkwxo03D6R36wumgNtALJNFxzAs2oF7fFUXiAjL/O28lV/767+mdUcqA00BQLWTcVEQL+hC69lMTUy58aBjeGhCF7CoV0e5C8eikouhpgZwlACnKH+At3gnTEqaI3qOI/uhSTI87QASIoXj8D8xGMYlhMg2bvCE02VfmE9vC5p8VQauo7mh0IajsEm2IWtT89V+eJAMnVokQNS8w1YZfrKJMQMEXfjkJ33ZKnc+iexo9NGqjh0g0IKFTRkAw==",
     "playerSizeBytes":  975872,
     "remoteFile":  "VideoKioskSyncRemote.exe",
-    "remoteSha256":  "3208936b2f8d52a54718968878d88133f21224cf684b27c55377cb01bca2d506",
-    "remoteSignature":  "JWoTndX0YQPoCS+emoNa/PLLQPWywDvoZHFJ4hRkiRukf3JkLeU70Yykb4F2LJEQimvrz1B/c7wlxPGj5mNq7hV7qOhoUfM4syLsVPSCUVlHG4jn/RuZlkcW4mqu0S+mAqWZOKnYhhMI1dtECVl1K8mgTzts4twuv9azimMlvCxXV/nXKNitHBlXnQ715qC0WQ7l7bzfBBHQsG4zxvszDGSGdTA9x3yfT2hc2zaFknZJDizmmGJ1GZ91WLRL+30CsGBqrRpyE+qKuTI4VP4FZSovrZfjKX7W1FxcADkRuRRVlA8ri3crRYi09qeUrH0yuKxjJR7ZTrvV+AIZJ9tMWA==",
-    "remoteSizeBytes":  1140736,
+    "remoteSha256":  "213307d55a7ad8439ef33172e16ab2cfe6ecd7e283f62d11a8c1fdb89a31f64c",
+    "remoteSignature":  "rUFvdOmXUKRb8r+hZQVXWzcQL3ebzDrb0UaZTVbR87Uu2Ran+n/CpnIS2zIZpd+K4oMMfJenR8yw8fce2dYBfDauLp+UaTjJOgudfYxkChiC9e5lrNapACB2Kyx1lsEYDT/xnFPIdIR7i16nnZrXlwYTuh8p7OlPeLTsxs2AxfmP9rRSKW/EmjVxx2s827gJlvCO84bzu4JZCup9XNthVh90eMj1QDr2rlhSQbFRLYOvxyS9Azcrg+2OmPJCNrQcwzU1r4jAuvIKctyJ4V013n4dWs2x7yi6/Ik0udULu7F4H8t1nsa7e56+h23szEJLX1Wvm2TlLOybBRo8YPvWJQ==",
+    "remoteSizeBytes":  1141760,
     "notes":  "",
-    "androidTvVersion":  "0.8",
-    "androidTvVersionCode":  8,
-    "androidTvFile":  "Android/APKs/VKS-TV-v0.8.apk",
-    "androidTvSha256":  "4c21e9d19d083dcd1245b6c69069d9b938a2b86d73540bd587ad46866b9d7bcb",
-    "androidTvSignature":  "M3g0tSJ4qEscS/Lu1mX5yfjq59LZzrYg9StpR2eUKyLq/9wijI8DaG3tLNoh71Pl7Bb//XYcp5KEHfc0o+O1uMm/gyzX0+sN2oq4nguxZ4+bpbezxHxsLRyrqAsuGjrVDj+ETiWMebPrb20aGoQsJB+I374iNAx1PnRlmZUoKlAaEU0xfa2khu0R66BKN2BhvFOYbbG/o6iEFE01Z9Zbf54/hv3UgK/jS520XtX71UkHxrORIFTu6YaDwY/aeWA0xCM8eMs2QwVE1ivR5Ik3qJ8DT3GPzPSrDVx+n1pkfXHRMyU9uRUtpbaMWqhow6XZvozZc6S0dKeRh4dV5N7whA==",
-    "androidTvSizeBytes":  20313812
+    "androidTvVersion":  "0.9",
+    "androidTvVersionCode":  9,
+    "androidTvFile":  "Android/APKs/VKS-TV-v0.9.apk",
+    "androidTvSha256":  "772a0e79a89eab28652b982ec3348cd2efbda1a54423f69c9b238cd053608a34",
+    "androidTvSignature":  "CbDW+O3Iq6kqM/xOoXGn+2rroA/3FNx4M9vD4hAH+J9vRkV1WPYp7ooEGY2ehVurFD6x2LVvXqYnx9lAvwq8IqEeB7k7NJgOVG0fKXGtNk7jCmvBt4k32NexeV1CG+xOslhqv9QCMMxDOTHfor/csghFBXnsvQBc1tL/M35xesq7xPjnRmLnGs6hCiKL41vqooP+PVC1VHY7uheSvuA6pWxaO56BD2c/eiC/WDao4p62Cxp4ppRWXBaUgo+qm3dCwopqbyE91oSjKDBLn3GVM+Ri0B2dquLDwSnqp/8hlUdykqy84s+L76o7c8zOX6fNu5jRDTwU0bkaRewfM+0JkA==",
+    "androidTvSizeBytes":  20330196
 }

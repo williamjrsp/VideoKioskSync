@@ -9262,9 +9262,9 @@ namespace VideoKioskSync.Client
             var dlg = new Window
             {
                 Title = "Grupo do VKS Player",
-                Width = 400,
-                MinHeight = 190,
-                MaxHeight = 300,
+                Width = 420,
+                MinHeight = 220,
+                MaxHeight = 360,
                 SizeToContent = SizeToContent.Height,
                 WindowStartupLocation = WindowStartupLocation.CenterOwner,
                 Owner = this,
@@ -9279,23 +9279,33 @@ namespace VideoKioskSync.Client
             var root = new StackPanel { Margin = new Thickness(18, 14, 18, 14) };
             root.Children.Add(new TextBlock
             {
-                Text = string.Format("Selecione ou digite o grupo para \"{0}\":", displayName),
+                Text = string.Format("Selecione um grupo existente ou digite um novo para \"{0}\":", displayName),
                 FontSize = 12.5,
                 Foreground = Theme.TextPrimary,
                 TextWrapping = TextWrapping.Wrap,
                 Margin = new Thickness(0, 0, 0, 10)
             });
 
-            var cmbGroup = new ComboBox
+            var txtGroup = new TextBox
             {
-                IsEditable = true,
-                Height = 30,
+                Height = 32,
                 FontSize = 12.5,
-                Margin = new Thickness(0, 0, 0, 14)
+                Padding = new Thickness(10, 5, 10, 5),
+                VerticalContentAlignment = VerticalAlignment.Center,
+                Background = Theme.InputBg,
+                Foreground = Theme.TextPrimary,
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CaretBrush = Theme.TextPrimary,
+                Text = currentGroup,
+                Margin = new Thickness(0, 0, 0, 10)
             };
-            var existingGroups = _config.GetDistinctGroups();
+            root.Children.Add(txtGroup);
+
+            var groupList = new System.Collections.Generic.List<string>();
             var added = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            if (added.Add("Geral")) cmbGroup.Items.Add("Geral");
+            if (added.Add("Geral")) groupList.Add("Geral");
+            var existingGroups = _config.GetDistinctGroups();
             if (existingGroups != null)
             {
                 for (int i = 0; i < existingGroups.Count; i++)
@@ -9303,13 +9313,48 @@ namespace VideoKioskSync.Client
                     string g = (existingGroups[i] ?? string.Empty).Trim();
                     if (!string.IsNullOrEmpty(g) && added.Add(g))
                     {
-                        cmbGroup.Items.Add(g);
+                        groupList.Add(g);
                     }
                 }
             }
-            if (added.Add(currentGroup)) cmbGroup.Items.Add(currentGroup);
-            cmbGroup.Text = currentGroup;
-            root.Children.Add(cmbGroup);
+            if (added.Add(currentGroup)) groupList.Add(currentGroup);
+
+            root.Children.Add(new TextBlock
+            {
+                Text = "GRUPOS EXISTENTES (CLIQUE PARA SELECIONAR)",
+                FontSize = 10,
+                FontWeight = FontWeights.SemiBold,
+                Foreground = Theme.TextMutedBrush,
+                Margin = new Thickness(0, 0, 0, 6)
+            });
+
+            var pillsWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 14) };
+            Action rebuildGroupPills = null;
+            rebuildGroupPills = () =>
+            {
+                pillsWrap.Children.Clear();
+                string selected = (txtGroup.Text ?? string.Empty).Trim();
+                for (int i = 0; i < groupList.Count; i++)
+                {
+                    string grpName = groupList[i];
+                    bool isSelected = string.Equals(selected, grpName, StringComparison.OrdinalIgnoreCase);
+                    var pillBtn = isSelected
+                        ? UiStyles.CreatePrimaryButton(grpName, 26, UiStyles.IconTag)
+                        : UiStyles.CreateGhostButton(grpName, 26, UiStyles.IconTag);
+                    pillBtn.FontSize = 11.5;
+                    pillBtn.Margin = new Thickness(0, 0, 6, 6);
+                    pillBtn.Click += (ps, pe) =>
+                    {
+                        txtGroup.Text = grpName;
+                        txtGroup.CaretIndex = txtGroup.Text.Length;
+                        rebuildGroupPills();
+                    };
+                    pillsWrap.Children.Add(pillBtn);
+                }
+            };
+            txtGroup.TextChanged += (ts, te) => rebuildGroupPills();
+            rebuildGroupPills();
+            root.Children.Add(pillsWrap);
 
             var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
             var btnCancel = UiStyles.CreateGhostButton("Cancelar", 28);
@@ -9324,7 +9369,7 @@ namespace VideoKioskSync.Client
             btnSave.IsDefault = true;
             btnSave.Click += (s, e) =>
             {
-                string chosen = (cmbGroup.Text ?? string.Empty).Trim();
+                string chosen = (txtGroup.Text ?? string.Empty).Trim();
                 if (string.IsNullOrEmpty(chosen)) chosen = "Geral";
                 int port = entry.HttpPort > 0 ? entry.HttpPort : AppInfo.DefaultHttpPort;
                 _config.SetTotemGroup(entry.TotemId, entry.LastKnownIp, port, chosen);
@@ -9337,7 +9382,7 @@ namespace VideoKioskSync.Client
             root.Children.Add(btnRow);
 
             UiStyles.ApplyNotionChrome(dlg, dlg.Title, root, false, false);
-            dlg.Loaded += (s, e) => { cmbGroup.Focus(); };
+            dlg.Loaded += (s, e) => { txtGroup.Focus(); txtGroup.SelectAll(); };
             dlg.ShowDialog();
         }
 

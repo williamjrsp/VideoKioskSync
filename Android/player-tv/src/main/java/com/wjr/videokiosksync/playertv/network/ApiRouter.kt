@@ -754,6 +754,7 @@ class ApiRouter(
                     val ver = req.header("x-update-version").orEmpty().ifBlank { "update" }
                     val sig = req.header("x-update-signature")
                     val updatesDir = File(config.getBaseDir(), "updates")
+                    player.onOtaUpdateProgress("Recebendo atualização v$ver...")
                     val (ok, apkFile, err) = manager.stageUploadedApk(
                         input = req.bodyStream,
                         contentLength = req.contentLength,
@@ -763,6 +764,7 @@ class ApiRouter(
                         updatesDir = updatesDir
                     )
                     if (!ok || apkFile == null) {
+                        player.onOtaUpdateProgress(err ?: "Falha na validação da atualização.")
                         auditLogger?.log("OTA_REJECTED", tokenClientName, req.remoteIp, err ?: "Falha na validação OTA", result = "REJECTED", target = ver)
                         respond(400, JsonResponses.apiResponse(false, error = err ?: "Pacote OTA inválido."))
                         return

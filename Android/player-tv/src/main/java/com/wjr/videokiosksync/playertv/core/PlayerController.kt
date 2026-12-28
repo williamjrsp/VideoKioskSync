@@ -39,5 +39,6 @@ interface PlayerController {
     fun restartApp() {}
     fun getDisplayResolution(): String = ""
     fun captureScreenshot(): ByteArray? = null
+    fun onOtaUpdateProgress(message: String?) {}
     fun onOtaUpdateStaged(version: String, apkFile: java.io.File) {}
 }
