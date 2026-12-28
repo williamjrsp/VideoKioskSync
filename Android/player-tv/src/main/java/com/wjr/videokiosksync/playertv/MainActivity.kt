@@ -1261,7 +1261,7 @@ class MainActivity : ComponentActivity(), PlayerController {
         if (existing.isNotEmpty() && now - existing[0].fetchedAtMs > RssFeedService.MAX_STALE_MS) {
             mainHandler.post { rssHeadlinesState = emptyList() }
         }
-        val intervalMs = config.rssRefreshMinutes.coerceIn(15, 60) * 60_000L
+        val intervalMs = config.rssRefreshMinutes.coerceIn(15, 180) * 60_000L
         if (!force && lastRssFetchMs > 0L && now - lastRssFetchMs < intervalMs) return
         if (rssFetchInFlight) return
         rssFetchInFlight = true

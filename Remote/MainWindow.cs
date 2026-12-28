@@ -91,6 +91,10 @@ namespace VideoKioskSync.Client
         private Button _btnMute;
         private Button _btnCloseKiosk;
         private Button _btnRestartPlayer;
+        private Button _btnQuickRssToggle;
+        private bool _activePlayerRssEnabled;
+        private bool _isTogglingQuickRss;
+        private bool _quickRssSyncedForConnection;
         private Button _btnAlertCenter;
         private bool _isKioskOpen;
         private bool? _lastRemoteKioskOpenState;
@@ -1005,18 +1009,29 @@ namespace VideoKioskSync.Client
             var titleRightCluster = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             DockPanel.SetDock(titleRightCluster, Dock.Right);
 
+            _btnQuickRssToggle = UiStyles.CreateIconOnlyButton(
+                UiStyles.IconRss,
+                "Notícias RSS / Faixa de Informações — Conecte a um player para ativar ou desativar",
+                24);
+            _btnQuickRssToggle.Margin = new Thickness(0, 0, 6, 0);
+            _btnQuickRssToggle.VerticalAlignment = VerticalAlignment.Center;
+            _btnQuickRssToggle.IsEnabled = false;
+            _btnQuickRssToggle.Click += (s, e) => OnQuickRssToggleClick();
+            titleRightCluster.Children.Add(_btnQuickRssToggle);
+
             _btnAlertCenter = UiStyles.CreateGhostButton("Central de Avisos", 24, UiStyles.IconBell);
             _btnAlertCenter.FontSize = 10.5;
             _btnAlertCenter.Padding = new Thickness(8, 0, 8, 0);
             _btnAlertCenter.Margin = new Thickness(0, 0, 6, 0);
             _btnAlertCenter.IsEnabled = false;
-            _btnAlertCenter.ToolTip = "Enviar avisos imediatos ou agendados, gerenciar fila, modelos e configurações (Clima/Cidade, Padrão e Tags)";
+            _btnAlertCenter.ToolTip = "Enviar avisos imediatos ou agendados, gerenciar fila, modelos e configurações (Clima/Cidade, RSS, Padrão e Tags)";
             _btnAlertCenter.Click += (s, e) =>
             {
                 if (_api == null || !_lastConnectedState) return;
                 bool canEdit = !_isObserverMode && _api.HasValidSession;
                 SavedTotemEntry activeEntry = _config != null ? _config.FindSavedTotem(_config.PairedTotemId, _config.LastKnownIp) : null;
                 AlertCenterWindow.Show(this, _api, GetConnectedPlayerShortName(), canEdit, ShowInlineAlert, "send", _config, activeEntry, () => RefreshTotemsPlaylist());
+                SyncQuickRssStateFromPlayer();
             };
             titleRightCluster.Children.Add(_btnAlertCenter);
 
@@ -5757,6 +5772,123 @@ namespace VideoKioskSync.Client
             }
         }
 
+        private void ApplyQuickRssToggleVisual()
+        {
+            if (_btnQuickRssToggle == null) return;
+            if (_activePlayerRssEnabled)
+            {
+                Color teal = Color.FromRgb(15, 118, 110);
+                Color tealHover = Color.FromRgb(13, 148, 136);
+                Color tealPressed = Color.FromRgb(17, 94, 89);
+                _btnQuickRssToggle.Style = UiStyles.CreateModernButtonStyle(
+                    teal, tealHover, tealPressed, Colors.White, 5, new Thickness(0), tealHover);
+                _btnQuickRssToggle.Content = UiStyles.CreateVectorIcon(UiStyles.IconRss, Brushes.White, 13, 1.9, false);
+                _btnQuickRssToggle.ToolTip = "Notícias RSS: ATIVAS na faixa de informações — Clique para desativar";
+            }
+            else
+            {
+                _btnQuickRssToggle.Style = UiStyles.CreateModernButtonStyle(
+                    Theme.Neutral, Theme.NeutralHover, Theme.NeutralPressed, Theme.TextSecondary, 5, new Thickness(0), Theme.Border);
+                _btnQuickRssToggle.Content = UiStyles.CreateVectorIcon(UiStyles.IconRss, Theme.TextMutedBrush, 13, 1.8, false);
+                _btnQuickRssToggle.ToolTip = _lastConnectedState
+                    ? "Notícias RSS: DESATIVADAS — Clique para ativar as notícias configuradas na faixa de informações"
+                    : "Notícias RSS / Faixa de Informações — Conecte a um player para ativar ou desativar";
+            }
+        }
+
+        private void SyncQuickRssStateFromPlayer()
+        {
+            var apiSnap = _api;
+            if (apiSnap == null || !_lastConnectedState || _isClosing) return;
+            Task.Run(() =>
+            {
+                TotemConfigResponse cfg;
+                string err;
+                if (apiSnap.GetTotemConfig(out cfg, out err) && cfg != null)
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        if (_isClosing || _api != apiSnap) return;
+                        _activePlayerRssEnabled = cfg.RssEnabled;
+                        ApplyQuickRssToggleVisual();
+                    }));
+                }
+            });
+        }
+
+        private void OnQuickRssToggleClick()
+        {
+            var apiSnap = _api;
+            if (apiSnap == null || !_lastConnectedState || _isObserverMode || _isTogglingQuickRss || _isClosing) return;
+            _isTogglingQuickRss = true;
+            if (_btnQuickRssToggle != null) _btnQuickRssToggle.IsEnabled = false;
+            bool targetEnabled = !_activePlayerRssEnabled;
+
+            Task.Run(() =>
+            {
+                TotemConfigResponse cfg;
+                string gErr;
+                bool gotCfg = apiSnap.GetTotemConfig(out cfg, out gErr) && cfg != null;
+                if (!gotCfg)
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        _isTogglingQuickRss = false;
+                        if (_btnQuickRssToggle != null) _btnQuickRssToggle.IsEnabled = _lastConnectedState && !_isObserverMode;
+                        ShowInlineAlert(gErr ?? "Não foi possível consultar a configuração RSS do player.", true, false);
+                    }));
+                    return;
+                }
+
+                var feeds = cfg.RssFeeds ?? new System.Collections.Generic.List<RssFeedItem>();
+                if (targetEnabled && feeds.Count == 0)
+                {
+                    Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        _isTogglingQuickRss = false;
+                        if (_btnQuickRssToggle != null) _btnQuickRssToggle.IsEnabled = _lastConnectedState && !_isObserverMode;
+                        ShowInlineAlert("Nenhum feed RSS configurado neste player ainda. Abrindo Central de Avisos → RSS / Notícias.", false, false);
+                        SavedTotemEntry activeEntry = _config != null ? _config.FindSavedTotem(_config.PairedTotemId, _config.LastKnownIp) : null;
+                        AlertCenterWindow.Show(this, apiSnap, GetConnectedPlayerShortName(), true, ShowInlineAlert, "rss", _config, activeEntry, () => RefreshTotemsPlaylist());
+                        SyncQuickRssStateFromPlayer();
+                    }));
+                    return;
+                }
+
+                var req = new RssConfigRequest
+                {
+                    RssEnabled = targetEnabled,
+                    RssRefreshMinutes = cfg.RssRefreshMinutes >= 15 ? cfg.RssRefreshMinutes : 30,
+                    RssMaxItemsPerFeed = cfg.RssMaxItemsPerFeed >= 1 ? cfg.RssMaxItemsPerFeed : 8,
+                    RssAlertPasses = cfg.RssAlertPasses >= 1 ? cfg.RssAlertPasses : 1,
+                    RssHeadlinesPerCycle = cfg.RssHeadlinesPerCycle >= 1 ? cfg.RssHeadlinesPerCycle : 3,
+                    RssFeeds = feeds
+                };
+                string sErr;
+                bool ok = apiSnap.SetRssConfig(req, out sErr);
+                Dispatcher.BeginInvoke(new Action(() =>
+                {
+                    _isTogglingQuickRss = false;
+                    if (_btnQuickRssToggle != null) _btnQuickRssToggle.IsEnabled = _lastConnectedState && !_isObserverMode;
+                    if (_isClosing || _api != apiSnap) return;
+                    if (ok)
+                    {
+                        _activePlayerRssEnabled = targetEnabled;
+                        ApplyQuickRssToggleVisual();
+                        ShowInlineAlert(
+                            targetEnabled
+                                ? string.Format("Notícias RSS ativadas na faixa de informações ({0} feed(s)).", feeds.Count)
+                                : "Notícias RSS desativadas na faixa de informações.",
+                            false, true);
+                    }
+                    else
+                    {
+                        ShowInlineAlert(sErr ?? "Falha ao alterar o estado do RSS no player.", true, false);
+                    }
+                }));
+            });
+        }
+
         private void OnRenameTotemClick(object sender, RoutedEventArgs e)
         {
             RunSafeAsync(async () =>
@@ -5882,6 +6014,21 @@ namespace VideoKioskSync.Client
             bool isConnected = _lastConnectedState && _api != null;
             if (_btnViewScreenshot != null) _btnViewScreenshot.IsEnabled = isConnected;
             if (_btnAlertCenter != null) _btnAlertCenter.IsEnabled = isConnected;
+            if (_btnQuickRssToggle != null)
+            {
+                _btnQuickRssToggle.IsEnabled = isConnected && canEdit && !_isTogglingQuickRss;
+                if (!isConnected)
+                {
+                    _quickRssSyncedForConnection = false;
+                    _activePlayerRssEnabled = false;
+                    ApplyQuickRssToggleVisual();
+                }
+                else if (!_quickRssSyncedForConnection)
+                {
+                    _quickRssSyncedForConnection = true;
+                    SyncQuickRssStateFromPlayer();
+                }
+            }
             if (_remoteUpdateBanner != null && _remoteUpdateBanner.Visibility == Visibility.Visible && _bannerIsPlayerUpdate && _btnApplyRemoteSelfUpdate != null)
             {
                 _btnApplyRemoteSelfUpdate.IsEnabled = !_isObserverMode && !_isUpdatingPlayers && !_isUploading;

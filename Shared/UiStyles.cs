@@ -54,6 +54,7 @@ namespace VideoKioskSync {
         public const string IconUser = "M 20,21 V 19 A 4,4 0 0 0 16,15 H 8 A 4,4 0 0 0 4,19 V 21 M 12,11 A 4,4 0 1 0 12,3 A 4,4 0 0 0 12,11 Z";
         public const string IconRepeatAll = "M 7,7 H 18 M 15,4 L 18,7 L 15,10 M 17,17 H 6 M 9,20 L 6,17 L 9,14 M 6,7 C 4,7 3,8.3 3,10 V 12 M 18,17 C 20,17 21,15.7 21,14 V 12";
         public const string IconRepeatOne = "M 7,7 H 18 M 15,4 L 18,7 L 15,10 M 17,17 H 6 M 9,20 L 6,17 L 9,14 M 6,7 C 4,7 3,8.3 3,10 V 12 M 18,17 C 20,17 21,15.7 21,14 V 12 M 12,9 V 15 M 11,10.5 L 12,9";
+        public const string IconRss = "M 4,11 A 9,9 0 0 1 13,20 M 4,4 A 16,16 0 0 1 20,20 M 5,19 A 1,1 0 1 0 5.01,19";
 
         public static void ApplyNotionWindowDefaults(Window window) {
             if (window == null) return;
