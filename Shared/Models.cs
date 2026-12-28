@@ -246,6 +246,7 @@ namespace VideoKioskSync {
         public string WeatherMode { get; set; }
         public string WeatherCity { get; set; }
         public int WeatherRefreshMinutes { get; set; }
+        public string TickerSpeed { get; set; }
 
         public TotemConfigResponse() {
             TargetDisplayIndex = -1;
@@ -255,6 +256,7 @@ namespace VideoKioskSync {
             WeatherMode = "ip";
             WeatherCity = string.Empty;
             WeatherRefreshMinutes = 30;
+            TickerSpeed = "normal";
         }
     }
 
@@ -264,6 +266,7 @@ namespace VideoKioskSync {
         public string WeatherMode { get; set; }
         public string WeatherCity { get; set; }
         public int WeatherRefreshMinutes { get; set; }
+        public string TickerSpeed { get; set; }
     }
 
     public class UpdateConfigRequest {

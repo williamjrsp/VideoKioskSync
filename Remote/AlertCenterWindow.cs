@@ -1717,7 +1717,17 @@ namespace VideoKioskSync
                 intRow.Children.Add(rad60);
                 wStack.Children.Add(intRow);
 
-                var btnSaveWeather = UiStyles.CreatePrimaryButton("Salvar Clima e Cidade", 30, UiStyles.IconCheck);
+                wStack.Children.Add(MakeFieldLabel("VELOCIDADE DA FAIXA ROLANTE"));
+                var spdRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 14) };
+                var radSpdSlow = MakeTabRadio("Ticker_Spd", "Lenta", false);
+                var radSpdNormal = MakeTabRadio("Ticker_Spd", "Normal", true);
+                var radSpdFast = MakeTabRadio("Ticker_Spd", "Rápida", false);
+                spdRow.Children.Add(radSpdSlow);
+                spdRow.Children.Add(radSpdNormal);
+                spdRow.Children.Add(radSpdFast);
+                wStack.Children.Add(spdRow);
+
+                var btnSaveWeather = UiStyles.CreatePrimaryButton("Salvar Clima e Faixa", 30, UiStyles.IconCheck);
                 btnSaveWeather.HorizontalAlignment = HorizontalAlignment.Left;
                 btnSaveWeather.IsEnabled = canEdit;
                 btnSaveWeather.Click += async (ws, we) =>
@@ -1733,7 +1743,8 @@ namespace VideoKioskSync
                         WeatherShowCity = chkWCity.IsChecked == true,
                         WeatherMode = isManual ? "manual" : "ip",
                         WeatherCity = cityToSave,
-                        WeatherRefreshMinutes = rad15.IsChecked == true ? 15 : (rad60.IsChecked == true ? 60 : 30)
+                        WeatherRefreshMinutes = rad15.IsChecked == true ? 15 : (rad60.IsChecked == true ? 60 : 30),
+                        TickerSpeed = radSpdSlow.IsChecked == true ? "slow" : (radSpdFast.IsChecked == true ? "fast" : "normal")
                     };
                     string wErr = null;
                     bool wOk = await Task.Run(() => api.SetWeatherConfig(wReq, out wErr));
@@ -1794,6 +1805,10 @@ namespace VideoKioskSync
                                 rad15.IsChecked = rMin <= 15;
                                 rad60.IsChecked = rMin >= 60;
                                 rad30.IsChecked = rMin > 15 && rMin < 60;
+                                string spdVal = (cfg.TickerSpeed ?? "normal").Trim().ToLowerInvariant();
+                                radSpdSlow.IsChecked = spdVal == "slow";
+                                radSpdFast.IsChecked = spdVal == "fast";
+                                radSpdNormal.IsChecked = spdVal != "slow" && spdVal != "fast";
                             }
                             finally
                             {

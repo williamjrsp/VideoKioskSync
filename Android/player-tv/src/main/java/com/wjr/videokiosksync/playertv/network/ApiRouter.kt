@@ -360,6 +360,7 @@ class ApiRouter(
                     put("WeatherMode", config.weatherMode)
                     put("WeatherCity", config.weatherCity)
                     put("WeatherRefreshMinutes", config.weatherRefreshMinutes)
+                    put("TickerSpeed", config.tickerSpeed)
                 }
                 respond(200, obj.toString())
                 return
@@ -376,6 +377,7 @@ class ApiRouter(
                     put("WeatherMode", config.weatherMode)
                     put("WeatherCity", config.weatherCity)
                     put("WeatherRefreshMinutes", config.weatherRefreshMinutes)
+                    put("TickerSpeed", config.tickerSpeed)
                 }.toString())
                 return
             }
@@ -561,6 +563,10 @@ class ApiRouter(
                         config.weatherRefreshMinutes = body.optInt("WeatherRefreshMinutes", config.weatherRefreshMinutes)
                             .coerceIn(15, 180)
                     }
+                    if (body.has("TickerSpeed") || body.has("tickerSpeed")) {
+                        val spd = optNonNullString(body, "TickerSpeed", "tickerSpeed", default = "normal").lowercase()
+                        config.tickerSpeed = if (spd == "slow" || spd == "fast") spd else "normal"
+                    }
                     config.save()
                     player.onWeatherConfigChanged()
                     respond(200, JSONObject().apply {
@@ -570,6 +576,7 @@ class ApiRouter(
                         put("WeatherMode", config.weatherMode)
                         put("WeatherCity", config.weatherCity)
                         put("WeatherRefreshMinutes", config.weatherRefreshMinutes)
+                        put("TickerSpeed", config.tickerSpeed)
                     }.toString())
                 }
 

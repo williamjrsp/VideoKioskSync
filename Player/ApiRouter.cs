@@ -693,7 +693,8 @@ namespace VideoKioskSync {
                 WeatherShowCity = _config.WeatherShowCity,
                 WeatherMode = string.Equals(_config.WeatherMode, "manual", StringComparison.OrdinalIgnoreCase) ? "manual" : "ip",
                 WeatherCity = _config.WeatherCity ?? string.Empty,
-                WeatherRefreshMinutes = _config.WeatherRefreshMinutes >= 15 ? _config.WeatherRefreshMinutes : 30
+                WeatherRefreshMinutes = _config.WeatherRefreshMinutes >= 15 ? _config.WeatherRefreshMinutes : 30,
+                TickerSpeed = string.IsNullOrWhiteSpace(_config.TickerSpeed) ? "normal" : _config.TickerSpeed
             };
             SendJson(res, 200, cfg);
         }
@@ -724,6 +725,10 @@ namespace VideoKioskSync {
                 _config.WeatherLon = 0;
             }
             _config.WeatherRefreshMinutes = Math.Max(15, Math.Min(180, wReq.WeatherRefreshMinutes > 0 ? wReq.WeatherRefreshMinutes : 30));
+            if (!string.IsNullOrWhiteSpace(wReq.TickerSpeed)) {
+                string spd = wReq.TickerSpeed.Trim().ToLowerInvariant();
+                _config.TickerSpeed = (spd == "slow" || spd == "fast") ? spd : "normal";
+            }
             _config.Save();
 
             var cfgHandler = RemoteConfigChanged;

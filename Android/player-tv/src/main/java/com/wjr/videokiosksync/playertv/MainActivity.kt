@@ -2551,7 +2551,12 @@ class MainActivity : ComponentActivity(), PlayerController {
         var containerWidthPx by remember { mutableIntStateOf(0) }
         var itemWidthPx by remember { mutableIntStateOf(0) }
         val offsetX = remember { Animatable(0f) }
-        val speedPxPerSec = with(LocalDensity.current) { 105.dp.toPx() }.coerceAtLeast(80f)
+        val speedDp = when (config.tickerSpeed.lowercase()) {
+            "slow" -> 70.dp
+            "fast" -> 155.dp
+            else -> 105.dp
+        }
+        val speedPxPerSec = with(LocalDensity.current) { speedDp.toPx() }.coerceAtLeast(60f)
 
         LaunchedEffect(tickerText, containerWidthPx, itemWidthPx, speedPxPerSec) {
             if (containerWidthPx > 0 && itemWidthPx > 0) {
@@ -2677,66 +2682,73 @@ class MainActivity : ComponentActivity(), PlayerController {
                         drawPath(path, color = Color(0xFF111A2E))
                     }
                     Row(
-                        modifier = Modifier.padding(start = 24.dp, end = 16.dp),
+                        modifier = Modifier.padding(start = 22.dp, end = 14.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val wData = if (config.weatherEnabled) weatherDataState else null
                         if (wData != null) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                WeatherVectorIcon(kind = wData.iconKind, modifier = Modifier.size(19.dp))
-                                Text(
-                                    text = "${wData.temperatureC}°",
-                                    color = Color(0xFFF8FAFC),
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    fontFamily = FontFamily.Monospace,
-                                    maxLines = 1
-                                )
-                                if (config.weatherShowCity && wData.cityName.isNotBlank()) {
+                                WeatherVectorIcon(kind = wData.iconKind, modifier = Modifier.size(23.dp))
+                                Column(
+                                    verticalArrangement = Arrangement.Center,
+                                    horizontalAlignment = Alignment.Start
+                                ) {
                                     Text(
-                                        text = wData.cityName,
-                                        color = Color(0xFF94A3B8),
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.widthIn(max = 96.dp)
+                                        text = "${wData.temperatureC}°",
+                                        color = Color(0xFFF8FAFC),
+                                        fontSize = 14.sp,
+                                        lineHeight = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontFamily = FontFamily.Monospace,
+                                        maxLines = 1
                                     )
+                                    if (config.weatherShowCity && wData.cityName.isNotBlank()) {
+                                        Text(
+                                            text = wData.cityName,
+                                            color = Color(0xFF94A3B8),
+                                            fontSize = 9.5.sp,
+                                            lineHeight = 11.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.widthIn(max = 86.dp)
+                                        )
+                                    }
                                 }
                             }
                             Box(
                                 modifier = Modifier
-                                    .padding(horizontal = 10.dp)
+                                    .padding(horizontal = 9.dp)
                                     .width(1.dp)
-                                    .height(16.dp)
-                                    .background(Color(0x30FFFFFF))
+                                    .height(24.dp)
+                                    .background(Color(0x2BFFFFFF))
                             )
                         }
-                        Text(
-                            text = clockTextState,
-                            color = clockColor,
-                            fontSize = 16.sp,
-                            fontWeight = FontWeight.Bold,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1
-                        )
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 10.dp)
-                                .width(1.dp)
-                                .height(16.dp)
-                                .background(Color(0x30FFFFFF))
-                        )
-                        Text(
-                            text = dateTextState.take(5),
-                            color = Color(0xFF94A3B8),
-                            fontSize = 13.sp,
-                            fontFamily = FontFamily.Monospace,
-                            maxLines = 1
-                        )
+                        Column(
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.End
+                        ) {
+                            Text(
+                                text = clockTextState,
+                                color = clockColor,
+                                fontSize = 15.sp,
+                                lineHeight = 16.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1
+                            )
+                            Text(
+                                text = dateTextState.take(5),
+                                color = Color(0xFF94A3B8),
+                                fontSize = 9.5.sp,
+                                lineHeight = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }

@@ -801,7 +801,7 @@ namespace VideoKioskSync {
             var clockStack = new StackPanel {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(20, 0, 16, 0)
+                Margin = new Thickness(22, 0, 14, 0)
             };
 
             _weatherChipPanel = new StackPanel {
@@ -810,75 +810,83 @@ namespace VideoKioskSync {
                 Visibility = Visibility.Collapsed
             };
             _weatherIconPath = new System.Windows.Shapes.Path {
-                Width = 18,
-                Height = 18,
+                Width = 22,
+                Height = 22,
                 Stretch = Stretch.Uniform,
                 StrokeThickness = 1.9,
                 StrokeStartLineCap = PenLineCap.Round,
                 StrokeEndLineCap = PenLineCap.Round,
                 StrokeLineJoin = PenLineJoin.Round,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 5, 0)
+                Margin = new Thickness(0, 0, 7, 0)
             };
             _weatherChipPanel.Children.Add(_weatherIconPath);
-            _lblWeatherTemp = new TextBlock {
-                Text = "",
-                FontSize = 15.5,
-                FontWeight = FontWeights.Bold,
-                FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
-                Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+            var weatherTextStack = new StackPanel {
                 VerticalAlignment = VerticalAlignment.Center
             };
-            _weatherChipPanel.Children.Add(_lblWeatherTemp);
+            _lblWeatherTemp = new TextBlock {
+                Text = "",
+                FontSize = 14.5,
+                FontWeight = FontWeights.ExtraBold,
+                FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
+                Foreground = new SolidColorBrush(Color.FromRgb(248, 250, 252)),
+                LineHeight = 15,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight
+            };
+            weatherTextStack.Children.Add(_lblWeatherTemp);
             _lblWeatherCity = new TextBlock {
                 Text = "",
-                FontSize = 11,
+                FontSize = 9.5,
                 Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(5, 0, 0, 0),
-                MaxWidth = 100,
+                MaxWidth = 86,
                 TextTrimming = TextTrimming.CharacterEllipsis,
+                LineHeight = 11,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                Margin = new Thickness(0, 1, 0, 0),
                 Visibility = Visibility.Collapsed
             };
-            _weatherChipPanel.Children.Add(_lblWeatherCity);
+            weatherTextStack.Children.Add(_lblWeatherCity);
+            _weatherChipPanel.Children.Add(weatherTextStack);
             clockStack.Children.Add(_weatherChipPanel);
 
             _weatherDivider = new Border {
                 Width = 1,
-                Height = 16,
-                Background = new SolidColorBrush(Color.FromArgb(48, 255, 255, 255)),
+                Height = 24,
+                Background = new SolidColorBrush(Color.FromArgb(44, 255, 255, 255)),
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 10, 0),
+                Margin = new Thickness(9, 0, 9, 0),
                 Visibility = Visibility.Collapsed
             };
             clockStack.Children.Add(_weatherDivider);
 
+            var timeDateStack = new StackPanel {
+                VerticalAlignment = VerticalAlignment.Center,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
             _lblTickerClock = new TextBlock {
                 Text = DateTime.Now.ToString("HH:mm"),
-                FontSize = 16.5,
-                FontWeight = FontWeights.Bold,
+                FontSize = 15.5,
+                FontWeight = FontWeights.ExtraBold,
                 FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
                 Foreground = new SolidColorBrush(Color.FromRgb(125, 211, 252)),
-                VerticalAlignment = VerticalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Right,
+                LineHeight = 16,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight
             };
-            clockStack.Children.Add(_lblTickerClock);
-
-            clockStack.Children.Add(new Border {
-                Width = 1,
-                Height = 16,
-                Background = new SolidColorBrush(Color.FromArgb(48, 255, 255, 255)),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 10, 0)
-            });
+            timeDateStack.Children.Add(_lblTickerClock);
 
             _lblTickerDate = new TextBlock {
                 Text = DateTime.Now.ToString("dd/MM"),
-                FontSize = 13.5,
+                FontSize = 9.5,
                 FontFamily = new FontFamily("Cascadia Code, Consolas, monospace"),
                 Foreground = new SolidColorBrush(Color.FromRgb(148, 163, 184)),
-                VerticalAlignment = VerticalAlignment.Center
+                HorizontalAlignment = HorizontalAlignment.Right,
+                LineHeight = 11,
+                LineStackingStrategy = LineStackingStrategy.BlockLineHeight,
+                Margin = new Thickness(0, 1, 0, 0)
             };
-            clockStack.Children.Add(_lblTickerDate);
+            timeDateStack.Children.Add(_lblTickerDate);
+            clockStack.Children.Add(timeDateStack);
             clockHost.Children.Add(clockStack);
             Grid.SetColumn(clockHost, 3);
             tickerBarGrid.Children.Add(clockHost);
@@ -2606,8 +2614,12 @@ namespace VideoKioskSync {
                 : ((ActualWidth > 0 ? ActualWidth : SystemParameters.PrimaryScreenWidth) - 240.0);
             if (double.IsNaN(hostWidth) || hostWidth <= 100) hostWidth = 960.0;
 
+            string spdCfg = (_config != null && !string.IsNullOrWhiteSpace(_config.TickerSpeed))
+                ? _config.TickerSpeed.Trim().ToLowerInvariant()
+                : "normal";
+            double pxPerSec = spdCfg == "slow" ? 75.0 : (spdCfg == "fast" ? 170.0 : 115.0);
             double distance = hostWidth + textWidth;
-            double durationSec = Math.Max(8.0, distance / 120.0);
+            double durationSec = Math.Max(4.0, distance / pxPerSec);
 
             _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
             var anim = new DoubleAnimation(hostWidth, -textWidth, new Duration(TimeSpan.FromSeconds(durationSec))) {

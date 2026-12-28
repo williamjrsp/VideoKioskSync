@@ -43,6 +43,7 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
     @Volatile var weatherLat: Double = 0.0
     @Volatile var weatherLon: Double = 0.0
     @Volatile var weatherRefreshMinutes: Int = 30
+    @Volatile var tickerSpeed: String = "normal" // "slow", "normal", "fast"
     @Volatile var runtimeHttpPort: Int = 0
     @Volatile var runtimeCertFingerprint: String = ""
 
@@ -188,6 +189,9 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                 weatherLat = obj.optDouble("WeatherLat", 0.0).let { if (it.isNaN()) 0.0 else it }
                 weatherLon = obj.optDouble("WeatherLon", 0.0).let { if (it.isNaN()) 0.0 else it }
                 weatherRefreshMinutes = obj.optInt("WeatherRefreshMinutes", 30).coerceIn(15, 180)
+                tickerSpeed = optNonNullString(obj, "TickerSpeed", "normal").lowercase().let {
+                    if (it == "slow" || it == "fast") it else "normal"
+                }
             } catch (_: Exception) {
                 save()
             }
@@ -230,6 +234,7 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                     put("WeatherLat", weatherLat)
                     put("WeatherLon", weatherLon)
                     put("WeatherRefreshMinutes", weatherRefreshMinutes)
+                    put("TickerSpeed", tickerSpeed)
                 }
                 writeAtomic(settingsFile, obj.toString(2))
             } catch (_: Exception) {

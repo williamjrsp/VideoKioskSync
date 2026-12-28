@@ -91,6 +91,7 @@ namespace VideoKioskSync {
         public double WeatherLat { get; set; }
         public double WeatherLon { get; set; }
         public int WeatherRefreshMinutes { get; set; }
+        public string TickerSpeed { get; set; }
         public List<string> FolderHistory { get; set; }
 
         [ScriptIgnore]
@@ -145,6 +146,7 @@ namespace VideoKioskSync {
             WeatherMode = "ip";
             WeatherCity = string.Empty;
             WeatherRefreshMinutes = 30;
+            TickerSpeed = "normal";
             FolderHistory = new List<string>();
         }
 
