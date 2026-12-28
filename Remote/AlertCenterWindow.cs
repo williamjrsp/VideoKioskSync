@@ -2046,26 +2046,78 @@ namespace VideoKioskSync
                 addGrid.Children.Add(txtRssUrl);
 
                 var btnAddFeed = UiStyles.CreateGhostButton("+ Adicionar Feed", 30);
-                btnAddFeed.Click += (s, e) =>
+                Func<string, string, Task> validateAndAddFeedAsync = null;
+                validateAndAddFeedAsync = async (rawName, rawUrl) =>
                 {
-                    string n = (txtRssName.Text ?? string.Empty).Trim();
-                    string u = (txtRssUrl.Text ?? string.Empty).Trim();
+                    string n = (rawName ?? string.Empty).Trim();
+                    string u = (rawUrl ?? string.Empty).Trim();
                     if (u.Length == 0 || (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
                     {
                         lblStatus.Text = "Informe uma URL RSS/Atom válida (http:// ou https://).";
                         return;
                     }
                     if (n.Length == 0) n = "NOTÍCIAS";
-                    AlertLibraryStore.AddOrUpdateRssFeed(n, u);
-                    activeFeedUrls.Add(u);
+
+                    btnAddFeed.IsEnabled = false;
+                    lblStatus.Text = "Validando feed RSS/Atom...";
+
+                    string normUrl = string.Empty;
+                    bool converted = false;
+                    int count = 0;
+                    string sample = string.Empty;
+                    string vErr = string.Empty;
+                    bool ok = await Task.Run(() => RssFeedService.ValidateFeedUrl(u, out normUrl, out converted, out count, out sample, out vErr));
+                    if (isClosed) return;
+                    btnAddFeed.IsEnabled = true;
+
+                    if (!ok)
+                    {
+                        lblStatus.Text = vErr;
+                        return;
+                    }
+
+                    AlertLibraryStore.AddOrUpdateRssFeed(n, normUrl);
+                    activeFeedUrls.Add(normUrl);
                     txtRssName.Text = string.Empty;
                     txtRssUrl.Text = string.Empty;
                     rebuildFeedPills();
-                    lblStatus.Text = string.Format("Feed \"{0}\" adicionado. Clique em Salvar RSS no Player.", n);
+
+                    string convNote = converted ? " (URL do Google Notícias convertida para /rss)" : string.Empty;
+                    string preview = sample.Length > 55 ? sample.Substring(0, 52) + "..." : sample;
+                    lblStatus.Text = string.Format("Feed \"{0}\" validado ({1} manchetes){2}. Ex.: \"{3}\"", n, count, convNote, preview);
                 };
+
+                btnAddFeed.Click += async (s, e) => await validateAndAddFeedAsync(txtRssName.Text, txtRssUrl.Text);
                 Grid.SetColumn(btnAddFeed, 4);
                 addGrid.Children.Add(btnAddFeed);
                 rStack.Children.Add(addGrid);
+
+                rStack.Children.Add(MakeFieldLabel("ATALHOS RÁPIDOS (GOOGLE NOTÍCIAS RSS)"));
+                var shortcutWrap = new WrapPanel { Margin = new Thickness(0, 2, 0, 12) };
+                var presets = new[]
+                {
+                    new { Label = "Brasil", Url = "https://news.google.com/rss?hl=pt-BR&gl=BR&ceid=BR:pt-419" },
+                    new { Label = "Tecnologia", Url = RssFeedService.BuildGoogleNewsSearchUrl("Tecnologia") },
+                    new { Label = "Negócios", Url = RssFeedService.BuildGoogleNewsSearchUrl("Negócios") },
+                    new { Label = "Esportes", Url = RssFeedService.BuildGoogleNewsSearchUrl("Esportes") }
+                };
+                foreach (var p in presets)
+                {
+                    var chip = UiStyles.CreateGhostButton("+ " + p.Label, 24);
+                    chip.FontSize = 11;
+                    chip.Margin = new Thickness(0, 0, 6, 4);
+                    chip.ToolTip = "Validar e adicionar feed Google Notícias: " + p.Label;
+                    string pLabel = p.Label;
+                    string pUrl = p.Url;
+                    chip.Click += async (s, e) =>
+                    {
+                        txtRssName.Text = pLabel;
+                        txtRssUrl.Text = pUrl;
+                        await validateAndAddFeedAsync(pLabel, pUrl);
+                    };
+                    shortcutWrap.Children.Add(chip);
+                }
+                rStack.Children.Add(shortcutWrap);
 
                 var btnSaveRss = UiStyles.CreatePrimaryButton("Salvar RSS no Player", 30);
                 btnSaveRss.HorizontalAlignment = HorizontalAlignment.Left;
