@@ -1568,7 +1568,7 @@ namespace VideoKioskSync.Client
                 BorderBrush = Theme.Brush(Color.FromArgb(100, Theme.Accent.R, Theme.Accent.G, Theme.Accent.B)),
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(8, 5, 8, 4),
+                Padding = new Thickness(7, 5, 7, 4),
                 Margin = new Thickness(0, 6, 0, 0),
                 Visibility = Visibility.Collapsed
             };
@@ -1598,7 +1598,7 @@ namespace VideoKioskSync.Client
             btnBatchStandby.Click += (s, e) => RunSafeAsync(() => ExecuteBatchCommandAsync("open-standby", "Modo de Espera", false, null), "Comando em lote");
             wrap.Children.Add(btnBatchStandby);
 
-            var btnBatchMute = CreateCompactBatchButton("Silenciar", UiStyles.IconVolumeOff, "Silenciar (Mudo) todos os Players marcados");
+            var btnBatchMute = CreateCompactBatchButton("Mudo", UiStyles.IconVolumeOff, "Silenciar (Mudo) todos os Players marcados");
             btnBatchMute.Click += (s, e) => RunSafeAsync(() => ExecuteBatchCommandAsync("mute", "Silenciar", true, null), "Comando em lote");
             wrap.Children.Add(btnBatchMute);
 
@@ -1615,7 +1615,7 @@ namespace VideoKioskSync.Client
             };
             wrap.Children.Add(btnBatchAlert);
 
-            var btnBatchUpdate = CreateCompactBatchButton("Atualizar Versão", UiStyles.IconUpload, "Atualizar remotamente a versão dos Players marcados");
+            var btnBatchUpdate = CreateCompactBatchButton("Atualizar", UiStyles.IconUpload, "Atualizar remotamente a versão dos Players marcados");
             btnBatchUpdate.Click += (s, e) => RunSafeAsync(() => StartRemotePlayerUpdateAsync(), "Atualização em lote");
             wrap.Children.Add(btnBatchUpdate);
 
@@ -1626,10 +1626,10 @@ namespace VideoKioskSync.Client
 
         private static Button CreateCompactBatchButton(string label, string iconData, string tooltip)
         {
-            var btn = UiStyles.CreateGhostButton(label, 23, iconData);
-            btn.FontSize = 10.0;
-            btn.Padding = new Thickness(7, 0, 7, 0);
-            btn.Margin = new Thickness(0, 0, 4, 3);
+            var btn = UiStyles.CreateGhostButton(label, 22, iconData);
+            btn.FontSize = 9.5;
+            btn.Padding = new Thickness(5, 0, 5, 0);
+            btn.Margin = new Thickness(0, 0, 3, 2);
             btn.ToolTip = tooltip;
             return btn;
         }
