@@ -648,8 +648,19 @@ namespace VideoKioskSync.Client
                             return;
                         }
 
+                        string newVer = !string.IsNullOrEmpty(afterInfo.Version) ? afterInfo.Version : prevVersion;
+                        if (!string.IsNullOrEmpty(pkgVersion) && !string.IsNullOrEmpty(newVer) &&
+                            AppInfo.CompareVersions(pkgVersion, newVer) > 0)
+                        {
+                            bool isTvTarget = !string.IsNullOrEmpty(exePath) && exePath.EndsWith(".apk", StringComparison.OrdinalIgnoreCase);
+                            setStatusBadgeFn(statusKey, "Não atualizou", true, false);
+                            lines[idx] = isTvTarget
+                                ? string.Format("• {0}: A versão permaneceu {1} (esperava {2}). Confirme a instalação na tela da TV e verifique a permissão \"Instalar apps desconhecidos\".", targetName, newVer, pkgVersion)
+                                : string.Format("• {0}: A versão permaneceu {1} (esperava {2}).", targetName, newVer, pkgVersion);
+                            return;
+                        }
+
                         successes[idx] = true;
-                        string newVer = !string.IsNullOrEmpty(afterInfo.Version) ? afterInfo.Version : pkgVersion;
                         setStatusBadgeFn(statusKey, "Atualizado", false, true);
                         lines[idx] = string.Format("• {0}: Atualizado com sucesso ({1} → {2})", targetName, string.IsNullOrEmpty(prevVersion) ? "?" : prevVersion, newVer);
 
