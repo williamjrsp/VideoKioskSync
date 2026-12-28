@@ -361,6 +361,12 @@ class ApiRouter(
                     put("WeatherCity", config.weatherCity)
                     put("WeatherRefreshMinutes", config.weatherRefreshMinutes)
                     put("TickerSpeed", config.tickerSpeed)
+                    put("RssEnabled", config.rssEnabled)
+                    put("RssRefreshMinutes", config.rssRefreshMinutes)
+                    put("RssMaxItemsPerFeed", config.rssMaxItemsPerFeed)
+                    put("RssAlertPasses", config.rssAlertPasses)
+                    put("RssHeadlinesPerCycle", config.rssHeadlinesPerCycle)
+                    put("RssFeeds", JSONArray().apply { config.rssFeeds.forEach { put(it.toJson()) } })
                 }
                 respond(200, obj.toString())
                 return
@@ -378,6 +384,12 @@ class ApiRouter(
                     put("WeatherCity", config.weatherCity)
                     put("WeatherRefreshMinutes", config.weatherRefreshMinutes)
                     put("TickerSpeed", config.tickerSpeed)
+                    put("RssEnabled", config.rssEnabled)
+                    put("RssRefreshMinutes", config.rssRefreshMinutes)
+                    put("RssMaxItemsPerFeed", config.rssMaxItemsPerFeed)
+                    put("RssAlertPasses", config.rssAlertPasses)
+                    put("RssHeadlinesPerCycle", config.rssHeadlinesPerCycle)
+                    put("RssFeeds", JSONArray().apply { config.rssFeeds.forEach { put(it.toJson()) } })
                 }.toString())
                 return
             }
@@ -577,6 +589,29 @@ class ApiRouter(
                         put("WeatherCity", config.weatherCity)
                         put("WeatherRefreshMinutes", config.weatherRefreshMinutes)
                         put("TickerSpeed", config.tickerSpeed)
+                    }.toString())
+                }
+
+                path == "/api/config/rss" && req.method == "POST" -> {
+                    val body = JSONObject(req.readBodyAsString().ifBlank { "{}" })
+                    config.rssEnabled = body.optBoolean("RssEnabled", config.rssEnabled)
+                    config.rssRefreshMinutes = body.optInt("RssRefreshMinutes", config.rssRefreshMinutes).coerceIn(15, 180)
+                    config.rssMaxItemsPerFeed = body.optInt("RssMaxItemsPerFeed", config.rssMaxItemsPerFeed).coerceIn(1, 20)
+                    config.rssAlertPasses = body.optInt("RssAlertPasses", config.rssAlertPasses).coerceIn(1, 10)
+                    config.rssHeadlinesPerCycle = body.optInt("RssHeadlinesPerCycle", config.rssHeadlinesPerCycle).coerceIn(1, 10)
+                    val arr = body.optJSONArray("RssFeeds") ?: body.optJSONArray("rssFeeds")
+                    if (arr != null) {
+                        config.rssFeeds = com.wjr.videokiosksync.playertv.core.RssFeedItem.listFromJsonArray(arr)
+                    }
+                    config.save()
+                    player.onRssConfigChanged()
+                    respond(200, JSONObject().apply {
+                        put("Success", true)
+                        put("RssEnabled", config.rssEnabled)
+                        put("RssRefreshMinutes", config.rssRefreshMinutes)
+                        put("RssMaxItemsPerFeed", config.rssMaxItemsPerFeed)
+                        put("RssAlertPasses", config.rssAlertPasses)
+                        put("RssHeadlinesPerCycle", config.rssHeadlinesPerCycle)
                     }.toString())
                 }
 

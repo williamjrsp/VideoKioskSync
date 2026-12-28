@@ -92,6 +92,12 @@ namespace VideoKioskSync {
         public double WeatherLon { get; set; }
         public int WeatherRefreshMinutes { get; set; }
         public string TickerSpeed { get; set; }
+        public bool RssEnabled { get; set; }
+        public int RssRefreshMinutes { get; set; }
+        public int RssMaxItemsPerFeed { get; set; }
+        public int RssAlertPasses { get; set; }
+        public int RssHeadlinesPerCycle { get; set; }
+        public List<RssFeedItem> RssFeeds { get; set; }
         public List<string> FolderHistory { get; set; }
 
         [ScriptIgnore]
@@ -147,6 +153,12 @@ namespace VideoKioskSync {
             WeatherCity = string.Empty;
             WeatherRefreshMinutes = 30;
             TickerSpeed = "normal";
+            RssEnabled = false;
+            RssRefreshMinutes = 30;
+            RssMaxItemsPerFeed = 8;
+            RssAlertPasses = 1;
+            RssHeadlinesPerCycle = 3;
+            RssFeeds = new List<RssFeedItem>();
             FolderHistory = new List<string>();
         }
 

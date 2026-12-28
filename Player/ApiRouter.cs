@@ -267,6 +267,8 @@ namespace VideoKioskSync {
                     HandleSetUpdateConfig(req, res);
                 } else if (string.Equals(path, "/api/config/weather", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleSetWeatherConfig(req, res);
+                } else if (string.Equals(path, "/api/config/rss", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
+                    HandleSetRssConfig(req, res);
                 } else if (string.Equals(path, "/api/folder", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleSetFolder(req, res);
                 } else if (string.Equals(path, "/api/media/upload", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
@@ -694,7 +696,13 @@ namespace VideoKioskSync {
                 WeatherMode = string.Equals(_config.WeatherMode, "manual", StringComparison.OrdinalIgnoreCase) ? "manual" : "ip",
                 WeatherCity = _config.WeatherCity ?? string.Empty,
                 WeatherRefreshMinutes = _config.WeatherRefreshMinutes >= 15 ? _config.WeatherRefreshMinutes : 30,
-                TickerSpeed = string.IsNullOrWhiteSpace(_config.TickerSpeed) ? "normal" : _config.TickerSpeed
+                TickerSpeed = string.IsNullOrWhiteSpace(_config.TickerSpeed) ? "normal" : _config.TickerSpeed,
+                RssEnabled = _config.RssEnabled,
+                RssRefreshMinutes = _config.RssRefreshMinutes >= 15 ? _config.RssRefreshMinutes : 30,
+                RssMaxItemsPerFeed = _config.RssMaxItemsPerFeed >= 1 ? _config.RssMaxItemsPerFeed : 8,
+                RssAlertPasses = _config.RssAlertPasses >= 1 ? Math.Min(10, _config.RssAlertPasses) : 1,
+                RssHeadlinesPerCycle = _config.RssHeadlinesPerCycle >= 1 ? Math.Min(10, _config.RssHeadlinesPerCycle) : 3,
+                RssFeeds = _config.RssFeeds ?? new List<RssFeedItem>()
             };
             SendJson(res, 200, cfg);
         }
@@ -740,6 +748,29 @@ namespace VideoKioskSync {
             }
 
             SendJson(res, 200, new ApiResponse { Success = true, Message = "Configuração de clima atualizada." });
+        }
+
+        private void HandleSetRssConfig(SimpleHttpRequest req, SimpleHttpResponse res) {
+            string body = ReadBody(req);
+            RssConfigRequest rReq;
+            if (!TryDeserialize<RssConfigRequest>(body, out rReq) || rReq == null) {
+                SendJson(res, 400, new ApiResponse { Success = false, Error = "Configuração de RSS inválida." });
+                return;
+            }
+            _config.RssEnabled = rReq.RssEnabled;
+            _config.RssRefreshMinutes = Math.Max(15, Math.Min(180, rReq.RssRefreshMinutes > 0 ? rReq.RssRefreshMinutes : 30));
+            _config.RssMaxItemsPerFeed = Math.Max(1, Math.Min(20, rReq.RssMaxItemsPerFeed > 0 ? rReq.RssMaxItemsPerFeed : 8));
+            _config.RssAlertPasses = Math.Max(1, Math.Min(10, rReq.RssAlertPasses > 0 ? rReq.RssAlertPasses : 1));
+            _config.RssHeadlinesPerCycle = Math.Max(1, Math.Min(10, rReq.RssHeadlinesPerCycle > 0 ? rReq.RssHeadlinesPerCycle : 3));
+            _config.RssFeeds = rReq.RssFeeds ?? new List<RssFeedItem>();
+            _config.Save();
+
+            var cfgHandler = RemoteConfigChanged;
+            if (cfgHandler != null) {
+                try { cfgHandler(); } catch { }
+            }
+
+            SendJson(res, 200, new ApiResponse { Success = true, Message = "Configuração de RSS atualizada." });
         }
 
         private void HandleSetUpdateConfig(SimpleHttpRequest req, SimpleHttpResponse res) {

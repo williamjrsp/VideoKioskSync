@@ -152,6 +152,8 @@ import com.wjr.videokiosksync.playertv.core.PlayerController
 import com.wjr.videokiosksync.playertv.core.PlaylistManager
 import com.wjr.videokiosksync.playertv.core.PlaylistRulesStore
 import com.wjr.videokiosksync.playertv.core.QrCodeGenerator
+import com.wjr.videokiosksync.playertv.core.RssFeedService
+import com.wjr.videokiosksync.playertv.core.RssHeadline
 import com.wjr.videokiosksync.playertv.core.ScheduledAlertStore
 import com.wjr.videokiosksync.playertv.core.SessionManager
 import com.wjr.videokiosksync.playertv.core.WeatherData
@@ -251,6 +253,12 @@ class MainActivity : ComponentActivity(), PlayerController {
     private var tickerSpeedState by mutableStateOf("normal")
     private var lastWeatherFetchMs = 0L
     @Volatile private var weatherFetchInFlight = false
+    private var rssEnabledState by mutableStateOf(false)
+    private var rssAlertPassesState by mutableIntStateOf(1)
+    private var rssHeadlinesPerCycleState by mutableIntStateOf(3)
+    private var rssHeadlinesState by mutableStateOf<List<RssHeadline>>(emptyList())
+    private var lastRssFetchMs = 0L
+    @Volatile private var rssFetchInFlight = false
 
     private val storagePermissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -287,6 +295,9 @@ class MainActivity : ComponentActivity(), PlayerController {
         weatherEnabledState = config.weatherEnabled
         weatherShowCityState = config.weatherShowCity
         tickerSpeedState = config.tickerSpeed
+        rssEnabledState = config.rssEnabled
+        rssAlertPassesState = config.rssAlertPasses.coerceIn(1, 10)
+        rssHeadlinesPerCycleState = config.rssHeadlinesPerCycle.coerceIn(1, 10)
 
         pairingService.addPinChangedListener { newPin ->
             mainHandler.post {
@@ -455,6 +466,7 @@ class MainActivity : ComponentActivity(), PlayerController {
             }
             startStatusPollLoop()
             refreshWeatherIfDue(force = true)
+            refreshRssIfDue(force = true)
             // Dá tempo da UI aparecer antes de redirecionar para permissão no primeiro boot
             mainHandler.postDelayed({
                 if (!isDestroyed && !isFinishing) ensurePublicDownloadsFolderAccess()
@@ -674,6 +686,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                 if (clockTextState != newClock) clockTextState = newClock
                 if (dateTextState != newDate) dateTextState = newDate
                 refreshWeatherIfDue(force = false)
+                refreshRssIfDue(force = false)
 
                 val prevAlert = activeAlertState
                 val ticked = alertQueue.tick(nowMs)
@@ -1223,6 +1236,52 @@ class MainActivity : ComponentActivity(), PlayerController {
         }
     }
 
+    override fun onRssConfigChanged() {
+        lastRssFetchMs = 0L
+        mainHandler.post {
+            rssEnabledState = config.rssEnabled
+            rssAlertPassesState = config.rssAlertPasses.coerceIn(1, 10)
+            rssHeadlinesPerCycleState = config.rssHeadlinesPerCycle.coerceIn(1, 10)
+            if (!config.rssEnabled || config.rssFeeds.isEmpty()) {
+                rssHeadlinesState = emptyList()
+            }
+        }
+        if (config.rssEnabled && config.rssFeeds.isNotEmpty()) {
+            refreshRssIfDue(force = true)
+        }
+    }
+
+    private fun refreshRssIfDue(force: Boolean) {
+        if (!::config.isInitialized || !config.rssEnabled || config.rssFeeds.isEmpty()) {
+            if (rssHeadlinesState.isNotEmpty()) mainHandler.post { rssHeadlinesState = emptyList() }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val existing = rssHeadlinesState
+        if (existing.isNotEmpty() && now - existing[0].fetchedAtMs > RssFeedService.MAX_STALE_MS) {
+            mainHandler.post { rssHeadlinesState = emptyList() }
+        }
+        val intervalMs = config.rssRefreshMinutes.coerceIn(15, 60) * 60_000L
+        if (!force && lastRssFetchMs > 0L && now - lastRssFetchMs < intervalMs) return
+        if (rssFetchInFlight) return
+        rssFetchInFlight = true
+        lastRssFetchMs = now
+
+        val feedsCopy = config.rssFeeds.toList()
+        val maxItems = config.rssMaxItemsPerFeed.coerceIn(1, 20)
+        Thread({
+            try {
+                val fetched = RssFeedService.fetchAll(feedsCopy, maxItems)
+                if (fetched.isNotEmpty()) {
+                    mainHandler.post { rssHeadlinesState = fetched }
+                }
+            } catch (_: Exception) {
+            } finally {
+                rssFetchInFlight = false
+            }
+        }, "vks-rss-fetch").apply { isDaemon = true; start() }
+    }
+
     private fun refreshWeatherIfDue(force: Boolean) {
         if (!::config.isInitialized || !config.weatherEnabled) {
             if (weatherDataState != null) mainHandler.post { weatherDataState = null }
@@ -1637,8 +1696,9 @@ class MainActivity : ComponentActivity(), PlayerController {
                         }
                     }
                 }
-                if (activeTicker != null && activeFullscreenAlert == null) {
-                    TickerAlertOverlay(alert = activeTicker)
+                val activeRss = if (rssEnabledState) rssHeadlinesState else emptyList()
+                if ((activeTicker != null || activeRss.isNotEmpty()) && activeFullscreenAlert == null) {
+                    TickerAlertOverlay(alert = activeTicker, rssHeadlines = activeRss)
                 }
             }
 
@@ -2508,27 +2568,52 @@ class MainActivity : ComponentActivity(), PlayerController {
 
     @Composable
     private fun TickerAlertOverlay(
-        alert: EmergencyAlertRequest,
+        alert: EmergencyAlertRequest?,
+        rssHeadlines: List<RssHeadline> = emptyList(),
         modifier: Modifier = Modifier
     ) {
-        val sev = alert.severity.lowercase()
-        val accent = when (sev) {
+        val isCriticalAlert = alert != null && alert.severity.equals("critical", ignoreCase = true)
+        var cycleStep by remember(alert?.title, alert?.message) { mutableIntStateOf(0) }
+        var rssCursor by remember { mutableIntStateOf(0) }
+
+        val alertPasses = rssAlertPassesState.coerceIn(1, 10)
+        val rssPerCycle = rssHeadlinesPerCycleState.coerceIn(1, 10)
+        val totalCycle = alertPasses + rssPerCycle
+        val showRssNow = when {
+            isCriticalAlert -> false
+            alert == null && rssHeadlines.isNotEmpty() -> true
+            alert != null && rssHeadlines.isNotEmpty() -> (cycleStep % totalCycle) >= alertPasses
+            else -> false
+        }
+        val activeRssItem = if (showRssNow && rssHeadlines.isNotEmpty()) {
+            rssHeadlines[rssCursor % rssHeadlines.size]
+        } else null
+
+        val sev = alert?.severity?.lowercase().orEmpty()
+        val accent = if (activeRssItem != null) {
+            Color(0xFF0F766E) // Teal/slate para RSS Notícias
+        } else when (sev) {
             "critical" -> Color(0xFFDC2626)
             "warning" -> Color(0xFFD97706)
             else -> Color(0xFF0284C7)
         }
-        val clockColor = when (sev) {
+        val clockColor = if (activeRssItem != null) {
+            Color(0xFF99F6E4)
+        } else when (sev) {
             "critical" -> Color(0xFFFECACA)
             "warning" -> Color(0xFFFDE68A)
             else -> Color(0xFF7DD3FC)
         }
-        val badgeLabel = when (sev) {
+        val badgeLabel = if (activeRssItem != null) {
+            activeRssItem.feedName.ifBlank { "NOTÍCIAS" }.uppercase().take(18)
+        } else when (sev) {
             "critical" -> "URGENTE"
             "warning" -> "AVISO"
             else -> "INFORMATIVO"
         }
-        val qrBitmap = remember(alert.qrUrl) {
-            if (alert.qrUrl.isNotBlank()) QrCodeGenerator.createBitmap(alert.qrUrl, 120)?.asImageBitmap() else null
+        val qrBitmap = remember(alert?.qrUrl, activeRssItem) {
+            val url = if (activeRssItem == null) alert?.qrUrl.orEmpty() else ""
+            if (url.isNotBlank()) QrCodeGenerator.createBitmap(url, 120)?.asImageBitmap() else null
         }
 
         val pulseTransition = rememberInfiniteTransition(label = "ticker_live_dot")
@@ -2542,21 +2627,31 @@ class MainActivity : ComponentActivity(), PlayerController {
             label = "ticker_dot_alpha"
         )
 
-        val tickerText = remember(alert.title, alert.message) {
-            buildAnnotatedString {
-                if (alert.title.isNotBlank()) {
-                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
-                        append(alert.title)
+        val tickerText = remember(alert?.title, alert?.message, activeRssItem?.feedName, activeRssItem?.title) {
+            if (activeRssItem != null) {
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color(0xFFF1F5F9), fontWeight = FontWeight.Medium)) {
+                        append(activeRssItem.title)
                     }
                 }
-                if (alert.title.isNotBlank() && alert.message.isNotBlank()) {
-                    withStyle(SpanStyle(color = Color(0xFF94A3B8), fontWeight = FontWeight.Normal)) {
-                        append("   |   ")
+            } else {
+                buildAnnotatedString {
+                    val t = alert?.title.orEmpty()
+                    val m = alert?.message.orEmpty()
+                    if (t.isNotBlank()) {
+                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Bold)) {
+                            append(t)
+                        }
                     }
-                }
-                if (alert.message.isNotBlank()) {
-                    withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Medium)) {
-                        append(alert.message)
+                    if (t.isNotBlank() && m.isNotBlank()) {
+                        withStyle(SpanStyle(color = Color(0xFF94A3B8), fontWeight = FontWeight.Normal)) {
+                            append("   |   ")
+                        }
+                    }
+                    if (m.isNotBlank()) {
+                        withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.Medium)) {
+                            append(m)
+                        }
                     }
                 }
             }
@@ -2572,18 +2667,30 @@ class MainActivity : ComponentActivity(), PlayerController {
         }
         val speedPxPerSec = with(LocalDensity.current) { speedDp.toPx() }.coerceAtLeast(60f)
 
-        LaunchedEffect(tickerText, containerWidthPx, itemWidthPx, speedPxPerSec) {
+        LaunchedEffect(tickerText, cycleStep, containerWidthPx, itemWidthPx, speedPxPerSec, isCriticalAlert, rssHeadlines.size) {
             if (containerWidthPx > 0 && itemWidthPx > 0) {
                 val startX = containerWidthPx.toFloat()
                 val endX = -itemWidthPx.toFloat()
                 val distance = startX - endX
                 val durationMs = ((distance / speedPxPerSec) * 1000f).toInt().coerceIn(3_000, 60_000)
-                while (true) {
+                if (!isCriticalAlert && rssHeadlines.isNotEmpty()) {
                     offsetX.snapTo(startX)
                     offsetX.animateTo(
                         targetValue = endX,
                         animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
                     )
+                    if (activeRssItem != null) {
+                        rssCursor = (rssCursor + 1) % rssHeadlines.size
+                    }
+                    cycleStep++
+                } else {
+                    while (true) {
+                        offsetX.snapTo(startX)
+                        offsetX.animateTo(
+                            targetValue = endX,
+                            animationSpec = tween(durationMillis = durationMs, easing = LinearEasing)
+                        )
+                    }
                 }
             }
         }

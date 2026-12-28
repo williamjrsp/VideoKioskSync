@@ -140,6 +140,13 @@ namespace VideoKioskSync {
         private WeatherData _cachedWeather;
         private DateTime _lastWeatherFetchUtc = DateTime.MinValue;
         private int _weatherFetchInFlight;
+        private List<RssHeadline> _rssHeadlines = new List<RssHeadline>();
+        private int _rssHeadlineIndex = 0;
+        private int _rssInterleaveCount = 0;
+        private int _alertPassCount = 0;
+        private bool _tickerShowingRss = false;
+        private DateTime _lastRssFetchUtc = DateTime.MinValue;
+        private int _rssFetchInFlight;
 
         public event Action<string, bool> PlaybackStateChanged;
         public event Action<bool> MuteStateChanged;
@@ -2501,56 +2508,14 @@ namespace VideoKioskSync {
                 RestoreAudioAfterFullscreenAlert();
 
                 if (_tickerAlertOverlay != null && _lblTickerText != null) {
-                    Color accentColor = GetTickerAccentColor(alert.Severity);
-                    Color clockColor = GetTickerClockColor(alert.Severity);
-                    string shortBadge = GetTickerBadgeLabel(alert.Severity);
-
-                    if (_tickerTopAccentBar != null) _tickerTopAccentBar.Background = new SolidColorBrush(accentColor);
-                    if (_tickerBadgePoly != null) _tickerBadgePoly.Fill = new SolidColorBrush(accentColor);
-                    if (_lblTickerBadgeText != null) _lblTickerBadgeText.Text = shortBadge;
-                    if (_lblTickerClock != null) {
-                        _lblTickerClock.Text = DateTime.Now.ToString("HH:mm");
-                        _lblTickerClock.Foreground = new SolidColorBrush(clockColor);
+                    bool isCritical = string.Equals(alert.Severity, "critical", StringComparison.OrdinalIgnoreCase);
+                    _tickerShowingRss = false;
+                    _rssInterleaveCount = 0;
+                    _alertPassCount = 0;
+                    ShowTickerAlertVisual(alert);
+                    if (!isCritical) {
+                        RefreshRssIfDue(false);
                     }
-                    if (_lblTickerDate != null) {
-                        _lblTickerDate.Text = DateTime.Now.ToString("dd/MM");
-                    }
-                    RefreshWeatherIfDue(false);
-                    ApplyWeatherToTickerUi();
-                    if (_tickerLiveDot != null) {
-                        _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, null);
-                        var pulse = new DoubleAnimation(1.0, 0.35, new Duration(TimeSpan.FromMilliseconds(800))) {
-                            AutoReverse = true,
-                            RepeatBehavior = RepeatBehavior.Forever
-                        };
-                        _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, pulse);
-                    }
-
-                    _lblTickerText.Inlines.Clear();
-                    if (!string.IsNullOrEmpty(alert.Title)) {
-                        _lblTickerText.Inlines.Add(new System.Windows.Documents.Run(alert.Title) {
-                            FontWeight = FontWeights.Bold,
-                            Foreground = Brushes.White
-                        });
-                    }
-                    if (!string.IsNullOrEmpty(alert.Title) && !string.IsNullOrEmpty(alert.Message)) {
-                        _lblTickerText.Inlines.Add(new System.Windows.Documents.Run("   |   ") {
-                            Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139))
-                        });
-                    }
-                    if (!string.IsNullOrEmpty(alert.Message)) {
-                        _lblTickerText.Inlines.Add(new System.Windows.Documents.Run(alert.Message) {
-                            Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240))
-                        });
-                    }
-
-                    _tickerAlertOverlay.Visibility = Visibility.Visible;
-                    UpdateQrVisual(_tickerQrCard, _imgTickerQr, alert.QrUrl, 76);
-                    Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
-                        if (!_isClosingOrClosed && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
-                            StartTickerMarqueeAnimation();
-                        }
-                    }));
                 }
             }
 
@@ -2564,16 +2529,129 @@ namespace VideoKioskSync {
             RefreshCachedStatus();
         }
 
+        private void ShowTickerAlertVisual(EmergencyAlertRequest alert) {
+            if (_tickerAlertOverlay == null || _lblTickerText == null || alert == null) return;
+            _tickerShowingRss = false;
+            Color accentColor = GetTickerAccentColor(alert.Severity);
+            Color clockColor = GetTickerClockColor(alert.Severity);
+            string shortBadge = GetTickerBadgeLabel(alert.Severity);
+
+            if (_tickerTopAccentBar != null) _tickerTopAccentBar.Background = new SolidColorBrush(accentColor);
+            if (_tickerBadgePoly != null) _tickerBadgePoly.Fill = new SolidColorBrush(accentColor);
+            if (_lblTickerBadgeText != null) _lblTickerBadgeText.Text = shortBadge;
+            if (_lblTickerClock != null) {
+                _lblTickerClock.Text = DateTime.Now.ToString("HH:mm");
+                _lblTickerClock.Foreground = new SolidColorBrush(clockColor);
+            }
+            if (_lblTickerDate != null) {
+                _lblTickerDate.Text = DateTime.Now.ToString("dd/MM");
+            }
+            RefreshWeatherIfDue(false);
+            ApplyWeatherToTickerUi();
+            StartTickerLiveDotPulse();
+
+            _lblTickerText.Inlines.Clear();
+            if (!string.IsNullOrEmpty(alert.Title)) {
+                _lblTickerText.Inlines.Add(new System.Windows.Documents.Run(alert.Title) {
+                    FontWeight = FontWeights.Bold,
+                    Foreground = Brushes.White
+                });
+            }
+            if (!string.IsNullOrEmpty(alert.Title) && !string.IsNullOrEmpty(alert.Message)) {
+                _lblTickerText.Inlines.Add(new System.Windows.Documents.Run("   |   ") {
+                    Foreground = new SolidColorBrush(Color.FromRgb(100, 116, 139))
+                });
+            }
+            if (!string.IsNullOrEmpty(alert.Message)) {
+                _lblTickerText.Inlines.Add(new System.Windows.Documents.Run(alert.Message) {
+                    Foreground = new SolidColorBrush(Color.FromRgb(226, 232, 240))
+                });
+            }
+
+            _tickerAlertOverlay.Visibility = Visibility.Visible;
+            UpdateQrVisual(_tickerQrCard, _imgTickerQr, alert.QrUrl, 76);
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                if (!_isClosingOrClosed && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                    StartTickerMarqueeAnimation();
+                }
+            }));
+        }
+
+        private void ShowTickerRssVisual(RssHeadline headline) {
+            if (_tickerAlertOverlay == null || _lblTickerText == null || headline == null) return;
+            _tickerShowingRss = true;
+            Color accentColor = Color.FromRgb(15, 118, 110); // #0F766E teal/slate
+            Color clockColor = Color.FromRgb(153, 246, 228); // #99F6E4
+            string feedBadge = string.IsNullOrWhiteSpace(headline.FeedName) ? "NOTÍCIAS" : headline.FeedName.Trim().ToUpperInvariant();
+            if (feedBadge.Length > 18) feedBadge = feedBadge.Substring(0, 18).TrimEnd();
+
+            if (_tickerTopAccentBar != null) _tickerTopAccentBar.Background = new SolidColorBrush(accentColor);
+            if (_tickerBadgePoly != null) _tickerBadgePoly.Fill = new SolidColorBrush(accentColor);
+            if (_lblTickerBadgeText != null) _lblTickerBadgeText.Text = feedBadge;
+            if (_lblTickerClock != null) {
+                _lblTickerClock.Text = DateTime.Now.ToString("HH:mm");
+                _lblTickerClock.Foreground = new SolidColorBrush(clockColor);
+            }
+            if (_lblTickerDate != null) {
+                _lblTickerDate.Text = DateTime.Now.ToString("dd/MM");
+            }
+            RefreshWeatherIfDue(false);
+            ApplyWeatherToTickerUi();
+            StartTickerLiveDotPulse();
+
+            _lblTickerText.Inlines.Clear();
+            _lblTickerText.Inlines.Add(new System.Windows.Documents.Run(headline.Title ?? string.Empty) {
+                FontWeight = FontWeights.Medium,
+                Foreground = new SolidColorBrush(Color.FromRgb(241, 245, 249))
+            });
+
+            _tickerAlertOverlay.Visibility = Visibility.Visible;
+            if (_tickerQrCard != null) _tickerQrCard.Visibility = Visibility.Collapsed;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => {
+                if (!_isClosingOrClosed && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                    StartTickerMarqueeAnimation();
+                }
+            }));
+        }
+
+        private void StartTickerLiveDotPulse() {
+            if (_tickerLiveDot == null) return;
+            _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, null);
+            var pulse = new DoubleAnimation(1.0, 0.35, new Duration(TimeSpan.FromMilliseconds(800))) {
+                AutoReverse = true,
+                RepeatBehavior = RepeatBehavior.Forever
+            };
+            _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, pulse);
+        }
+
+        private bool HasFreshRssHeadlines() {
+            if (_config == null || !_config.RssEnabled) return false;
+            var list = _rssHeadlines;
+            if (list == null || list.Count == 0) return false;
+            return (DateTime.UtcNow - list[0].FetchedAtUtc) <= RssFeedService.MaxStaleDuration;
+        }
+
         private void ClearAlertVisualsOnUi() {
             if (_alertExpiryTimer != null) _alertExpiryTimer.Stop();
             if (_fullscreenAlertOverlay != null) _fullscreenAlertOverlay.Visibility = Visibility.Collapsed;
-            if (_tickerTransform != null) _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
-            if (_tickerLiveDot != null) _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, null);
-            if (_tickerAlertOverlay != null) _tickerAlertOverlay.Visibility = Visibility.Collapsed;
             if (_fullscreenQrCard != null) _fullscreenQrCard.Visibility = Visibility.Collapsed;
             if (_tickerQrCard != null) _tickerQrCard.Visibility = Visibility.Collapsed;
             if (_lblAlertCountdown != null) _lblAlertCountdown.Visibility = Visibility.Collapsed;
             RestoreAudioAfterFullscreenAlert();
+
+            if (HasFreshRssHeadlines()) {
+                _tickerShowingRss = true;
+                _rssInterleaveCount = 0;
+                _alertPassCount = 0;
+                var list = _rssHeadlines;
+                if (_rssHeadlineIndex >= list.Count) _rssHeadlineIndex = 0;
+                ShowTickerRssVisual(list[_rssHeadlineIndex]);
+            } else {
+                _tickerShowingRss = false;
+                if (_tickerTransform != null) _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
+                if (_tickerLiveDot != null) _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, null);
+                if (_tickerAlertOverlay != null) _tickerAlertOverlay.Visibility = Visibility.Collapsed;
+            }
             RefreshCachedStatus();
         }
 
@@ -2617,11 +2695,72 @@ namespace VideoKioskSync {
             double distance = hostWidth + textWidth;
             double durationSec = Math.Max(4.0, distance / pxPerSec);
 
+            bool shouldCycle;
+            EmergencyAlertRequest curAlert;
+            lock (_alertLock) { curAlert = _activeAlert; }
+            bool isCritical = curAlert != null && string.Equals(curAlert.Severity, "critical", StringComparison.OrdinalIgnoreCase);
+            shouldCycle = !isCritical && HasFreshRssHeadlines();
+
             _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
-            var anim = new DoubleAnimation(hostWidth, -textWidth, new Duration(TimeSpan.FromSeconds(durationSec))) {
-                RepeatBehavior = RepeatBehavior.Forever
-            };
+            var anim = new DoubleAnimation(hostWidth, -textWidth, new Duration(TimeSpan.FromSeconds(durationSec)));
+            if (shouldCycle) {
+                anim.Completed += (s, ev) => OnTickerCycleCompleted();
+            } else {
+                anim.RepeatBehavior = RepeatBehavior.Forever;
+            }
             _tickerTransform.BeginAnimation(TranslateTransform.XProperty, anim);
+        }
+
+        private void OnTickerCycleCompleted() {
+            if (_isClosingOrClosed || _tickerAlertOverlay == null || _tickerAlertOverlay.Visibility != Visibility.Visible) return;
+            EmergencyAlertRequest curAlert;
+            lock (_alertLock) { curAlert = _activeAlert; }
+            if (curAlert != null && string.Equals(curAlert.Mode, "fullscreen", StringComparison.OrdinalIgnoreCase)) return;
+            if (curAlert != null && string.Equals(curAlert.Severity, "critical", StringComparison.OrdinalIgnoreCase)) {
+                ShowTickerAlertVisual(curAlert);
+                return;
+            }
+
+            if (!HasFreshRssHeadlines()) {
+                if (curAlert != null) {
+                    ShowTickerAlertVisual(curAlert);
+                } else {
+                    ClearAlertVisualsOnUi();
+                }
+                return;
+            }
+
+            var list = _rssHeadlines;
+            if (curAlert == null) {
+                _rssHeadlineIndex = (_rssHeadlineIndex + 1) % list.Count;
+                ShowTickerRssVisual(list[_rssHeadlineIndex]);
+                return;
+            }
+
+            int alertPassesTarget = _config != null ? Math.Max(1, Math.Min(10, _config.RssAlertPasses > 0 ? _config.RssAlertPasses : 1)) : 1;
+            int rssPerCycleTarget = _config != null ? Math.Max(1, Math.Min(10, _config.RssHeadlinesPerCycle > 0 ? _config.RssHeadlinesPerCycle : 3)) : 3;
+
+            // Intercalação configurável: N passagens do aviso -> M manchetes RSS
+            if (!_tickerShowingRss) {
+                _alertPassCount++;
+                if (_alertPassCount < alertPassesTarget) {
+                    ShowTickerAlertVisual(curAlert);
+                } else {
+                    _alertPassCount = 0;
+                    _rssInterleaveCount = 1;
+                    if (_rssHeadlineIndex >= list.Count) _rssHeadlineIndex = 0;
+                    ShowTickerRssVisual(list[_rssHeadlineIndex]);
+                }
+            } else if (_rssInterleaveCount < rssPerCycleTarget) {
+                _rssInterleaveCount++;
+                _rssHeadlineIndex = (_rssHeadlineIndex + 1) % list.Count;
+                ShowTickerRssVisual(list[_rssHeadlineIndex]);
+            } else {
+                _rssInterleaveCount = 0;
+                _alertPassCount = 0;
+                _rssHeadlineIndex = (_rssHeadlineIndex + 1) % list.Count;
+                ShowTickerAlertVisual(curAlert);
+            }
         }
 
         private void OnAlertExpiryTick() {
@@ -2680,6 +2819,15 @@ namespace VideoKioskSync {
                     }
                 }
             } catch { }
+            try {
+                RefreshRssIfDue(false);
+                if (_tickerShowingRss && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                    if (_lblTickerClock != null) _lblTickerClock.Text = DateTime.Now.ToString("HH:mm");
+                    if (_lblTickerDate != null) _lblTickerDate.Text = DateTime.Now.ToString("dd/MM");
+                    RefreshWeatherIfDue(false);
+                    ApplyWeatherToTickerUi();
+                }
+            } catch { }
         }
 
         private static Color GetAlertBackgroundColor(string severity) {
@@ -2707,11 +2855,66 @@ namespace VideoKioskSync {
         public void RefreshWeatherAndTickerFromRemote() {
             Dispatcher.BeginInvoke(new Action(() => {
                 RefreshWeatherIfDue(true);
+                RefreshRssIfDue(true);
                 ApplyWeatherToTickerUi();
-                if (_tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
+                EmergencyAlertRequest curAlert;
+                lock (_alertLock) { curAlert = _activeAlert; }
+                if (curAlert == null) {
+                    if (HasFreshRssHeadlines()) {
+                        if (!_tickerShowingRss) {
+                            _rssHeadlineIndex = 0;
+                            ShowTickerRssVisual(_rssHeadlines[0]);
+                        } else {
+                            StartTickerMarqueeAnimation();
+                        }
+                    } else if (_tickerShowingRss) {
+                        ClearAlertVisualsOnUi();
+                    }
+                } else if (_tickerAlertOverlay != null && _tickerAlertOverlay.Visibility == Visibility.Visible) {
                     StartTickerMarqueeAnimation();
                 }
             }));
+        }
+
+        private void RefreshRssIfDue(bool force) {
+            if (_config == null || !_config.RssEnabled || _config.RssFeeds == null || _config.RssFeeds.Count == 0) {
+                if (_rssHeadlines.Count > 0) {
+                    _rssHeadlines = new List<RssHeadline>();
+                    if (_tickerShowingRss) {
+                        Dispatcher.BeginInvoke(new Action(ClearAlertVisualsOnUi));
+                    }
+                }
+                return;
+            }
+            int intervalMin = _config.RssRefreshMinutes >= 15 ? _config.RssRefreshMinutes : 30;
+            if (!force && _lastRssFetchUtc != DateTime.MinValue && (DateTime.UtcNow - _lastRssFetchUtc).TotalMinutes < intervalMin) {
+                return;
+            }
+            if (System.Threading.Interlocked.Exchange(ref _rssFetchInFlight, 1) != 0) return;
+            _lastRssFetchUtc = DateTime.UtcNow;
+
+            var feedsCopy = new List<RssFeedItem>(_config.RssFeeds);
+            int maxItems = _config.RssMaxItemsPerFeed > 0 ? _config.RssMaxItemsPerFeed : 8;
+            System.Threading.ThreadPool.QueueUserWorkItem(_ => {
+                try {
+                    var fetched = RssFeedService.FetchAll(feedsCopy, maxItems);
+                    if (fetched != null && fetched.Count > 0) {
+                        _rssHeadlines = fetched;
+                        Dispatcher.BeginInvoke(new Action(() => {
+                            if (_isClosingOrClosed) return;
+                            EmergencyAlertRequest curAlert;
+                            lock (_alertLock) { curAlert = _activeAlert; }
+                            if (curAlert == null && _tickerAlertOverlay != null && _tickerAlertOverlay.Visibility != Visibility.Visible) {
+                                _rssHeadlineIndex = 0;
+                                ShowTickerRssVisual(_rssHeadlines[0]);
+                            }
+                        }));
+                    }
+                } catch {
+                } finally {
+                    System.Threading.Interlocked.Exchange(ref _rssFetchInFlight, 0);
+                }
+            });
         }
 
         private void ApplyWeatherToTickerUi() {

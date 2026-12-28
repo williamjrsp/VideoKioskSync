@@ -159,7 +159,7 @@ namespace VideoKioskSync
                 Margin = new Thickness(8, 2, 8, 8)
             });
 
-            string initSettingsSec = initialTab == "tags" ? "tags" : (initialTab == "defaults" || isBatch ? "defaults" : "weather");
+            string initSettingsSec = initialTab == "tags" ? "tags" : (initialTab == "rss" ? "rss" : (initialTab == "defaults" || isBatch ? "defaults" : "weather"));
             Func<string, bool, RadioButton> makeSideNav = (label, isChecked) =>
             {
                 var rb = MakeTabRadio("AlertCenter_SettingsSec", label, isChecked);
@@ -170,9 +170,11 @@ namespace VideoKioskSync
                 return rb;
             };
             var secWeather = makeSideNav("Clima & Cidade", initSettingsSec == "weather");
+            var secRss = makeSideNav("RSS / Notícias", initSettingsSec == "rss");
             var secDefaults = makeSideNav("Mensagem Padrão", initSettingsSec == "defaults");
             var secTags = makeSideNav("Tags de Avisos", initSettingsSec == "tags");
             settingsNavStack.Children.Add(secWeather);
+            settingsNavStack.Children.Add(secRss);
             settingsNavStack.Children.Add(secDefaults);
             settingsNavStack.Children.Add(secTags);
             settingsNavCard.Child = settingsNavStack;
@@ -182,9 +184,11 @@ namespace VideoKioskSync
             var settingsRightScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Padding = new Thickness(0, 0, 4, 0) };
             var settingsRightHost = new Grid();
             var weatherHost = new StackPanel();
+            var rssHost = new StackPanel { Visibility = Visibility.Collapsed };
             var defaultsHost = new StackPanel { Visibility = Visibility.Collapsed };
             var tagsHost = new StackPanel { Visibility = Visibility.Collapsed };
             settingsRightHost.Children.Add(weatherHost);
+            settingsRightHost.Children.Add(rssHost);
             settingsRightHost.Children.Add(defaultsHost);
             settingsRightHost.Children.Add(tagsHost);
             settingsRightScroll.Content = settingsRightHost;
@@ -233,10 +237,12 @@ namespace VideoKioskSync
             Action switchSettingsSection = () =>
             {
                 weatherHost.Visibility = secWeather.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
+                rssHost.Visibility = secRss.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                 defaultsHost.Visibility = secDefaults.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
                 tagsHost.Visibility = secTags.IsChecked == true ? Visibility.Visible : Visibility.Collapsed;
             };
             secWeather.Checked += (s, e) => switchSettingsSection();
+            secRss.Checked += (s, e) => switchSettingsSection();
             secDefaults.Checked += (s, e) => switchSettingsSection();
             secTags.Checked += (s, e) => switchSettingsSection();
 
@@ -1839,6 +1845,321 @@ namespace VideoKioskSync
                 });
             };
 
+            Action renderRssSettings = () =>
+            {
+                rssHost.Children.Clear();
+                var rCard = UiStyles.CreateCard(new Thickness(14, 12, 14, 12), 6);
+                var rStack = new StackPanel();
+                rStack.Children.Add(UiStyles.CreateSectionHeader("RSS / NOTÍCIAS NA FAIXA DE INFORMAÇÕES", UiStyles.IconMonitor, Theme.TextSecondaryBrush));
+                rStack.Children.Add(new TextBlock
+                {
+                    Text = "Exibe manchetes RSS/Atom de forma independente na faixa Mix C (selo verde-petróleo). Sem avisos ativos, as notícias rodam continuamente; avisos urgentes interrompem na hora; informativos e alertas intercalam na proporção abaixo.",
+                    FontSize = 11.5,
+                    Foreground = Theme.TextSecondaryBrush,
+                    TextWrapping = TextWrapping.Wrap,
+                    Margin = new Thickness(0, 6, 0, 12)
+                });
+
+                if (isBatch || api == null)
+                {
+                    rStack.Children.Add(new TextBlock
+                    {
+                        Text = "Abra a Central de Avisos conectada a um Player específico para configurar os feeds RSS dele.",
+                        FontSize = 12,
+                        Foreground = Theme.TextMutedBrush,
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                    rCard.Child = rStack;
+                    rssHost.Children.Add(rCard);
+                    return;
+                }
+
+                var chkRssEnabled = new CheckBox
+                {
+                    Content = "Ativar notícias RSS contínuas na faixa de informações",
+                    IsChecked = false,
+                    Style = UiStyles.CreateNotionCheckBoxStyle(),
+                    Margin = new Thickness(0, 0, 0, 12)
+                };
+                rStack.Children.Add(chkRssEnabled);
+
+                rStack.Children.Add(MakeFieldLabel("INTERVALO DE ATUALIZAÇÃO"));
+                var rIntRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+                var radRss15 = MakeTabRadio("Rss_Interval", "15 min", false);
+                var radRss30 = MakeTabRadio("Rss_Interval", "30 min", true);
+                var radRss60 = MakeTabRadio("Rss_Interval", "60 min", false);
+                rIntRow.Children.Add(radRss15);
+                rIntRow.Children.Add(radRss30);
+                rIntRow.Children.Add(radRss60);
+                rStack.Children.Add(rIntRow);
+
+                rStack.Children.Add(MakeFieldLabel("MANCHETES POR FEED"));
+                var rMaxRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 10) };
+                var radMax5 = MakeTabRadio("Rss_Max", "5", false);
+                var radMax8 = MakeTabRadio("Rss_Max", "8", true);
+                var radMax10 = MakeTabRadio("Rss_Max", "10", false);
+                rMaxRow.Children.Add(radMax5);
+                rMaxRow.Children.Add(radMax8);
+                rMaxRow.Children.Add(radMax10);
+                rStack.Children.Add(rMaxRow);
+
+                var interleaveGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+                interleaveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                interleaveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(16) });
+                interleaveGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+
+                var alertPassStack = new StackPanel();
+                alertPassStack.Children.Add(MakeFieldLabel("PASSAGENS DO AVISO / CICLO"));
+                var rAlertPassRow = new StackPanel { Orientation = Orientation.Horizontal };
+                var radPass1 = MakeTabRadio("Rss_AlertPass", "1×", true);
+                var radPass2 = MakeTabRadio("Rss_AlertPass", "2×", false);
+                var radPass3 = MakeTabRadio("Rss_AlertPass", "3×", false);
+                rAlertPassRow.Children.Add(radPass1);
+                rAlertPassRow.Children.Add(radPass2);
+                rAlertPassRow.Children.Add(radPass3);
+                alertPassStack.Children.Add(rAlertPassRow);
+                Grid.SetColumn(alertPassStack, 0);
+                interleaveGrid.Children.Add(alertPassStack);
+
+                var rssCycleStack = new StackPanel();
+                rssCycleStack.Children.Add(MakeFieldLabel("MANCHETES RSS / CICLO"));
+                var rCycleRow = new StackPanel { Orientation = Orientation.Horizontal };
+                var radCycle1 = MakeTabRadio("Rss_Cycle", "1", false);
+                var radCycle2 = MakeTabRadio("Rss_Cycle", "2", false);
+                var radCycle3 = MakeTabRadio("Rss_Cycle", "3", true);
+                var radCycle5 = MakeTabRadio("Rss_Cycle", "5", false);
+                rCycleRow.Children.Add(radCycle1);
+                rCycleRow.Children.Add(radCycle2);
+                rCycleRow.Children.Add(radCycle3);
+                rCycleRow.Children.Add(radCycle5);
+                rssCycleStack.Children.Add(rCycleRow);
+                Grid.SetColumn(rssCycleStack, 2);
+                interleaveGrid.Children.Add(rssCycleStack);
+
+                rStack.Children.Add(interleaveGrid);
+
+                rStack.Children.Add(MakeFieldLabel("FEEDS PARA ESTE PLAYER (CLIQUE PARA ATIVAR/DESATIVAR)"));
+                var activeFeedUrls = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var pillsWrap = new WrapPanel { Margin = new Thickness(0, 4, 0, 12) };
+                rStack.Children.Add(pillsWrap);
+
+                Action rebuildFeedPills = null;
+                rebuildFeedPills = () =>
+                {
+                    pillsWrap.Children.Clear();
+                    var libFeeds = AlertLibraryStore.ListRssFeeds();
+                    if (libFeeds.Count == 0)
+                    {
+                        pillsWrap.Children.Add(new TextBlock
+                        {
+                            Text = "Nenhum feed cadastrado. Adicione abaixo.",
+                            FontSize = 11.5,
+                            Foreground = Theme.TextMutedBrush
+                        });
+                        return;
+                    }
+                    for (int i = 0; i < libFeeds.Count; i++)
+                    {
+                        var feed = libFeeds[i];
+                        bool isActive = activeFeedUrls.Contains(feed.Url);
+                        var pillBorder = new Border
+                        {
+                            CornerRadius = new CornerRadius(12),
+                            Padding = new Thickness(10, 5, 6, 5),
+                            Margin = new Thickness(0, 0, 6, 6),
+                            Cursor = System.Windows.Input.Cursors.Hand,
+                            BorderThickness = new Thickness(1),
+                            Background = isActive
+                                ? new SolidColorBrush(Color.FromRgb(15, 118, 110)) // #0F766E
+                                : Theme.PanelAltBrush,
+                            BorderBrush = isActive
+                                ? new SolidColorBrush(Color.FromRgb(20, 184, 166))
+                                : Theme.BorderBrush,
+                            ToolTip = feed.Url
+                        };
+                        var pillRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                        var pillLbl = new TextBlock
+                        {
+                            Text = feed.Name,
+                            FontSize = 11.5,
+                            FontWeight = isActive ? FontWeights.SemiBold : FontWeights.Normal,
+                            Foreground = isActive ? Brushes.White : Theme.TextSecondaryBrush,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(0, 0, 6, 0)
+                        };
+                        pillRow.Children.Add(pillLbl);
+
+                        var btnDel = new TextBlock
+                        {
+                            Text = "✕",
+                            FontSize = 10,
+                            Foreground = isActive ? new SolidColorBrush(Color.FromRgb(204, 251, 241)) : Theme.TextMutedBrush,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Padding = new Thickness(3, 0, 3, 0),
+                            Cursor = System.Windows.Input.Cursors.Hand,
+                            ToolTip = "Remover feed da biblioteca"
+                        };
+                        string capturedUrl = feed.Url;
+                        btnDel.MouseLeftButtonDown += (s, ev) =>
+                        {
+                            ev.Handled = true;
+                            AlertLibraryStore.RemoveRssFeed(capturedUrl);
+                            activeFeedUrls.Remove(capturedUrl);
+                            rebuildFeedPills();
+                        };
+                        pillRow.Children.Add(btnDel);
+                        pillBorder.Child = pillRow;
+                        pillBorder.MouseLeftButtonDown += (s, ev) =>
+                        {
+                            if (activeFeedUrls.Contains(capturedUrl)) activeFeedUrls.Remove(capturedUrl);
+                            else activeFeedUrls.Add(capturedUrl);
+                            rebuildFeedPills();
+                        };
+                        pillsWrap.Children.Add(pillBorder);
+                    }
+                };
+
+                rStack.Children.Add(MakeFieldLabel("ADICIONAR NOVO FEED RSS / ATOM À BIBLIOTECA"));
+                var addGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+                addGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(130) });
+                addGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                addGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                addGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                addGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                var txtRssName = new TextBox
+                {
+                    Height = 30,
+                    Style = UiStyles.CreateModernTextBoxStyle(),
+                    ToolTip = "Nome curto exibido no selo da faixa (ex.: G1, UOL, CNN)"
+                };
+                Grid.SetColumn(txtRssName, 0);
+                addGrid.Children.Add(txtRssName);
+
+                var txtRssUrl = new TextBox
+                {
+                    Height = 30,
+                    Style = UiStyles.CreateModernTextBoxStyle(),
+                    ToolTip = "URL completa do feed RSS ou Atom (http:// ou https://)"
+                };
+                Grid.SetColumn(txtRssUrl, 2);
+                addGrid.Children.Add(txtRssUrl);
+
+                var btnAddFeed = UiStyles.CreateGhostButton("+ Adicionar Feed", 30);
+                btnAddFeed.Click += (s, e) =>
+                {
+                    string n = (txtRssName.Text ?? string.Empty).Trim();
+                    string u = (txtRssUrl.Text ?? string.Empty).Trim();
+                    if (u.Length == 0 || (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        lblStatus.Text = "Informe uma URL RSS/Atom válida (http:// ou https://).";
+                        return;
+                    }
+                    if (n.Length == 0) n = "NOTÍCIAS";
+                    AlertLibraryStore.AddOrUpdateRssFeed(n, u);
+                    activeFeedUrls.Add(u);
+                    txtRssName.Text = string.Empty;
+                    txtRssUrl.Text = string.Empty;
+                    rebuildFeedPills();
+                    lblStatus.Text = string.Format("Feed \"{0}\" adicionado. Clique em Salvar RSS no Player.", n);
+                };
+                Grid.SetColumn(btnAddFeed, 4);
+                addGrid.Children.Add(btnAddFeed);
+                rStack.Children.Add(addGrid);
+
+                var btnSaveRss = UiStyles.CreatePrimaryButton("Salvar RSS no Player", 30);
+                btnSaveRss.HorizontalAlignment = HorizontalAlignment.Left;
+                btnSaveRss.MinWidth = 175;
+                btnSaveRss.Click += async (s, e) =>
+                {
+                    var libFeeds = AlertLibraryStore.ListRssFeeds();
+                    var selectedFeeds = new List<RssFeedItem>();
+                    for (int i = 0; i < libFeeds.Count; i++)
+                    {
+                        var f = libFeeds[i];
+                        if (activeFeedUrls.Contains(f.Url))
+                        {
+                            selectedFeeds.Add(new RssFeedItem { Name = f.Name, Url = f.Url, Enabled = true });
+                        }
+                    }
+                    var req = new RssConfigRequest
+                    {
+                        RssEnabled = chkRssEnabled.IsChecked == true,
+                        RssRefreshMinutes = radRss15.IsChecked == true ? 15 : (radRss60.IsChecked == true ? 60 : 30),
+                        RssMaxItemsPerFeed = radMax5.IsChecked == true ? 5 : (radMax10.IsChecked == true ? 10 : 8),
+                        RssAlertPasses = radPass2.IsChecked == true ? 2 : (radPass3.IsChecked == true ? 3 : 1),
+                        RssHeadlinesPerCycle = radCycle1.IsChecked == true ? 1 : (radCycle2.IsChecked == true ? 2 : (radCycle5.IsChecked == true ? 5 : 3)),
+                        RssFeeds = selectedFeeds
+                    };
+                    btnSaveRss.IsEnabled = false;
+                    lblStatus.Text = "Salvando RSS no Player...";
+                    string rErr = null;
+                    bool ok = await Task.Run(() => api.SetRssConfig(req, out rErr));
+                    if (isClosed) return;
+                    btnSaveRss.IsEnabled = true;
+                    if (ok)
+                    {
+                        lblStatus.Text = string.Format("RSS salvo no Player ({0} feed(s) ativo(s)).", selectedFeeds.Count);
+                        if (onNotify != null) onNotify("Configuração de RSS atualizada no Player.", false, true);
+                    }
+                    else
+                    {
+                        lblStatus.Text = rErr ?? "Falha ao salvar RSS no Player.";
+                    }
+                };
+                rStack.Children.Add(btnSaveRss);
+
+                rCard.Child = rStack;
+                rssHost.Children.Add(rCard);
+                rebuildFeedPills();
+
+                Task.Run(() =>
+                {
+                    TotemConfigResponse cfg;
+                    string gErr;
+                    if (api.GetTotemConfig(out cfg, out gErr) && cfg != null)
+                    {
+                        dlg.Dispatcher.BeginInvoke(new Action(() =>
+                        {
+                            if (isClosed) return;
+                            chkRssEnabled.IsChecked = cfg.RssEnabled;
+                            int rMin = cfg.RssRefreshMinutes;
+                            radRss15.IsChecked = rMin > 0 && rMin <= 15;
+                            radRss60.IsChecked = rMin >= 60;
+                            radRss30.IsChecked = !(radRss15.IsChecked == true) && !(radRss60.IsChecked == true);
+                            int rMax = cfg.RssMaxItemsPerFeed;
+                            radMax5.IsChecked = rMax > 0 && rMax <= 5;
+                            radMax10.IsChecked = rMax >= 10;
+                            radMax8.IsChecked = !(radMax5.IsChecked == true) && !(radMax10.IsChecked == true);
+                            int rPasses = cfg.RssAlertPasses;
+                            radPass2.IsChecked = rPasses == 2;
+                            radPass3.IsChecked = rPasses >= 3;
+                            radPass1.IsChecked = !(radPass2.IsChecked == true) && !(radPass3.IsChecked == true);
+                            int rCycle = cfg.RssHeadlinesPerCycle;
+                            radCycle1.IsChecked = rCycle == 1;
+                            radCycle2.IsChecked = rCycle == 2;
+                            radCycle5.IsChecked = rCycle >= 5;
+                            radCycle3.IsChecked = !(radCycle1.IsChecked == true) && !(radCycle2.IsChecked == true) && !(radCycle5.IsChecked == true);
+
+                            activeFeedUrls.Clear();
+                            if (cfg.RssFeeds != null)
+                            {
+                                for (int i = 0; i < cfg.RssFeeds.Count; i++)
+                                {
+                                    var pf = cfg.RssFeeds[i];
+                                    if (pf != null && pf.Enabled && !string.IsNullOrWhiteSpace(pf.Url))
+                                    {
+                                        activeFeedUrls.Add(pf.Url.Trim());
+                                        AlertLibraryStore.AddOrUpdateRssFeed(pf.Name, pf.Url);
+                                    }
+                                }
+                            }
+                            rebuildFeedPills();
+                        }));
+                    }
+                });
+            };
+
             loadFromPlayerAsync = async () =>
             {
                 if (isClosed || isBatch || api == null) return;
@@ -1878,6 +2199,7 @@ namespace VideoKioskSync
                 renderTags();
                 renderDefaults();
                 renderWeatherSettings();
+                renderRssSettings();
                 if (!isBatch) loadFromPlayerAsync();
             };
 

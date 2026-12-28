@@ -44,6 +44,12 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
     @Volatile var weatherLon: Double = 0.0
     @Volatile var weatherRefreshMinutes: Int = 30
     @Volatile var tickerSpeed: String = "normal" // "slow", "normal", "fast"
+    @Volatile var rssEnabled: Boolean = false
+    @Volatile var rssRefreshMinutes: Int = 30
+    @Volatile var rssMaxItemsPerFeed: Int = 8
+    @Volatile var rssAlertPasses: Int = 1
+    @Volatile var rssHeadlinesPerCycle: Int = 3
+    @Volatile var rssFeeds: List<com.wjr.videokiosksync.playertv.core.RssFeedItem> = emptyList()
     @Volatile var runtimeHttpPort: Int = 0
     @Volatile var runtimeCertFingerprint: String = ""
 
@@ -192,6 +198,12 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                 tickerSpeed = optNonNullString(obj, "TickerSpeed", "normal").lowercase().let {
                     if (it == "slow" || it == "fast") it else "normal"
                 }
+                rssEnabled = obj.optBoolean("RssEnabled", false)
+                rssRefreshMinutes = obj.optInt("RssRefreshMinutes", 30).coerceIn(15, 180)
+                rssMaxItemsPerFeed = obj.optInt("RssMaxItemsPerFeed", 8).coerceIn(1, 20)
+                rssAlertPasses = obj.optInt("RssAlertPasses", 1).coerceIn(1, 10)
+                rssHeadlinesPerCycle = obj.optInt("RssHeadlinesPerCycle", 3).coerceIn(1, 10)
+                rssFeeds = com.wjr.videokiosksync.playertv.core.RssFeedItem.listFromJsonArray(obj.optJSONArray("RssFeeds"))
             } catch (_: Exception) {
                 save()
             }
@@ -235,6 +247,12 @@ class PlayerConfig(private val baseDir: File, private val defaultMediaDir: File)
                     put("WeatherLon", weatherLon)
                     put("WeatherRefreshMinutes", weatherRefreshMinutes)
                     put("TickerSpeed", tickerSpeed)
+                    put("RssEnabled", rssEnabled)
+                    put("RssRefreshMinutes", rssRefreshMinutes)
+                    put("RssMaxItemsPerFeed", rssMaxItemsPerFeed)
+                    put("RssAlertPasses", rssAlertPasses)
+                    put("RssHeadlinesPerCycle", rssHeadlinesPerCycle)
+                    put("RssFeeds", JSONArray().apply { rssFeeds.forEach { put(it.toJson()) } })
                 }
                 writeAtomic(settingsFile, obj.toString(2))
             } catch (_: Exception) {
