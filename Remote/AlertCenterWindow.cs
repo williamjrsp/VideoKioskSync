@@ -2099,22 +2099,33 @@ namespace VideoKioskSync
                 rStack.Children.Add(addGrid);
 
                 rStack.Children.Add(MakeFieldLabel("ATALHOS RÁPIDOS (GOOGLE NOTÍCIAS RSS)"));
-                var shortcutWrap = new WrapPanel { Margin = new Thickness(0, 2, 0, 12) };
-                var presets = new[]
+                var shortcutWrap = new WrapPanel { Margin = new Thickness(0, 2, 0, 8) };
+                var presetList = new List<KeyValuePair<string, string>>();
+                string playerCity = (activeEntry != null && !string.IsNullOrWhiteSpace(activeEntry.CityName)) ? activeEntry.CityName.Trim() : string.Empty;
+                if (playerCity.Length > 0)
                 {
-                    new { Label = "Brasil", Url = "https://news.google.com/rss?hl=pt-BR&gl=BR&ceid=BR:pt-419" },
-                    new { Label = "Tecnologia", Url = RssFeedService.BuildGoogleNewsSearchUrl("Tecnologia") },
-                    new { Label = "Negócios", Url = RssFeedService.BuildGoogleNewsSearchUrl("Negócios") },
-                    new { Label = "Esportes", Url = RssFeedService.BuildGoogleNewsSearchUrl("Esportes") }
-                };
-                foreach (var p in presets)
+                    presetList.Add(new KeyValuePair<string, string>("Local: " + playerCity, RssFeedService.BuildGoogleNewsSearchUrl(playerCity)));
+                }
+                presetList.Add(new KeyValuePair<string, string>("Brasil", "https://news.google.com/rss?hl=pt-BR&gl=BR&ceid=BR:pt-419"));
+                presetList.Add(new KeyValuePair<string, string>("Mundo", RssFeedService.BuildGoogleNewsSearchUrl("Mundo")));
+                presetList.Add(new KeyValuePair<string, string>("Economia", RssFeedService.BuildGoogleNewsSearchUrl("Economia")));
+                presetList.Add(new KeyValuePair<string, string>("Negócios", RssFeedService.BuildGoogleNewsSearchUrl("Negócios")));
+                presetList.Add(new KeyValuePair<string, string>("Tecnologia", RssFeedService.BuildGoogleNewsSearchUrl("Tecnologia")));
+                presetList.Add(new KeyValuePair<string, string>("Esportes", RssFeedService.BuildGoogleNewsSearchUrl("Esportes")));
+                presetList.Add(new KeyValuePair<string, string>("Saúde", RssFeedService.BuildGoogleNewsSearchUrl("Saúde")));
+                presetList.Add(new KeyValuePair<string, string>("Ciência", RssFeedService.BuildGoogleNewsSearchUrl("Ciência")));
+                presetList.Add(new KeyValuePair<string, string>("Entretenimento", RssFeedService.BuildGoogleNewsSearchUrl("Entretenimento")));
+                presetList.Add(new KeyValuePair<string, string>("Trânsito", RssFeedService.BuildGoogleNewsSearchUrl("Trânsito")));
+                foreach (var p in presetList)
                 {
-                    var chip = UiStyles.CreateGhostButton("+ " + p.Label, 24);
+                    var chip = p.Key.StartsWith("Local: ")
+                        ? UiStyles.CreatePrimaryButton("+ " + p.Key, 24)
+                        : UiStyles.CreateGhostButton("+ " + p.Key, 24);
                     chip.FontSize = 11;
                     chip.Margin = new Thickness(0, 0, 6, 4);
-                    chip.ToolTip = "Validar e adicionar feed Google Notícias: " + p.Label;
-                    string pLabel = p.Label;
-                    string pUrl = p.Url;
+                    chip.ToolTip = "Validar e adicionar feed Google Notícias: " + p.Key;
+                    string pLabel = p.Key.StartsWith("Local: ") ? playerCity : p.Key;
+                    string pUrl = p.Value;
                     chip.Click += async (s, e) =>
                     {
                         txtRssName.Text = pLabel;
@@ -2124,6 +2135,45 @@ namespace VideoKioskSync
                     shortcutWrap.Children.Add(chip);
                 }
                 rStack.Children.Add(shortcutWrap);
+
+                var quickTopicGrid = new Grid { Margin = new Thickness(0, 0, 0, 12) };
+                quickTopicGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                quickTopicGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(8) });
+                quickTopicGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                var txtQuickTopic = new TextBox
+                {
+                    Height = 28,
+                    Style = UiStyles.CreateModernTextBoxStyle(),
+                    ToolTip = "Digite uma cidade ou tema (ex.: Campinas, Logística, Ferrovia) para gerar um feed RSS local do Google Notícias"
+                };
+                Grid.SetColumn(txtQuickTopic, 0);
+                quickTopicGrid.Children.Add(txtQuickTopic);
+                var btnQuickTopic = UiStyles.CreateGhostButton("+ Criar RSS por Cidade/Tema", 28);
+                btnQuickTopic.FontSize = 11;
+                Action submitQuickTopic = async () =>
+                {
+                    string topic = (txtQuickTopic.Text ?? string.Empty).Trim();
+                    if (topic.Length < 2)
+                    {
+                        lblStatus.Text = "Digite ao menos 2 letras para buscar notícias locais ou tema.";
+                        return;
+                    }
+                    string url = RssFeedService.BuildGoogleNewsSearchUrl(topic);
+                    txtQuickTopic.Text = string.Empty;
+                    await validateAndAddFeedAsync(topic, url);
+                };
+                btnQuickTopic.Click += (s, e) => submitQuickTopic();
+                txtQuickTopic.KeyDown += (s, e) =>
+                {
+                    if (e.Key == System.Windows.Input.Key.Enter)
+                    {
+                        e.Handled = true;
+                        submitQuickTopic();
+                    }
+                };
+                Grid.SetColumn(btnQuickTopic, 2);
+                quickTopicGrid.Children.Add(btnQuickTopic);
+                rStack.Children.Add(quickTopicGrid);
 
                 var saveBtnRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 var btnSaveRss = UiStyles.CreatePrimaryButton("Salvar RSS no Player", 30);
