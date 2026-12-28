@@ -7914,7 +7914,7 @@ namespace VideoKioskSync.Client
                                 Cursor = System.Windows.Input.Cursors.Hand,
                                 VerticalAlignment = VerticalAlignment.Center,
                                 Focusable = true,
-                                ToolTip = string.Format("Conectado ({0}) — Clique para desconectar", entry.LastKnownIp),
+                                ToolTip = "Desconectar",
                                 Style = UiStyles.CreateModernButtonStyle(
                                     Theme.SuccessTint,
                                     Theme.DangerTint,
