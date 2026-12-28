@@ -577,10 +577,24 @@ namespace VideoKioskSync
                 for (int i = 0; i < allTags.Count; i++)
                 {
                     string t = allTags[i];
-                    var chk = new CheckBox { Content = t, IsChecked = sendSelectedTags.Contains(t), Style = UiStyles.CreateNotionCheckBoxStyle(), Margin = new Thickness(0, 0, 8, 4), FontSize = 11, Foreground = Theme.TextPrimary };
-                    chk.Checked += (s, e) => sendSelectedTags.Add(t);
-                    chk.Unchecked += (s, e) => sendSelectedTags.Remove(t);
-                    sendTagsWrap.Children.Add(chk);
+                    bool isSelected = sendSelectedTags.Contains(t);
+                    var pill = isSelected
+                        ? UiStyles.CreatePrimaryButton(t, 24, UiStyles.IconTag)
+                        : UiStyles.CreateGhostButton(t, 24, UiStyles.IconTag);
+                    pill.FontSize = 11;
+                    pill.Padding = new Thickness(8, 0, 8, 0);
+                    pill.Margin = new Thickness(0, 0, 6, 5);
+                    pill.ToolTip = isSelected ? "Clique para remover esta tag" : "Clique para ativar esta tag";
+                    string captured = t;
+                    pill.Click += (s, e) =>
+                    {
+                        if (!sendSelectedTags.Remove(captured))
+                        {
+                            sendSelectedTags.Add(captured);
+                        }
+                        rebuildSendTags();
+                    };
+                    sendTagsWrap.Children.Add(pill);
                 }
             };
 
