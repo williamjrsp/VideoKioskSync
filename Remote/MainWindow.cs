@@ -7365,6 +7365,36 @@ namespace VideoKioskSync.Client
 
                     var groupEntry = entry;
                     var entryTags = ClientConfig.ParseGroupTags(entry.GroupName);
+                    if (entryTags.Count == 0)
+                    {
+                        var addTagBtn = new Button
+                        {
+                            Height = 20,
+                            Width = 20,
+                            Padding = new Thickness(0),
+                            Margin = new Thickness(4, 0, 0, 0),
+                            Opacity = 0.55,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Cursor = Cursors.Hand,
+                            Focusable = true,
+                            ToolTip = "Sem tag — Clique para adicionar tags ou cidade",
+                            Content = UiStyles.CreateVectorIcon(UiStyles.IconTag, Theme.TextMutedBrush, 10.0, 1.7, false),
+                            Style = UiStyles.CreateModernButtonStyle(
+                                Theme.Neutral,
+                                Theme.NeutralHover,
+                                Theme.NeutralPressed,
+                                Theme.TextSecondary,
+                                4,
+                                new Thickness(0),
+                                Theme.Border)
+                        };
+                        addTagBtn.Click += (gs, ge) =>
+                        {
+                            ge.Handled = true;
+                            ShowChangeTotemGroupDialog(groupEntry);
+                        };
+                        badgesPanel.Children.Add(addTagBtn);
+                    }
                     string allTagsText = string.Join(", ", entryTags.ToArray());
                     int maxInlineTags = 3;
                     int inlineCount = entryTags.Count > maxInlineTags ? maxInlineTags : entryTags.Count;
@@ -9470,7 +9500,7 @@ namespace VideoKioskSync.Client
                 {
                     selectedWrap.Children.Add(new TextBlock
                     {
-                        Text = "Nenhuma selecionada (será salvo como \"Geral\").",
+                        Text = "Nenhuma tag selecionada (player ficará sem tag).",
                         FontSize = 11,
                         Foreground = Theme.TextMutedBrush,
                         VerticalAlignment = VerticalAlignment.Center
@@ -9489,6 +9519,21 @@ namespace VideoKioskSync.Client
                         selBtn.Click += (ss, se) => toggleTag(captured);
                         selectedWrap.Children.Add(selBtn);
                     }
+                    var btnClearAllTags = UiStyles.CreateDangerButton("Limpar todas", 24);
+                    btnClearAllTags.FontSize = 10.5;
+                    btnClearAllTags.Padding = new Thickness(7, 0, 7, 0);
+                    btnClearAllTags.Margin = new Thickness(0, 0, 0, 4);
+                    btnClearAllTags.ToolTip = "Remover todas as tags deste player";
+                    btnClearAllTags.Click += (cs, ce) =>
+                    {
+                        selectedTags.Clear();
+                        selectedCity = string.Empty;
+                        suppressCitySearch = true;
+                        try { txtCitySearch.Text = string.Empty; } finally { suppressCitySearch = false; }
+                        showLimitWarn(string.Empty);
+                        rebuildTagUi();
+                    };
+                    selectedWrap.Children.Add(btnClearAllTags);
                 }
 
                 pillsWrap.Children.Clear();

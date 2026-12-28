@@ -293,7 +293,6 @@ namespace VideoKioskSync {
         public static List<string> ParseGroupTags(string rawGroupName) {
             var result = new List<string>();
             if (string.IsNullOrWhiteSpace(rawGroupName)) {
-                result.Add("Geral");
                 return result;
             }
             var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -304,7 +303,6 @@ namespace VideoKioskSync {
                     result.Add(clean);
                 }
             }
-            if (result.Count == 0) result.Add("Geral");
             return result;
         }
 
@@ -320,7 +318,7 @@ namespace VideoKioskSync {
                     }
                 }
             }
-            return result.Count == 0 ? "Geral" : string.Join(", ", result.ToArray());
+            return result.Count == 0 ? string.Empty : string.Join(", ", result.ToArray());
         }
 
         private static string NormalizeGroupName(string groupName) {
@@ -348,7 +346,7 @@ namespace VideoKioskSync {
                     HttpPort = HttpPort > 0 ? HttpPort : AppInfo.DefaultHttpPort,
                     AuthToken = AuthToken,
                     LastConnected = DateTime.Now.ToString("dd/MM/yyyy HH:mm"),
-                    GroupName = "Geral"
+                    GroupName = string.Empty
                 });
             }
         }
