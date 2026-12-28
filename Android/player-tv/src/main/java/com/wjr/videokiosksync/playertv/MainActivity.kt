@@ -1273,6 +1273,13 @@ class MainActivity : ComponentActivity(), PlayerController {
         }
     }
 
+    override fun checkGithubUpdateNow() {
+        mainHandler.post {
+            bringToForeground()
+            checkGithubUpdatesAsync(userInitiated = true)
+        }
+    }
+
     private fun refreshRssIfDue(force: Boolean) {
         if (!::config.isInitialized || !config.rssEnabled || config.rssFeeds.isEmpty()) {
             if (rssHeadlinesState.isNotEmpty()) mainHandler.post { rssHeadlinesState = emptyList() }

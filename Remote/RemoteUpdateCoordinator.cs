@@ -356,98 +356,144 @@ namespace VideoKioskSync.Client
                 return;
             }
 
-            string exePath = (!string.IsNullOrEmpty(preselectedExePath) && File.Exists(preselectedExePath))
+            bool allAndroidTv = !string.IsNullOrEmpty(preselectedExePath) &&
+                preselectedExePath.EndsWith(".apk", StringComparison.OrdinalIgnoreCase);
+
+            string localExePath = (!string.IsNullOrEmpty(preselectedExePath) && File.Exists(preselectedExePath))
                 ? preselectedExePath
                 : null;
-            if (string.IsNullOrEmpty(exePath))
+            if (string.IsNullOrEmpty(localExePath))
             {
                 string cachedPlayerPath = Path.Combine(Path.Combine(ClientConfig.GetConfigDirectory(), "updates"), Path.Combine("player_cache", "VideoKioskSyncPlayer.exe"));
-                if (File.Exists(cachedPlayerPath))
-                {
-                    exePath = cachedPlayerPath;
-                }
+                if (File.Exists(cachedPlayerPath)) localExePath = cachedPlayerPath;
             }
-            if (string.IsNullOrEmpty(exePath))
+            if (string.IsNullOrEmpty(localExePath))
             {
                 string defaultExePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VideoKioskSyncPlayer.exe");
                 if (!File.Exists(defaultExePath)) defaultExePath = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "VideoKioskSync Player.exe");
-                if (File.Exists(defaultExePath))
-                {
-                    exePath = defaultExePath;
-                }
-            }
-            if (string.IsNullOrEmpty(exePath))
-            {
-                var ofd = new Microsoft.Win32.OpenFileDialog
-                {
-                    Title = "Selecionar pacote de atualização (EXE ou APK)",
-                    Filter = "Pacotes VKS Player (*.exe;*.apk)|*.exe;*.apk|Executável Windows (*.exe)|*.exe|Pacote Android TV (*.apk)|*.apk",
-                    Multiselect = false
-                };
-                if (ofd.ShowDialog(owner) != true || string.IsNullOrEmpty(ofd.FileName) || !File.Exists(ofd.FileName))
-                {
-                    return;
-                }
-                exePath = ofd.FileName;
+                if (File.Exists(defaultExePath)) localExePath = defaultExePath;
             }
 
-            string pkgVersion = AppInfo.Version;
-            if (exePath.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
+            string localVersion = DetectPackageVersion(localExePath);
+            string chosenSource;   // "local" | "github"
+            string chosenDelivery; // "lan" | "direct"
+            string selectedLocalPath;
+            GitHubReleaseInfo selectedGithubInfo;
+            if (!ShowUpdateSourceModal(
+                owner,
+                targets.Count,
+                allAndroidTv,
+                localExePath,
+                localVersion,
+                out chosenSource,
+                out chosenDelivery,
+                out selectedLocalPath,
+                out selectedGithubInfo))
             {
-                string fileName = Path.GetFileNameWithoutExtension(exePath);
-                var m = System.Text.RegularExpressions.Regex.Match(fileName, @"v?(\d+\.\d+(?:\.\d+)*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                pkgVersion = m.Success ? m.Groups[1].Value : "update";
+                return;
+            }
+
+            // Modo: cada player baixa direto do GitHub
+            if (chosenSource == "github" && chosenDelivery == "direct")
+            {
+                await RunDirectGithubCheckAsync(
+                    owner,
+                    targets,
+                    activeApiSnapshot,
+                    isObserverSnapshot,
+                    configSnapshot,
+                    isActiveTotemFn,
+                    getStatusKeyFn,
+                    clearUploadStatesFn,
+                    setStatusBadgeFn,
+                    refreshTotemsUiFn,
+                    showAlertFn,
+                    isClosingFn);
+                return;
+            }
+
+            string exePath = selectedLocalPath;
+            string pkgVersion = DetectPackageVersion(exePath);
+            string sha256Hex = null;
+            string signatureBase64 = null;
+
+            if (chosenSource == "github")
+            {
+                if (selectedGithubInfo == null)
+                {
+                    showAlertFn("Nenhuma release do GitHub carregada.", true, false);
+                    return;
+                }
+                string assetUrl = allAndroidTv ? selectedGithubInfo.AndroidTvApkApiUrl : selectedGithubInfo.PlayerExeApiUrl;
+                string assetSha = allAndroidTv ? selectedGithubInfo.AndroidTvSha256 : selectedGithubInfo.PlayerSha256;
+                string assetSig = allAndroidTv ? selectedGithubInfo.AndroidTvSignature : selectedGithubInfo.PlayerSignature;
+                string assetVer = allAndroidTv ? selectedGithubInfo.AndroidTvVersion : selectedGithubInfo.Version;
+                string assetName = allAndroidTv
+                    ? (!string.IsNullOrWhiteSpace(selectedGithubInfo.AndroidTvFile) ? Path.GetFileName(selectedGithubInfo.AndroidTvFile) : ("VKS-TV-v" + assetVer + ".apk"))
+                    : "VideoKioskSyncPlayer.exe";
+
+                if (string.IsNullOrWhiteSpace(assetUrl))
+                {
+                    showAlertFn("A release mais recente no GitHub não contém pacote compatível para este tipo de player.", true, false);
+                    return;
+                }
+
+                string cacheDir = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    Path.Combine("VideoKioskSync", "ota-cache"));
+                showAlertFn(string.Format("Baixando v{0} do GitHub para cache local...", assetVer), false, true);
+
+                string stagedPath = null;
+                string dlErr = null;
+                bool dlOk = await Task.Run(() => SharedGitHubUpdateService.DownloadAndVerifyAsset(
+                    cacheDir,
+                    "VKS-Remote/" + AppInfo.Version,
+                    assetUrl,
+                    assetSha,
+                    assetSig,
+                    assetName,
+                    out stagedPath,
+                    out dlErr));
+                if (!dlOk || string.IsNullOrEmpty(stagedPath))
+                {
+                    showAlertFn(dlErr ?? "Falha ao baixar atualização do GitHub.", true, false);
+                    return;
+                }
+
+                exePath = stagedPath;
+                pkgVersion = !string.IsNullOrWhiteSpace(assetVer) ? assetVer : DetectPackageVersion(stagedPath);
+                sha256Hex = (assetSha ?? string.Empty).Trim().ToLowerInvariant();
+                signatureBase64 = (assetSig ?? string.Empty).Trim();
             }
             else
             {
+                if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath))
+                {
+                    showAlertFn("Nenhum arquivo local de atualização selecionado.", true, false);
+                    return;
+                }
                 try
                 {
-                    var fvi = FileVersionInfo.GetVersionInfo(exePath);
-                    if (!string.IsNullOrEmpty(fvi.ProductVersion))
-                    {
-                        pkgVersion = fvi.ProductVersion.Trim();
-                    }
-                    else if (!string.IsNullOrEmpty(fvi.FileVersion))
-                    {
-                        pkgVersion = fvi.FileVersion.Trim();
-                    }
+                    sha256Hex = await Task.Run(() => ComputeFileSha256Hex(exePath));
                 }
-                catch { }
-            }
-
-            string confirmMsg = string.Format(
-                "Deseja atualizar {0} VKS Player(s) agora?\n\nArquivo: {1}\nVersão do pacote: {2}\n\nSe o Player estiver em reprodução ou modo de espera, ele exibirá \"Recebendo atualização...\" e retornará automaticamente ao mesmo estado após reiniciar.",
-                targets.Count,
-                Path.GetFileName(exePath),
-                pkgVersion);
-            if (UiStyles.ShowThemedMessage(owner, confirmMsg, "Atualização Remota do VKS Player", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-            {
-                return;
-            }
-
-            string sha256Hex;
-            try
-            {
-                sha256Hex = await Task.Run(() => ComputeFileSha256Hex(exePath));
-            }
-            catch (Exception ex)
-            {
-                showAlertFn("Erro ao ler executável de atualização: " + ex.Message, true, false);
-                return;
-            }
-
-            string signatureBase64 = await Task.Run(() => TryFindSignatureForExe(exePath, sha256Hex));
-            if (string.IsNullOrEmpty(signatureBase64) && !string.IsNullOrEmpty(AppInfo.EffectiveOtaPublicKeyXml))
-            {
-                var warnRes = UiStyles.ShowThemedMessage(
-                    owner,
-                    "Não foi encontrada a assinatura digital OTA (manifest.json) correspondente a este arquivo \"VideoKioskSyncPlayer.exe\".\n\nPlayers atualizados exigem assinatura digital válida e podem rejeitar o pacote (HTTP 403). Deseja tentar enviar mesmo assim (ex.: para atualizar um Player legado)?",
-                    "Assinatura Digital OTA Ausente",
-                    MessageBoxButton.YesNo,
-                    MessageBoxImage.Warning);
-                if (warnRes != MessageBoxResult.Yes)
+                catch (Exception ex)
                 {
+                    showAlertFn("Erro ao ler arquivo de atualização: " + ex.Message, true, false);
                     return;
+                }
+                signatureBase64 = await Task.Run(() => TryFindSignatureForExe(exePath, sha256Hex));
+                if (string.IsNullOrEmpty(signatureBase64) && !string.IsNullOrEmpty(AppInfo.EffectiveOtaPublicKeyXml))
+                {
+                    var warnRes = UiStyles.ShowThemedMessage(
+                        owner,
+                        "Não foi encontrada a assinatura digital OTA (manifest.json) correspondente a este arquivo.\n\nPlayers atualizados exigem assinatura digital válida e podem rejeitar o pacote (HTTP 403). Deseja tentar enviar mesmo assim?",
+                        "Assinatura Digital OTA Ausente",
+                        MessageBoxButton.YesNo,
+                        MessageBoxImage.Warning);
+                    if (warnRes != MessageBoxResult.Yes)
+                    {
+                        return;
+                    }
                 }
             }
 
@@ -732,6 +778,410 @@ namespace VideoKioskSync.Client
                 showAlertFn(string.Format("Atualização finalizada: {0} sucesso(s), {1} falha(s).", okCount, failCount), true, false);
                 UiStyles.ShowThemedMessage(owner, summary, "Resultado da Atualização Remota", MessageBoxButton.OK, MessageBoxImage.Warning);
             }
+        }
+
+        private static string DetectPackageVersion(string filePath)
+        {
+            if (string.IsNullOrEmpty(filePath) || !File.Exists(filePath)) return string.Empty;
+            if (filePath.EndsWith(".apk", StringComparison.OrdinalIgnoreCase))
+            {
+                string fileName = Path.GetFileNameWithoutExtension(filePath);
+                var m = System.Text.RegularExpressions.Regex.Match(fileName, @"v?(\d+\.\d+(?:\.\d+)*)$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                return m.Success ? m.Groups[1].Value : "update";
+            }
+            try
+            {
+                var fvi = FileVersionInfo.GetVersionInfo(filePath);
+                if (!string.IsNullOrEmpty(fvi.ProductVersion)) return fvi.ProductVersion.Trim();
+                if (!string.IsNullOrEmpty(fvi.FileVersion)) return fvi.FileVersion.Trim();
+            }
+            catch { }
+            return AppInfo.Version;
+        }
+
+        private static bool ShowUpdateSourceModal(
+            Window owner,
+            int targetCount,
+            bool allAndroidTv,
+            string initialLocalPath,
+            string initialLocalVersion,
+            out string chosenSource,
+            out string chosenDelivery,
+            out string selectedLocalPath,
+            out GitHubReleaseInfo selectedGithubInfo)
+        {
+            chosenSource = "local";
+            chosenDelivery = "lan";
+            selectedLocalPath = initialLocalPath;
+            selectedGithubInfo = null;
+
+            string currentLocalPath = initialLocalPath;
+            string currentLocalVer = initialLocalVersion;
+            GitHubReleaseInfo loadedGithub = null;
+            bool accepted = false;
+            bool closed = false;
+
+            var dlg = new Window
+            {
+                Title = allAndroidTv ? "Atualizar VKS TV" : "Atualizar VKS Player",
+                Width = 490,
+                SizeToContent = SizeToContent.Height,
+                WindowStartupLocation = owner != null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
+                Owner = owner,
+                ResizeMode = ResizeMode.NoResize,
+                Background = Theme.WindowBg,
+                Foreground = Theme.TextPrimary,
+                Icon = UiStyles.GetAppIcon(),
+                ShowInTaskbar = false
+            };
+            dlg.Closed += (s, e) => { closed = true; };
+            UiStyles.ApplyNotionWindowDefaults(dlg);
+
+            var root = new System.Windows.Controls.StackPanel { Margin = new Thickness(18, 14, 18, 14) };
+            root.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = string.Format("Escolha a origem e o modo de entrega para atualizar {0} player(s):", targetCount),
+                FontSize = 12.5,
+                Foreground = Theme.TextPrimary,
+                TextWrapping = TextWrapping.Wrap,
+                Margin = new Thickness(0, 0, 0, 12)
+            });
+
+            // Origem
+            root.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = "ORIGEM DO PACOTE",
+                FontSize = 10,
+                FontWeight = FontWeights.Bold,
+                Foreground = Theme.TextMutedBrush,
+                Margin = new Thickness(0, 0, 0, 5)
+            });
+
+            var radLocal = new System.Windows.Controls.RadioButton
+            {
+                GroupName = "Ota_Source",
+                Content = "Usar arquivo local (offline / pasta do Remote)",
+                IsChecked = !string.IsNullOrEmpty(currentLocalPath),
+                Foreground = Theme.TextPrimary,
+                FontSize = 12,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            root.Children.Add(radLocal);
+
+            var localInfoRow = new System.Windows.Controls.DockPanel { Margin = new Thickness(20, 0, 0, 8) };
+            var btnBrowse = UiStyles.CreateGhostButton("Procurar...", 24);
+            btnBrowse.FontSize = 10.5;
+            btnBrowse.Padding = new Thickness(8, 0, 8, 0);
+            System.Windows.Controls.DockPanel.SetDock(btnBrowse, System.Windows.Controls.Dock.Right);
+            localInfoRow.Children.Add(btnBrowse);
+
+            var lblLocalInfo = new System.Windows.Controls.TextBlock
+            {
+                Text = !string.IsNullOrEmpty(currentLocalPath)
+                    ? string.Format("{0}  (v{1})", Path.GetFileName(currentLocalPath), currentLocalVer)
+                    : "Nenhum arquivo local encontrado.",
+                FontSize = 11,
+                Foreground = Theme.TextSecondaryBrush,
+                VerticalAlignment = VerticalAlignment.Center,
+                TextTrimming = TextTrimming.CharacterEllipsis
+            };
+            localInfoRow.Children.Add(lblLocalInfo);
+            root.Children.Add(localInfoRow);
+
+            var radGithub = new System.Windows.Controls.RadioButton
+            {
+                GroupName = "Ota_Source",
+                Content = "Buscar no GitHub (Internet — release mais recente)",
+                IsChecked = string.IsNullOrEmpty(currentLocalPath),
+                Foreground = Theme.TextPrimary,
+                FontSize = 12,
+                Margin = new Thickness(0, 2, 0, 4)
+            };
+            root.Children.Add(radGithub);
+
+            var lblGithubInfo = new System.Windows.Controls.TextBlock
+            {
+                Text = "Selecione esta opção para consultar a release mais recente no GitHub.",
+                FontSize = 11,
+                Foreground = Theme.TextSecondaryBrush,
+                Margin = new Thickness(20, 0, 0, 10),
+                TextWrapping = TextWrapping.Wrap
+            };
+            root.Children.Add(lblGithubInfo);
+
+            // Modo de entrega (quando GitHub)
+            var deliveryBox = new System.Windows.Controls.Border
+            {
+                Background = Theme.PanelAltBrush,
+                BorderBrush = Theme.BorderBrush,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(6),
+                Padding = new Thickness(10, 8, 10, 8),
+                Margin = new Thickness(0, 0, 0, 14)
+            };
+            var delStack = new System.Windows.Controls.StackPanel();
+            delStack.Children.Add(new System.Windows.Controls.TextBlock
+            {
+                Text = "COMO ENTREGAR AOS PLAYERS (QUANDO GITHUB)",
+                FontSize = 9.5,
+                FontWeight = FontWeights.Bold,
+                Foreground = Theme.TextMutedBrush,
+                Margin = new Thickness(0, 0, 0, 5)
+            });
+            var radLan = new System.Windows.Controls.RadioButton
+            {
+                GroupName = "Ota_Delivery",
+                Content = "Remote baixa uma vez e envia pela rede LAN (recomendado)",
+                IsChecked = true,
+                Foreground = Theme.TextPrimary,
+                FontSize = 11.5,
+                Margin = new Thickness(0, 0, 0, 4)
+            };
+            var radDirect = new System.Windows.Controls.RadioButton
+            {
+                GroupName = "Ota_Delivery",
+                Content = "Cada player baixa direto da internet (GitHub)",
+                Foreground = Theme.TextPrimary,
+                FontSize = 11.5
+            };
+            delStack.Children.Add(radLan);
+            delStack.Children.Add(radDirect);
+            deliveryBox.Child = delStack;
+            root.Children.Add(deliveryBox);
+
+            // Footer buttons
+            var btnRow = new System.Windows.Controls.StackPanel
+            {
+                Orientation = System.Windows.Controls.Orientation.Horizontal,
+                HorizontalAlignment = HorizontalAlignment.Right
+            };
+            var btnCancel = UiStyles.CreateGhostButton("Cancelar", 28);
+            btnCancel.MinWidth = 84;
+            btnCancel.Margin = new Thickness(0, 0, 8, 0);
+            btnCancel.IsCancel = true;
+            btnCancel.Click += (s, e) => { dlg.DialogResult = false; dlg.Close(); };
+            btnRow.Children.Add(btnCancel);
+
+            var btnConfirm = UiStyles.CreatePrimaryButton("Atualizar Agora", 28, UiStyles.IconUpload);
+            btnConfirm.MinWidth = 130;
+            btnConfirm.IsDefault = true;
+            btnRow.Children.Add(btnConfirm);
+            root.Children.Add(btnRow);
+
+            bool checkingGithub = false;
+            Action updateUiState = () =>
+            {
+                bool useGh = radGithub.IsChecked == true;
+                deliveryBox.IsEnabled = useGh;
+                deliveryBox.Opacity = useGh ? 1.0 : 0.45;
+                btnBrowse.IsEnabled = !useGh;
+                if (!useGh)
+                {
+                    btnConfirm.IsEnabled = !string.IsNullOrEmpty(currentLocalPath) && File.Exists(currentLocalPath);
+                }
+                else
+                {
+                    bool direct = radDirect.IsChecked == true;
+                    btnConfirm.IsEnabled = direct || (!checkingGithub && loadedGithub != null);
+                }
+            };
+
+            Action queryGithub = () =>
+            {
+                if (checkingGithub || loadedGithub != null) return;
+                checkingGithub = true;
+                lblGithubInfo.Text = "Consultando GitHub Releases...";
+                lblGithubInfo.Foreground = Theme.TextMutedBrush;
+                updateUiState();
+                Task.Run(() =>
+                {
+                    GitHubReleaseInfo info;
+                    string err;
+                    bool ok = SharedGitHubUpdateService.CheckLatestRelease("VKS-Remote/" + AppInfo.Version, out info, out err);
+                    dlg.Dispatcher.BeginInvoke(new Action(() =>
+                    {
+                        checkingGithub = false;
+                        if (closed) return;
+                        if (ok && info != null)
+                        {
+                            loadedGithub = info;
+                            string ver = allAndroidTv ? info.AndroidTvVersion : info.Version;
+                            bool hasAsset = allAndroidTv ? !string.IsNullOrWhiteSpace(info.AndroidTvApkApiUrl) : !string.IsNullOrWhiteSpace(info.PlayerExeApiUrl);
+                            if (hasAsset && !string.IsNullOrWhiteSpace(ver))
+                            {
+                                lblGithubInfo.Text = string.Format("Release encontrada: {0}  (versão {1})", info.TagName, ver);
+                                lblGithubInfo.Foreground = Theme.SuccessBrush;
+                            }
+                            else
+                            {
+                                lblGithubInfo.Text = string.Format("Release {0} encontrada, mas sem pacote {1}.", info.TagName, allAndroidTv ? "APK VKS TV" : "Windows Player");
+                                lblGithubInfo.Foreground = Theme.WarningBrush;
+                            }
+                        }
+                        else
+                        {
+                            lblGithubInfo.Text = err ?? "Falha ao consultar GitHub.";
+                            lblGithubInfo.Foreground = Theme.DangerBrush;
+                        }
+                        updateUiState();
+                    }));
+                });
+            };
+
+            radLocal.Checked += (s, e) => updateUiState();
+            radGithub.Checked += (s, e) => { updateUiState(); queryGithub(); };
+            radLan.Checked += (s, e) => updateUiState();
+            radDirect.Checked += (s, e) => updateUiState();
+
+            btnBrowse.Click += (s, e) =>
+            {
+                var ofd = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "Selecionar pacote de atualização (EXE ou APK)",
+                    Filter = "Pacotes VKS Player (*.exe;*.apk)|*.exe;*.apk|Executável Windows (*.exe)|*.exe|Pacote Android TV (*.apk)|*.apk",
+                    Multiselect = false
+                };
+                if (ofd.ShowDialog(dlg) == true && !string.IsNullOrEmpty(ofd.FileName) && File.Exists(ofd.FileName))
+                {
+                    currentLocalPath = ofd.FileName;
+                    currentLocalVer = DetectPackageVersion(currentLocalPath);
+                    lblLocalInfo.Text = string.Format("{0}  (v{1})", Path.GetFileName(currentLocalPath), currentLocalVer);
+                    radLocal.IsChecked = true;
+                    updateUiState();
+                }
+            };
+
+            btnConfirm.Click += (s, e) =>
+            {
+                accepted = true;
+                dlg.DialogResult = true;
+                dlg.Close();
+            };
+
+            updateUiState();
+            if (radGithub.IsChecked == true) queryGithub();
+
+            UiStyles.ApplyNotionChrome(dlg, dlg.Title, root, false, false);
+            dlg.ShowDialog();
+
+            if (!accepted) return false;
+            chosenSource = radGithub.IsChecked == true ? "github" : "local";
+            chosenDelivery = radDirect.IsChecked == true ? "direct" : "lan";
+            selectedLocalPath = currentLocalPath;
+            selectedGithubInfo = loadedGithub;
+            return true;
+        }
+
+        private static async Task RunDirectGithubCheckAsync(
+            Window owner,
+            List<SavedTotemEntry> targets,
+            SyncApiClient activeApi,
+            bool isObserverMode,
+            ClientConfig configSnapshot,
+            Func<SavedTotemEntry, bool> isActiveTotemFn,
+            Func<SavedTotemEntry, string> getStatusKeyFn,
+            Action clearUploadStatesFn,
+            Action<string, string, bool, bool> setStatusBadgeFn,
+            Action refreshTotemsUiFn,
+            Action<string, bool, bool> showAlertFn,
+            Func<bool> isClosingFn)
+        {
+            showAlertFn(string.Format("Solicitando atualização direta via GitHub em {0} player(s)...", targets.Count), false, true);
+            clearUploadStatesFn();
+            refreshTotemsUiFn();
+
+            string clientNameSnapshot = configSnapshot != null ? configSnapshot.ClientName : "Usuario";
+            bool[] successes = new bool[targets.Count];
+            string[] lines = new string[targets.Count];
+
+            var tasks = new List<Task>();
+            for (int i = 0; i < targets.Count; i++)
+            {
+                int idx = i;
+                var entry = targets[i];
+                bool isActive = isActiveTotemFn(entry);
+                string statusKey = getStatusKeyFn(entry);
+                string targetName = !string.IsNullOrEmpty(entry.TotemName) ? entry.TotemName : entry.LastKnownIp;
+
+                tasks.Add(Task.Run(() =>
+                {
+                    SyncApiClient clientToUse = null;
+                    bool createdTemp = false;
+                    try
+                    {
+                        if (isActive && activeApi != null && !isObserverMode)
+                        {
+                            clientToUse = activeApi;
+                        }
+                        else
+                        {
+                            var tempCfg = new ClientConfig
+                            {
+                                PairedTotemId = entry.TotemId,
+                                PairedTotemName = entry.TotemName,
+                                LastKnownIp = entry.LastKnownIp,
+                                HttpPort = entry.HttpPort > 0 ? entry.HttpPort : AppInfo.DefaultHttpPort,
+                                AuthToken = entry.AuthToken,
+                                ServerProofKey = entry.ServerProofKey,
+                                CertFingerprint = entry.CertFingerprint,
+                                ClientName = clientNameSnapshot
+                            };
+                            clientToUse = new SyncApiClient(tempCfg);
+                            createdTemp = true;
+                        }
+
+                        if (!clientToUse.HasValidSession || createdTemp)
+                        {
+                            bool isRo;
+                            string activeOp, sErr;
+                            if (!clientToUse.AcquireSession(out isRo, out activeOp, out sErr) || isRo)
+                            {
+                                setStatusBadgeFn(statusKey, "Falhou", true, false);
+                                lines[idx] = string.Format("• {0}: {1}", targetName, isRo ? "Em uso por " + (activeOp ?? "outro operador") : (sErr ?? "Offline"));
+                                return;
+                            }
+                        }
+
+                        string msg, err;
+                        if (clientToUse.TriggerGithubUpdateCheck(out msg, out err))
+                        {
+                            successes[idx] = true;
+                            setStatusBadgeFn(statusKey, "GitHub...", false, true);
+                            lines[idx] = string.Format("• {0}: {1}", targetName, msg);
+                        }
+                        else
+                        {
+                            setStatusBadgeFn(statusKey, "Falhou", true, false);
+                            lines[idx] = string.Format("• {0}: {1}", targetName, err ?? "Falha ao solicitar verificação no GitHub.");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        setStatusBadgeFn(statusKey, "Falhou", true, false);
+                        lines[idx] = string.Format("• {0}: Erro ({1})", targetName, ex.Message);
+                    }
+                    finally
+                    {
+                        if (createdTemp && clientToUse != null)
+                        {
+                            try { clientToUse.ReleaseSession(); } catch { }
+                        }
+                    }
+                }));
+            }
+
+            await Task.WhenAll(tasks.ToArray());
+            if (isClosingFn()) return;
+
+            int okCount = 0;
+            for (int i = 0; i < successes.Length; i++) if (successes[i]) okCount++;
+            string summary = string.Join("\n", lines);
+            UiStyles.ShowThemedMessage(
+                owner,
+                summary,
+                okCount == targets.Count ? "Verificação no GitHub Iniciada" : "Resultado da Solicitação",
+                MessageBoxButton.OK,
+                okCount == targets.Count ? MessageBoxImage.Information : MessageBoxImage.Warning);
         }
     }
 }

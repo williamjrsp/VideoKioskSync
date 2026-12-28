@@ -816,6 +816,26 @@ namespace VideoKioskSync {
             return UploadBinaryUpdateEndpoint("/api/system/remote-cache", exePath, sha256Hex, targetVersion, signatureBase64, out error, null, default(CancellationToken));
         }
 
+        public bool TriggerGithubUpdateCheck(out string message, out string error) {
+            message = null;
+            error = null;
+            ResetLastRequestStatus();
+            try {
+                string json = SendHttp("POST", "/api/system/update/check-github", "{}", true, true, 8000);
+                var serializer = CreateSerializer();
+                var resp = serializer.Deserialize<ApiResponse>(json);
+                if (resp != null && resp.Success) {
+                    message = !string.IsNullOrEmpty(resp.Message) ? resp.Message : "Verificação no GitHub iniciada.";
+                    return true;
+                }
+                error = resp != null && !string.IsNullOrEmpty(resp.Error) ? resp.Error : "Player não suporta verificação direta no GitHub.";
+                return false;
+            } catch (Exception ex) {
+                error = ex.Message;
+                return false;
+            }
+        }
+
         private bool UploadBinaryUpdateEndpoint(string endpointPath, string exePath, string sha256Hex, string targetVersion, string signatureBase64, out string error, Action<int> onProgress, CancellationToken cancellationToken) {
             error = null;
             ResetLastRequestStatus();

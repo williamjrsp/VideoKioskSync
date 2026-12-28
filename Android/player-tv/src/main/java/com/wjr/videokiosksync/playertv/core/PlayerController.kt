@@ -44,4 +44,5 @@ interface PlayerController {
     fun onWeatherConfigChanged() {}
     fun onRssConfigChanged() {}
     fun onLayoutConfigChanged() {}
+    fun checkGithubUpdateNow() {}
 }

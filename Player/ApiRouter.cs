@@ -322,6 +322,8 @@ namespace VideoKioskSync {
                     SendJson(res, 200, new ApiResponse { Success = true, Message = "Modo de espera aberto." });
                 } else if (string.Equals(path, "/api/system/update", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleSystemUpdate(req, res, sessionId, tokenKey);
+                } else if (string.Equals(path, "/api/system/update/check-github", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
+                    HandleCheckGithubUpdate(res);
                 } else if (string.Equals(path, "/api/system/remote-cache", StringComparison.OrdinalIgnoreCase) && req.HttpMethod == "POST") {
                     HandleUploadRemoteCache(req, res, sessionId, tokenKey);
                 } else {
@@ -1327,6 +1329,53 @@ namespace VideoKioskSync {
             } else {
                 SendJson(res, 400, new ApiResponse { Success = false, Error = "Parâmetro muted obrigatório." });
             }
+        }
+
+        private void HandleCheckGithubUpdate(SimpleHttpResponse res) {
+            var handler = ApplySelfUpdate;
+            if (handler == null) {
+                SendJson(res, 501, new ApiResponse { Success = false, Error = "Atualização remota não habilitada neste host." });
+                return;
+            }
+            string actor = _sessionManager.ActiveClientName;
+            ThreadPool.QueueUserWorkItem(_ => {
+                try {
+                    GitHubReleaseInfo info;
+                    string err;
+                    if (!SharedGitHubUpdateService.CheckLatestRelease("VKS-Player/" + AppInfo.Version, out info, out err) || info == null) {
+                        AuditLogger.Log("OTA_GITHUB_CHECK_ERR", actor, "-", err ?? "Falha ao consultar GitHub.");
+                        return;
+                    }
+                    if (!SharedGitHubUpdateService.IsNewerVersion(info.Version, AppInfo.Version)) {
+                        AuditLogger.Log("OTA_GITHUB_UPTODATE", actor, "-", "Já está na versão mais recente: " + AppInfo.Version);
+                        return;
+                    }
+                    string updateDir = Path.Combine(SyncConfig.GetConfigDirectory(), "updates");
+                    string stagedPath;
+                    string dlErr;
+                    if (!SharedGitHubUpdateService.DownloadAndVerifyAsset(
+                        updateDir,
+                        "VKS-Player/" + AppInfo.Version,
+                        info.PlayerExeApiUrl,
+                        info.PlayerSha256,
+                        info.PlayerSignature,
+                        "VideoKioskSyncPlayer.exe",
+                        out stagedPath,
+                        out dlErr)) {
+                        AuditLogger.Log("OTA_GITHUB_DL_ERR", actor, "-", dlErr ?? "Falha ao baixar atualização.");
+                        return;
+                    }
+                    string applyErr;
+                    if (!handler(stagedPath, (info.PlayerSha256 ?? string.Empty).ToLowerInvariant(), info.Version, out applyErr)) {
+                        AuditLogger.Log("OTA_GITHUB_APPLY_ERR", actor, "-", applyErr ?? "Falha ao aplicar atualização.");
+                        return;
+                    }
+                    AuditLogger.Log("OTA_GITHUB_UPDATE", actor, "-", "Atualização via GitHub iniciada: v" + info.Version);
+                } catch (Exception ex) {
+                    AuditLogger.Log("OTA_GITHUB_ERR", actor, "-", ex.Message);
+                }
+            });
+            SendJson(res, 200, new ApiResponse { Success = true, Message = "Verificação de atualização no GitHub iniciada no Player." });
         }
 
         private void HandleSystemUpdate(SimpleHttpRequest req, SimpleHttpResponse res, string sessionId, string tokenKey) {

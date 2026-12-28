@@ -854,6 +854,12 @@ class ApiRouter(
                     player.restartApp()
                 }
 
+                path == "/api/system/update/check-github" && req.method == "POST" -> {
+                    auditLogger?.log("OTA_CHECK_GITHUB", tokenClientName, req.remoteIp, "Verificação de atualização via GitHub solicitada remotamente")
+                    player.checkGithubUpdateNow()
+                    respond(200, JsonResponses.apiResponse(true, message = "Verificação de atualização no GitHub iniciada no VKS TV."))
+                }
+
                 path == "/api/system/update" && req.method == "POST" -> {
                     val manager = otaUpdateManager ?: OtaUpdateManager()
                     val sha = req.header("x-update-sha256").orEmpty()
