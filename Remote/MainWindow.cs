@@ -7292,19 +7292,39 @@ namespace VideoKioskSync.Client
                     Grid.SetColumn(idxBadge, 1);
                     rowGrid.Children.Add(idxBadge);
 
+                    string rowStatusLabel = (isActive && _lastConnectedState)
+                        ? "Conectado"
+                        : (hasPeerAvailability ? (isPeerOnline ? "Online" : "Offline") : string.Empty);
+                    string rowSubText = string.IsNullOrEmpty(rowStatusLabel)
+                        ? entry.LastKnownIp
+                        : string.Format("{0}  ·  {1}", entry.LastKnownIp, rowStatusLabel);
+
+                    var lblInfoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                     var lblInfo = new TextBlock
                     {
-                        Text = string.Format("{0}  ·  {1}", name, entry.LastKnownIp),
+                        Text = name,
                         FontSize = 11.5,
-                        FontWeight = (isActive && _lastConnectedState) ? FontWeights.SemiBold : FontWeights.Normal,
+                        FontWeight = (isActive && _lastConnectedState) ? FontWeights.SemiBold : FontWeights.Medium,
                         Foreground = isTokenRevoked
                             ? Theme.TextPrimary
                             : ((isActive && _lastConnectedState)
                                 ? Theme.TextPrimary
                                 : (hasPeerAvailability ? (isPeerOnline ? Theme.TextPrimary : Theme.TextMutedBrush) : Theme.TextSecondaryBrush)),
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                        VerticalAlignment = VerticalAlignment.Center
+                        TextTrimming = TextTrimming.CharacterEllipsis
                     };
+                    var lblSubInfo = new TextBlock
+                    {
+                        Text = rowSubText,
+                        FontSize = 9.5,
+                        FontFamily = new FontFamily("Consolas"),
+                        Foreground = (isActive && _lastConnectedState)
+                            ? Theme.SuccessBrush
+                            : (hasPeerAvailability && isPeerOnline ? Theme.TextSecondaryBrush : Theme.TextMutedBrush),
+                        TextTrimming = TextTrimming.CharacterEllipsis,
+                        Margin = new Thickness(0, 1, 0, 0)
+                    };
+                    lblInfoStack.Children.Add(lblInfo);
+                    lblInfoStack.Children.Add(lblSubInfo);
 
                     if (!isTokenRevoked && rowNotice == null && hasPeerAvailability && isPeerOnline)
                     {
@@ -7324,16 +7344,16 @@ namespace VideoKioskSync.Client
                         Grid.SetColumn(onlineDot, 0);
                         infoGrid.Children.Add(onlineDot);
 
-                        Grid.SetColumn(lblInfo, 1);
-                        infoGrid.Children.Add(lblInfo);
+                        Grid.SetColumn(lblInfoStack, 1);
+                        infoGrid.Children.Add(lblInfoStack);
 
                         Grid.SetColumn(infoGrid, 2);
                         rowGrid.Children.Add(infoGrid);
                     }
                     else
                     {
-                        Grid.SetColumn(lblInfo, 2);
-                        rowGrid.Children.Add(lblInfo);
+                        Grid.SetColumn(lblInfoStack, 2);
+                        rowGrid.Children.Add(lblInfoStack);
                     }
 
                     var badgesPanel = new StackPanel
