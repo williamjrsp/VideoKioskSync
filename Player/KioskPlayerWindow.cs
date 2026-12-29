@@ -777,31 +777,69 @@ namespace VideoKioskSync {
             Grid.SetRow(bottomHost, 2);
             outerLayout.Children.Add(bottomHost);
 
-            // Overlay de Aviso em Faixa Inferior — Estilo Mix C (Fita Executiva)
+            // Overlay de Aviso em Faixa Inferior — Estilo Broadcast Slim (linha 36px + selo elevado 44px)
             _tickerAlertOverlay = new Border {
-                Background = new SolidColorBrush(Color.FromRgb(11, 17, 30)), // #0B111E
-                ClipToBounds = true,
+                Background = Brushes.Transparent,
+                ClipToBounds = false,
+                Margin = new Thickness(0, -8, 0, 0),
                 Visibility = Visibility.Collapsed
             };
-            var tickerRoot = new StackPanel { Orientation = Orientation.Vertical };
+            Panel.SetZIndex(_tickerAlertOverlay, 10);
+            var tickerRoot = new Grid { VerticalAlignment = VerticalAlignment.Bottom };
+
+            var slimBarBorder = new Border {
+                Background = new SolidColorBrush(Color.FromRgb(11, 17, 30)), // #0B111E
+                VerticalAlignment = VerticalAlignment.Bottom,
+                ClipToBounds = true
+            };
+            var slimBarStack = new StackPanel { Orientation = Orientation.Vertical };
 
             _tickerTopAccentBar = new Border {
-                Height = 3,
+                Height = 2,
                 Background = new SolidColorBrush(Color.FromRgb(2, 132, 199))
             };
-            tickerRoot.Children.Add(_tickerTopAccentBar);
+            slimBarStack.Children.Add(_tickerTopAccentBar);
 
-            _tickerBarGrid = new Grid { Height = 50 };
+            _tickerBarGrid = new Grid { Height = 36 };
             var tickerBarGrid = _tickerBarGrid;
             tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             tickerBarGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
-            // Coluna 0: Badge diagonal esquerdo com ponto indicador ao vivo
-            var badgeHost = new Grid { VerticalAlignment = VerticalAlignment.Stretch };
+            // Espaçador esquerdo reservado para o selo elevado (evita texto passar atrás do badge)
+            var badgeSpacer = new Border { Width = 148 };
+            Grid.SetColumn(badgeSpacer, 0);
+            tickerBarGrid.Children.Add(badgeSpacer);
+
+            // Coluna 1: Trilha central de texto rolante
+            _tickerCanvas = new Canvas {
+                Height = 36,
+                ClipToBounds = true,
+                VerticalAlignment = VerticalAlignment.Center
+            };
+            _tickerTransform = new TranslateTransform(0, 0);
+            _lblTickerText = new TextBlock {
+                Text = string.Empty,
+                FontSize = 15.5,
+                FontWeight = FontWeights.Medium,
+                Foreground = Brushes.White,
+                RenderTransform = _tickerTransform
+            };
+            Canvas.SetTop(_lblTickerText, 7);
+            _tickerCanvas.Children.Add(_lblTickerText);
+            Grid.SetColumn(_tickerCanvas, 1);
+            tickerBarGrid.Children.Add(_tickerCanvas);
+
+            // Selo elevado esquerdo (44px, 8px acima da linha de 36px)
+            var badgeHost = new Grid {
+                Height = 44,
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Bottom
+            };
+            Panel.SetZIndex(badgeHost, 5);
             _tickerBadgePoly = new System.Windows.Shapes.Polygon {
-                Points = new PointCollection { new Point(0, 0), new Point(1, 0), new Point(0.88, 1), new Point(0, 1) },
+                Points = new PointCollection { new Point(0, 0), new Point(1, 0), new Point(0.89, 1), new Point(0, 1) },
                 Stretch = Stretch.Fill,
                 Fill = new SolidColorBrush(Color.FromRgb(2, 132, 199))
             };
@@ -810,47 +848,26 @@ namespace VideoKioskSync {
             var badgeContent = new StackPanel {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(16, 0, 26, 0)
+                Margin = new Thickness(14, 0, 24, 0)
             };
             _tickerLiveDot = new System.Windows.Shapes.Ellipse {
-                Width = 9,
-                Height = 9,
+                Width = 7.5,
+                Height = 7.5,
                 Fill = Brushes.White,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 8, 0)
+                Margin = new Thickness(0, 0, 7, 0)
             };
             badgeContent.Children.Add(_tickerLiveDot);
 
             _lblTickerBadgeText = new TextBlock {
                 Text = "INFORMATIVO",
-                FontSize = 13.5,
+                FontSize = 12,
                 FontWeight = FontWeights.ExtraBold,
                 Foreground = Brushes.White,
                 VerticalAlignment = VerticalAlignment.Center
             };
             badgeContent.Children.Add(_lblTickerBadgeText);
             badgeHost.Children.Add(badgeContent);
-            Grid.SetColumn(badgeHost, 0);
-            tickerBarGrid.Children.Add(badgeHost);
-
-            // Coluna 1: Trilha central de texto rolante
-            _tickerCanvas = new Canvas {
-                Height = 50,
-                ClipToBounds = true,
-                VerticalAlignment = VerticalAlignment.Center
-            };
-            _tickerTransform = new TranslateTransform(0, 0);
-            _lblTickerText = new TextBlock {
-                Text = string.Empty,
-                FontSize = 20,
-                FontWeight = FontWeights.Medium,
-                Foreground = Brushes.White,
-                RenderTransform = _tickerTransform
-            };
-            Canvas.SetTop(_lblTickerText, 11);
-            _tickerCanvas.Children.Add(_lblTickerText);
-            Grid.SetColumn(_tickerCanvas, 1);
-            tickerBarGrid.Children.Add(_tickerCanvas);
 
             _tickerQrInlineWrap = new StackPanel {
                 Orientation = Orientation.Horizontal,
@@ -986,7 +1003,10 @@ namespace VideoKioskSync {
             Grid.SetColumn(clockHost, 3);
             tickerBarGrid.Children.Add(clockHost);
 
-            tickerRoot.Children.Add(tickerBarGrid);
+            slimBarStack.Children.Add(tickerBarGrid);
+            slimBarBorder.Child = slimBarStack;
+            tickerRoot.Children.Add(slimBarBorder);
+            tickerRoot.Children.Add(badgeHost);
             _tickerAlertOverlay.Child = tickerRoot;
             bottomHost.Children.Add(_tickerAlertOverlay);
 
@@ -3079,6 +3099,8 @@ namespace VideoKioskSync {
         }
 
         private void HideAllLayoutPanels() {
+            if (_mediaViewbox != null) _mediaViewbox.Stretch = Stretch.Uniform;
+            if (_media != null) _media.Stretch = Stretch.Uniform;
             if (_expandedCycleTimer != null) _expandedCycleTimer.Stop();
             if (_tickerTransform != null) _tickerTransform.BeginAnimation(TranslateTransform.XProperty, null);
             if (_tickerLiveDot != null) _tickerLiveDot.BeginAnimation(UIElement.OpacityProperty, null);
@@ -3239,14 +3261,16 @@ namespace VideoKioskSync {
                     }
                 }
             } else {
-                // Faixa Compacta (Mix C padrão)
+                // Faixa Compacta (Broadcast Slim 36px + selo elevado 44px + UniformToFill sem bordas pretas)
+                if (_mediaViewbox != null) _mediaViewbox.Stretch = Stretch.UniformToFill;
+                if (_media != null) _media.Stretch = Stretch.UniformToFill;
                 if (_tickerAlertOverlay != null) {
-                    if (_tickerBarGrid != null) _tickerBarGrid.Height = 50;
+                    if (_tickerBarGrid != null) _tickerBarGrid.Height = 36;
                     if (_tickerClockHost != null) _tickerClockHost.Visibility = Visibility.Visible;
-                    if (_tickerCanvas != null) _tickerCanvas.Height = 50;
+                    if (_tickerCanvas != null) _tickerCanvas.Height = 36;
                     if (hasQr && _tickerQrInlineWrap != null && _tickerQrCard != null && _imgTickerQr != null) {
-                        _imgTickerQr.Width = 38;
-                        _imgTickerQr.Height = 38;
+                        _imgTickerQr.Width = 28;
+                        _imgTickerQr.Height = 28;
                         if (_lblTickerQrCaption != null) _lblTickerQrCaption.Visibility = Visibility.Collapsed;
                         UpdateQrVisual(_tickerQrCard, _imgTickerQr, qrUrl, 88);
                         _tickerQrInlineWrap.Visibility = _tickerQrCard.Visibility;

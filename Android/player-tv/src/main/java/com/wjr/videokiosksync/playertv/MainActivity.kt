@@ -61,6 +61,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -1739,12 +1740,13 @@ class MainActivity : ComponentActivity(), PlayerController {
                     }
 
                     Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                        val useZoomFill = showLayoutPanels && layoutKey == "compact"
                         if (currentMediaPath.isNotBlank()) {
                             if (currentIsImage) {
                                 AsyncImage(
                                     model = File(currentMediaPath),
                                     contentDescription = File(currentMediaPath).name,
-                                    contentScale = ContentScale.Fit,
+                                    contentScale = if (useZoomFill) ContentScale.Crop else ContentScale.Fit,
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .rotate(rotationDegrees)
@@ -1755,7 +1757,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                                         PlayerView(ctx).apply {
                                             this.player = player
                                             useController = false
-                                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                            resizeMode = if (useZoomFill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
                                             layoutParams = FrameLayout.LayoutParams(
                                                 FrameLayout.LayoutParams.MATCH_PARENT,
                                                 FrameLayout.LayoutParams.MATCH_PARENT
@@ -1763,7 +1765,10 @@ class MainActivity : ComponentActivity(), PlayerController {
                                             activePlayerView = this
                                         }
                                     },
-                                    update = { pv -> activePlayerView = pv },
+                                    update = { pv ->
+                                        activePlayerView = pv
+                                        pv.resizeMode = if (useZoomFill) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                    },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .rotate(rotationDegrees)
@@ -2857,117 +2862,96 @@ class MainActivity : ComponentActivity(), PlayerController {
             }
         }
 
-        // Estilo Mix C (Fita Executiva) espelhado de Player/KioskPlayerWindow.cs
-        Column(
+        // Estilo Broadcast Slim: linha fina 36.dp com selo NOTÍCIAS/AVISO elevado 44.dp (+8.dp acima da linha)
+        val barHeight = if (layoutKey == "top_bottom") 40.dp else 36.dp
+        val badgeHeight = if (layoutKey == "top_bottom") 48.dp else 44.dp
+        var badgeWidthPx by remember { mutableIntStateOf(0) }
+        val badgeSpacerDp = with(LocalDensity.current) {
+            if (badgeWidthPx > 0) (badgeWidthPx.toDp() - 10.dp).coerceAtLeast(110.dp) else 132.dp
+        }
+
+        Box(
             modifier = modifier
                 .fillMaxWidth()
-                .background(Color(0xFF0B111E))
-                .clipToBounds()
+                .height(barHeight),
+            contentAlignment = Alignment.BottomStart
         ) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(3.dp)
-                    .background(accent)
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (layoutKey == "top_bottom") 56.dp else 50.dp),
-                verticalAlignment = Alignment.CenterVertically
+                    .height(barHeight)
+                    .background(Color(0xFF0B111E))
+                    .clipToBounds()
             ) {
-                // Coluna 0: Badge diagonal esquerdo com ponto pulsante
-                Box(
-                    modifier = Modifier.fillMaxHeight(),
-                    contentAlignment = Alignment.CenterStart
-                ) {
-                    Canvas(modifier = Modifier.matchParentSize()) {
-                        val path = Path().apply {
-                            moveTo(0f, 0f)
-                            lineTo(size.width, 0f)
-                            lineTo(size.width * 0.88f, size.height)
-                            lineTo(0f, size.height)
-                            close()
-                        }
-                        drawPath(path, color = accent)
-                    }
-                    Row(
-                        modifier = Modifier.padding(start = 16.dp, end = 26.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(9.dp)
-                                .graphicsLayer { alpha = dotAlpha }
-                                .clip(CircleShape)
-                                .background(Color.White)
-                        )
-                        Text(
-                            text = badgeLabel,
-                            color = Color.White,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1
-                        )
-                    }
-                }
-
-                // Coluna 1: Trilha central — 1 mensagem por vez, entra à direita e conclui à esquerda antes de repetir
                 Box(
                     modifier = Modifier
-                        .weight(1f)
-                        .fillMaxHeight()
-                        .clipToBounds()
-                        .onSizeChanged { containerWidthPx = it.width },
-                    contentAlignment = Alignment.CenterStart
+                        .fillMaxWidth()
+                        .height(2.dp)
+                        .background(accent)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = tickerText,
-                        fontSize = 19.sp,
-                        maxLines = 1,
-                        softWrap = false,
-                        modifier = Modifier
-                            .wrapContentWidth(align = Alignment.Start, unbounded = true)
-                            .onSizeChanged { itemWidthPx = it.width }
-                            .graphicsLayer { translationX = offsetX.value }
-                    )
-                }
+                    Spacer(modifier = Modifier.width(badgeSpacerDp))
 
-                // Coluna 2: QR Code opcional (compacto em "compact" e com legenda em "top_bottom")
-                if (qrBitmap != null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 8.dp)
+                    // Coluna 1: Trilha central — 1 mensagem por vez, entra à direita e conclui à esquerda antes de repetir
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .clipToBounds()
+                            .onSizeChanged { containerWidthPx = it.width },
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        Surface(
-                            color = Color.White,
-                            shape = RoundedCornerShape(4.dp)
+                        Text(
+                            text = tickerText,
+                            fontSize = 15.5.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier
+                                .wrapContentWidth(align = Alignment.Start, unbounded = true)
+                                .onSizeChanged { itemWidthPx = it.width }
+                                .graphicsLayer { translationX = offsetX.value }
+                        )
+                    }
+
+                    // Coluna 2: QR Code opcional (compacto em "compact" e com legenda em "top_bottom")
+                    if (qrBitmap != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 6.dp)
                         ) {
-                            Image(
-                                bitmap = qrBitmap,
-                                contentDescription = "QR Code",
-                                modifier = Modifier
-                                    .size(if (layoutKey == "top_bottom") 42.dp else 38.dp)
-                                    .padding(2.dp)
-                            )
-                        }
-                        if (layoutKey == "top_bottom") {
-                            Text(
-                                text = qrCaption,
-                                color = Color(0xFF99F6E4),
-                                fontSize = 8.5.sp,
-                                lineHeight = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(start = 6.dp)
-                            )
+                            Surface(
+                                color = Color.White,
+                                shape = RoundedCornerShape(3.dp)
+                            ) {
+                                Image(
+                                    bitmap = qrBitmap,
+                                    contentDescription = "QR Code",
+                                    modifier = Modifier
+                                        .size(if (layoutKey == "top_bottom") 32.dp else 28.dp)
+                                        .padding(1.5.dp)
+                                )
+                            }
+                            if (layoutKey == "top_bottom") {
+                                Text(
+                                    text = qrCaption,
+                                    color = Color(0xFF99F6E4),
+                                    fontSize = 7.5.sp,
+                                    lineHeight = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 5.dp)
+                                )
+                            }
                         }
                     }
-                }
 
-                // Coluna 3: Bloco diagonal direito com Hora | Data (exibido apenas no layout "compact")
-                if (layoutKey == "compact") {
-                Box(
+                    // Coluna 3: Bloco diagonal direito com Hora | Data (exibido apenas no layout "compact")
+                    if (layoutKey == "compact") {
+                    Box(
                     modifier = Modifier.fillMaxHeight(),
                     contentAlignment = Alignment.CenterEnd
                 ) {
@@ -3043,14 +3027,56 @@ class MainActivity : ComponentActivity(), PlayerController {
                             Text(
                                 text = dateTextState.take(5),
                                 color = Color(0xFF94A3B8),
-                                fontSize = 9.5.sp,
-                                lineHeight = 11.sp,
+                                fontSize = 8.5.sp,
+                                lineHeight = 10.sp,
                                 fontFamily = FontFamily.Monospace,
                                 maxLines = 1
                             )
                         }
                     }
                 }
+                }
+            }
+            }
+
+            // Selo elevado esquerdo (44.dp sobre linha de 36.dp — sobe 8.dp para o estilo broadcast moderno)
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .wrapContentHeight(align = Alignment.Bottom, unbounded = true)
+                    .height(badgeHeight)
+                    .onSizeChanged { badgeWidthPx = it.width },
+                contentAlignment = Alignment.CenterStart
+            ) {
+                Canvas(modifier = Modifier.matchParentSize()) {
+                    val path = Path().apply {
+                        moveTo(0f, 0f)
+                        lineTo(size.width, 0f)
+                        lineTo(size.width * 0.89f, size.height)
+                        lineTo(0f, size.height)
+                        close()
+                    }
+                    drawPath(path, color = accent)
+                }
+                Row(
+                    modifier = Modifier.padding(start = 14.dp, end = 24.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.5.dp)
+                            .graphicsLayer { alpha = dotAlpha }
+                            .clip(CircleShape)
+                            .background(Color.White)
+                    )
+                    Text(
+                        text = badgeLabel,
+                        color = Color.White,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1
+                    )
                 }
             }
         }
