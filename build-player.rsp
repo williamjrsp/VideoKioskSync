@@ -33,6 +33,7 @@ Shared\UpdateManager.cs
 Shared\ReleaseNotesWindow.cs
 Shared\AlertLibraryStore.cs
 Shared\WeatherService.cs
+Shared\RssFeedService.cs
 Player\App.cs
 Player\SyncConfig.cs
 Player\AuditLogger.cs

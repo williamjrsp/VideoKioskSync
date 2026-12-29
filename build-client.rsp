@@ -34,6 +34,7 @@ Shared\ReleaseNotesWindow.cs
 Shared\AlertLibraryStore.cs
 Shared\CityGeocodingService.cs
 Shared\WeatherService.cs
+Shared\RssFeedService.cs
 Remote\App.cs
 Remote\ClientConfig.cs
 Remote\DiscoveryClient.cs
