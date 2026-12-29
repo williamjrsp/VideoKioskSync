@@ -2677,8 +2677,7 @@ namespace VideoKioskSync {
             _tickerShowingRss = true;
             Color accentColor = Color.FromRgb(15, 118, 110); // #0F766E teal/slate
             Color clockColor = Color.FromRgb(153, 246, 228); // #99F6E4
-            string feedBadge = string.IsNullOrWhiteSpace(headline.FeedName) ? "NOTÍCIAS" : headline.FeedName.Trim().ToUpperInvariant();
-            if (feedBadge.Length > 18) feedBadge = feedBadge.Substring(0, 18).TrimEnd();
+            string feedBadge = "NOTÍCIAS";
 
             _lastLayoutAccent = accentColor;
             _lastLayoutClockColor = clockColor;

@@ -2742,7 +2742,7 @@ class MainActivity : ComponentActivity(), PlayerController {
         }
         val badgeLabel = when {
             isIdle -> "INFORMAÇÕES"
-            activeRssItem != null -> activeRssItem.feedName.ifBlank { "NOTÍCIAS" }.uppercase().take(18)
+            activeRssItem != null -> "NOTÍCIAS"
             sev == "critical" -> "URGENTE"
             sev == "warning" -> "AVISO"
             else -> "INFORMATIVO"
@@ -3357,7 +3357,7 @@ class MainActivity : ComponentActivity(), PlayerController {
         }
         val badgeLabel = when {
             isIdle -> "INFORMAÇÕES"
-            activeRssItem != null -> activeRssItem.feedName.ifBlank { "NOTÍCIAS" }.uppercase().take(18)
+            activeRssItem != null -> "NOTÍCIAS"
             sev == "critical" -> "URGENTE"
             sev == "warning" -> "AVISO"
             else -> "INFORMATIVO"
