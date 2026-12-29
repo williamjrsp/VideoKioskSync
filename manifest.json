@@ -1,11 +1,11 @@
 {
     "version":  "1.1.9.281226",
     "displayVersion":  "1.1.9.1226",
-    "releasedAtUtc":  "2026-12-29T02:46:51Z",
+    "releasedAtUtc":  "2026-12-29T03:05:36Z",
     "playerFile":  "VideoKioskSyncPlayer.exe",
-    "playerSha256":  "b265fbcebc46c880eb37dc8cc5d5ab23213258e8311cc5d61e053592ffe49e7b",
-    "playerSignature":  "DxlfjZtQ6OB+Z20jnDK0+5aEGEQjYJZHTZ1UmzXnE2BNcPJgKsbBhoc0Q2s+8B3cLaURQwBgyH3iS3FCbEmfOhJFp+ydz3XX/3OS6ots+dbJFhSquZfZCm4QM/ySVGnk/tpuhCnnhRRkYxPjnfWCt7BiVnQ5/Vh9tzujGMn3v+f1C5z59vxlHnvwv+zamMa7SAaWO3xcXArsV56g1my81S+KBLNAsGgZVAhQe/t+0f2+umksTfpmAou5tpsPjMJzEpPJE28GKh7quBccO3vAcsK6Z2r3qIe2JBWHByPgZjTrLdQexCe7rEgCCqqPorsPNsjQgEQOUqfcE3hgnWQPyg==",
-    "playerSizeBytes":  1038336,
+    "playerSha256":  "15737158e6de43d2ef560e9676315179129690e6c1f07e3c5013556871a70a91",
+    "playerSignature":  "e40+UmZzSjdbPBYeG/V38z6LhjdpU0mklw9niIMvTJVuehPoY9ST6KaYq70IPDuiPf/4TSSK7UTfDx3YK88XxM43YotEeqzN6mb5CPA3CbupyrrYYNicwI0w62Ej1SlBzvuqnb2CseoMklSa/Nw56Fv/GM7owccP99ZAHYen8+UnECtoRLSQ/k1s7Ad2K7jtk5Zl3tngSNsZNYpzZ3WU6oNGuiab/fTaNuS9Wz9mcMQ41msWqrRmwpwR1gitfK/vACFhxL322IzTavCDp8bm6p9Rt8KUPOjf7eGgO8YkO/8lJjGZgneqA7csRK9+ZWfO2G/Mnouv7WcKr/dc1GKrrQ==",
+    "playerSizeBytes":  1038848,
     "remoteFile":  "VideoKioskSyncRemote.exe",
     "remoteSha256":  "f30cbed72c6542e33577ba04b137bb57dae8674bfae244ba17eedde531009ca9",
     "remoteSignature":  "mZHbnTeEJpezBsNzjwr1UgUebzbPSRLAK8QO2jo4ED7eEIJiDZaEWEoOziTxdbHfYVtJ5sKSHD3pPRP2TtG5KV2YCPCaP6aAMAYyJXB4RSeJM7995v+H6HOdW3ji6iOx9cWIrf6OBDRByzHYRcmA5dMHekFlcXTjgJYxMex9pyzlA8JlbbPagz/rkogw56ZQhEMEr514RFif6D9YIZffdpCUalhZwJCqe9ohLSj9W/klT9ki6V8JoQL4e2bdv1U/wDY+Kne6NKVdsujG6k+YM2ACEmlyXcHJiJlOdbAZaepZcMBoSjXs3GcjfYIQZUbMrNGxIdGteg5ErUOPG/D1TQ==",
@@ -14,7 +14,7 @@
     "androidTvVersion":  "0.20",
     "androidTvVersionCode":  20,
     "androidTvFile":  "Android/APKs/VKS-TV-v0.20.apk",
-    "androidTvSha256":  "a93cda5a0a1b2c5c5638b53486aff841c5dee49094154fd416426251ee01f7ea",
-    "androidTvSignature":  "H7XxZ1Ampk0rc2xnNkFW6jNxzqoJmsavEgmpurWSgepm1hdopY7+nBSBHMlRA3W8+5fL7ckA8Kh+2oj9p+zGy7Sx3N9Z2Ql4EZSgQQe50HzjvvmDoz/mro1GwCWY/AGLqMKi76ynVcQT5IDAaKZtqFfuEMehdgoghzJME+CNHyDI9+2AB1SVE+HNnMbJYjvVZiaA4lKhzAAZMjAaKlYB5V8MNqu6Eg5BQMZSO4SIrZ332FjjsRsdfbEcqfo8QoPmXeWT+XkKf7tda0lDZDlWB68Wzt3VrQts4ITY/10OY96c0PkPncaIhzjTmvkKpbotwHV06FQarXKkIw8iTJnwdA==",
-    "androidTvSizeBytes":  20412116
+    "androidTvSha256":  "c3cb0dfbaa83b8c3552e72cf0719375bcc670451649fc8e07275bbd8a3ce3053",
+    "androidTvSignature":  "cpKb0O28fcqJltSXPS0G5puBhR4ndKKwa8OdUFQasyn67ijjhUXqmwflDsyTQz08m8UjvShme8Z1vIrnsayfeu96+HbjIln/ovPg1Q6K4FKq22MFrJysMH/x4f2XtPjGk9F4RxjtPEcPTgB+eaMIS0j2rX7HUMT/693uqwcLJxcKKdlAg11yrOo2jQA/b4lmy5oN5SwYG4+dJMHv91vGBr9Dtkd2YxSgtucc6rz9Z3cQQOEvswG7lzj3q3w6FHJuvMQ6DfDYgIqxMEebvlF2tc7tsHm02qtLA2Q0X/qtNzNCTeUfRdpMOCb1XbZN04E/O9GORNwJygct39gRNcQ1yg==",
+    "androidTvSizeBytes":  20773380
 }

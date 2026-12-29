@@ -2862,12 +2862,12 @@ class MainActivity : ComponentActivity(), PlayerController {
             }
         }
 
-        // Estilo Broadcast Slim: linha fina 36.dp com selo NOTÍCIAS/AVISO elevado 44.dp (+8.dp acima da linha)
-        val barHeight = if (layoutKey == "top_bottom") 40.dp else 36.dp
-        val badgeHeight = if (layoutKey == "top_bottom") 48.dp else 44.dp
+        // Estilo Broadcast Slim: linha fina 32.dp com selo NOTÍCIAS/AVISO elevado 40.dp (+8.dp acima da linha)
+        val barHeight = if (layoutKey == "top_bottom") 36.dp else 32.dp
+        val badgeHeight = if (layoutKey == "top_bottom") 44.dp else 40.dp
         var badgeWidthPx by remember { mutableIntStateOf(0) }
         val badgeSpacerDp = with(LocalDensity.current) {
-            if (badgeWidthPx > 0) (badgeWidthPx.toDp() - 10.dp).coerceAtLeast(110.dp) else 132.dp
+            if (badgeWidthPx > 0) (badgeWidthPx.toDp() - 10.dp).coerceAtLeast(100.dp) else 120.dp
         }
 
         Box(
@@ -2908,7 +2908,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                     ) {
                         Text(
                             text = tickerText,
-                            fontSize = 15.5.sp,
+                            fontSize = 14.sp,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier
@@ -2932,7 +2932,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                                     bitmap = qrBitmap,
                                     contentDescription = "QR Code",
                                     modifier = Modifier
-                                        .size(if (layoutKey == "top_bottom") 32.dp else 28.dp)
+                                        .size(if (layoutKey == "top_bottom") 28.dp else 24.dp)
                                         .padding(1.5.dp)
                                 )
                             }
@@ -3059,13 +3059,13 @@ class MainActivity : ComponentActivity(), PlayerController {
                     drawPath(path, color = accent)
                 }
                 Row(
-                    modifier = Modifier.padding(start = 14.dp, end = 24.dp),
+                    modifier = Modifier.padding(start = 12.dp, end = 22.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(7.5.dp)
+                            .size(6.5.dp)
                             .graphicsLayer { alpha = dotAlpha }
                             .clip(CircleShape)
                             .background(Color.White)
@@ -3073,7 +3073,7 @@ class MainActivity : ComponentActivity(), PlayerController {
                     Text(
                         text = badgeLabel,
                         color = Color.White,
-                        fontSize = 12.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1
                     )
